@@ -506,7 +506,7 @@ const en: Strings = {
     change: "Change",
     showSaid: "Show as said",
     showPolished: "Show tidied",
-    saidLead: "As said: the transcript as first written.",
+    saidLead: "As said, before tidying.",
     polishedLead:
       "Tidied for reading. Numbers, names, dates and negations are left as said.",
     limit: "Some lines are not tidied: the plan's limit was reached.",

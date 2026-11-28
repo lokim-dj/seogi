@@ -499,7 +499,7 @@ const ko = {
     change: "바꾸기",
     showSaid: "말한 그대로 보기",
     showPolished: "다듬은 글 보기",
-    saidLead: "말한 그대로, 처음 받아쓴 글입니다.",
+    saidLead: "다듬기 전, 말한 그대로의 글입니다.",
     polishedLead:
       "읽기 쉽게 다듬은 글입니다. 숫자·이름·날짜와 '안, 못'은 바꾸지 않았어요.",
     limit: "사용 한도가 차서 다듬지 못한 줄이 있어요.",
