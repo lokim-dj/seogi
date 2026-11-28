@@ -51,8 +51,8 @@ jobs:
 
       # The release's text: the notes of this version, then each installer's
       # SHA-256 and how to check it. The file in docs/ stays as written (the
-      # updater shows it as is). The virus scan link is added by hand after
-      # the release (docs/RELEASING.md).
+      # updater shows it as is). The virus scan lines are added once the
+      # release exists (below).
       - name: Write the release text
         run: |
           version="$(grep -o '"version": "[^"]*"' src-tauri/tauri.conf.json | head -1 | cut -d'"' -f4)"
@@ -100,6 +100,7 @@ jobs:
           cat artifacts/latest.json
 
       - name: Create the release
+        id: create
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,9 +117,44 @@ jobs:
             gh release upload "$existing" artifacts/* --clobber
             gh release edit "$existing" --notes-file "$RUNNER_TEMP/release-notes.md" \
               --target "${GITHUB_SHA}" ${draft:+--draft}
+            echo "tag=$existing" >> "$GITHUB_OUTPUT"
           else
             gh release create "v${version}" artifacts/* $draft \
               --title "서기 v${version}" \
               --notes-file "$RUNNER_TEMP/release-notes.md" \
               --target "${GITHUB_SHA}"
+            echo "tag=v${version}" >> "$GITHUB_OUTPUT"
           fi
+
+      # The virus scan (VirusTotal, the repository secret VIRUSTOTAL_API_KEY,
+      # free public key: 4 requests a minute). It must never fail the
+      # release: the script always exits 0 and stops waiting after 15
+      # minutes, this step may fail anyway (continue-on-error), and the next
+      # step writes the "do it by hand" line when nothing came out. The key
+      # is given to this step alone; this workflow only runs by hand, never
+      # for a pull request.
+      - name: Scan the installers with VirusTotal
+        id: scan
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: bash scripts/ci/virustotal-scan.sh artifacts/*.dmg artifacts/*-setup.exe > "$RUNNER_TEMP/virustotal.md"
+
+      # The scan's lines go under "설치 파일 검사" at the end of the text.
+      - name: Add the virus scan to the release text
+        if: ${{ !cancelled() && steps.create.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.create.outputs.tag }}
+          SCAN: ${{ steps.scan.outcome }}
+        run: |
+          lines="$RUNNER_TEMP/virustotal.md"
+          if ! grep -q '백신 검사' "$lines" 2> /dev/null; then
+            echo "The scan step gave nothing (outcome: $SCAN); see its log." >&2
+            echo "- 백신 검사: 자동으로 하지 못함, 손으로 확인 필요" > "$lines"
+          fi
+          { echo; cat "$lines"; } >> "$RUNNER_TEMP/release-notes.md"
+          cat "$lines"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"

@@ -1,0 +1,21 @@
+{
+  "data": {
+    "type": "analysis",
+    "id": "ANALYSIS_ID",
+    "attributes": {
+      "date": 1764300000,
+      "status": "queued",
+      "stats": {
+        "malicious": 0,
+        "suspicious": 0,
+        "undetected": 0,
+        "harmless": 0,
+        "timeout": 0,
+        "type-unsupported": 0,
+        "failure": 0
+      },
+      "results": {}
+    }
+  },
+  "meta": { "file_info": { "sha256": "SHA", "size": 12 } }
+}

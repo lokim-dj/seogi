@@ -29,6 +29,7 @@
     "check:version": "bun scripts/check-version.ts",
     "check:deps": "bun scripts/check-deps.ts",
     "test:deps": "bun test scripts/check-deps.test.ts",
+    "test:virustotal": "bash scripts/ci/virustotal-scan.test.sh",
     "setup:hooks": "git config core.hooksPath .githooks"
   },
   "dependencies": {

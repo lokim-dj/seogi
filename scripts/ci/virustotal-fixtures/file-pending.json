@@ -1,0 +1,18 @@
+{
+  "data": {
+    "type": "file",
+    "id": "SHA",
+    "attributes": {
+      "last_analysis_stats": {
+        "malicious": 0,
+        "suspicious": 0,
+        "undetected": 0,
+        "harmless": 0,
+        "timeout": 0,
+        "type-unsupported": 0,
+        "failure": 0
+      },
+      "last_analysis_results": {}
+    }
+  }
+}
