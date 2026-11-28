@@ -30,6 +30,7 @@ use super::llm::{self, Provider, Ways};
 use super::minutes;
 use super::phone::{self, Arrival, Phone, PhoneStatus};
 use super::pipeline::{self, Monitor, Request, Stage};
+use super::polish;
 use super::power::KeepAwake;
 use super::recorder;
 use super::store::{self, EventRef, Found, Library, Meeting, MeetingSummary, Origin, Status};
