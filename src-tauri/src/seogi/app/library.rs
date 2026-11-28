@@ -505,6 +505,9 @@ impl Secretary {
         meeting.transcript = None;
         meeting.stats = None;
         meeting.minutes.clear();
+        // The polished layer and its note belonged to the old lines: the new
+        // transcript is polished afresh, when the user has it on (#108).
+        meeting.polish = None;
         // A new transcript: changes made to the old one are set aside, here and
         // on the phone.
         self.uploads.reset_edits(id, now_ms());

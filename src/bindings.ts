@@ -2489,6 +2489,13 @@ drive_upload_own: boolean;
  */
 drive_upload_audio: boolean; 
 /**
+ * Polish each meeting's transcript for reading (spacing, punctuation,
+ * filler words) with the model that writes the minutes. Off until the
+ * user turns it on: with a signed-in plan or a key the text leaves the
+ * computer. The transcript itself never changes (#108).
+ */
+polish: boolean; 
+/**
  * Dictation: a shortcut, speech, and the words typed where the cursor
  * is. On for a new install.
  */
@@ -3051,7 +3058,13 @@ minutes?: Minutes[];
 /**
  * How long writing the minutes took, and the whole of the processing.
  */
-minutes_ms?: number; total_ms?: number }
+minutes_ms?: number; total_ms?: number; 
+/**
+ * The transcript polished for reading, when the user turned polishing
+ * on (#108). A layer beside the transcript: `transcript` and
+ * `전사.txt` stay as transcribed, and the minutes do not read it.
+ */
+polish?: Polish | null }
 /**
  * A meeting was added or something about it changed.
  */
@@ -3428,6 +3441,48 @@ export type Press =
  * Either: a short press keeps listening, a long one listens while held.
  */
 "both"
+/**
+ * The polished lines of a meeting.
+ */
+export type Polish = { 
+/**
+ * The model that polished them, as its label (`claude sonnet`).
+ */
+model?: string; 
+/**
+ * The lines that read otherwise once polished, in the order of the
+ * transcript. A line polished to the same words is not kept.
+ */
+lines?: PolishedLine[]; 
+/**
+ * Why some lines are not polished, as a short code the screen has
+ * words for: `limit` (the plan or key was used up), `failed` (the
+ * model could not be reached or answered strangely); empty when every
+ * line was tried.
+ */
+note?: string; 
+/**
+ * How many lines the checks left as said, because the polished words
+ * changed a number, a name, a negation or what was said.
+ */
+kept_as_said?: number }
+/**
+ * One line, polished.
+ */
+export type PolishedLine = { 
+/**
+ * The start of the line it belongs to.
+ */
+start_ms: number; 
+/**
+ * The words it was polished from: the line's `text` at the time. A
+ * line whose words are no longer these is not polished.
+ */
+from: string; 
+/**
+ * The polished words.
+ */
+text: string }
 /**
  * Where the summary model runs. The default is local and free.
  */
