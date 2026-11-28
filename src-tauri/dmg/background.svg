@@ -1,8 +1,10 @@
 <!--
-  The macOS installer window (dmg) background, in points: 660 x 400, the
-  window size in tauri.conf.json (bundle.macOS.dmg). Finder puts the Seogi
-  icon at (170, 170) and the Applications folder at (490, 170), both 128 pt,
-  with their names under them; the arrow runs between the two.
+  The macOS installer window (dmg) background, in points: 660 x 400. The
+  window size in tauri.conf.json (bundle.macOS.dmg) is 660 x 428, since
+  Finder counts its 28 pt title bar in the window's height. Finder puts the Seogi icon
+  at (170, 170) and the Applications folder at (490, 170), both 128 pt, with
+  their names under them; the arrow runs between the two. Finder draws those
+  names in black on any picture, in the dark appearance too.
 
   Colours are seogi.css's ink tokens in sRGB (--bg, --line, --t1, --t3).
   Text is Pretendard (Medium for what is read, Regular around it).

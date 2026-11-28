@@ -227,8 +227,8 @@ jobs:
           ls -la release-files
 
       # The dmg must carry its window layout (.DS_Store) and background, or
-      # it opens as a bare window. A picture of the window, as a user sees it
-      # on first open, in the light and the dark appearance.
+      # it opens as a bare window. A picture of the screen with the window
+      # open, as a user first sees it.
       - name: Check the installer window
         run: |
           dmg="$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -1)"
@@ -239,16 +239,13 @@ jobs:
           test -f "$mount/.background/background.tiff"
           hdiutil detach "$mount"
           mkdir -p dmg-window
-          for look in false true; do
-            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $look"
-            mount="$(hdiutil attach "$dmg" | grep -o '/Volumes/.*' | head -1)"
-            open "$mount"
-            sleep 4
-            osascript -e 'tell application "Finder" to get bounds of front window' || true
-            screencapture -x "dmg-window/dark-$look.png"
-            osascript -e 'tell application "Finder" to close every window' || true
-            hdiutil detach "$mount"
-          done
+          mount="$(hdiutil attach "$dmg" | grep -o '/Volumes/.*' | head -1)"
+          open "$mount"
+          sleep 4
+          osascript -e 'tell application "Finder" to get bounds of front window' || true
+          screencapture -x dmg-window/window.png
+          osascript -e 'tell application "Finder" to close every window' || true
+          hdiutil detach "$mount"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
