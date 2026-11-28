@@ -205,6 +205,7 @@ jobs:
       # window size, where the two icons sit): the dmg would open as a bare
       # window. The runner can drive Finder, so the step runs here too.
       - name: Build dmg
+        timeout-minutes: 90
         env:
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -227,9 +228,9 @@ jobs:
           ls -la release-files
 
       # The dmg must carry its window layout (.DS_Store) and background, or
-      # it opens as a bare window. A picture of the screen with the window
-      # open, as a user first sees it.
+      # it opens as a bare window.
       - name: Check the installer window
+        timeout-minutes: 5
         run: |
           dmg="$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -1)"
           mount="$(hdiutil attach -nobrowse -readonly "$dmg" | grep -o '/Volumes/.*' | head -1)"
@@ -237,17 +238,28 @@ jobs:
           ls -la "$mount" "$mount/.background"
           test -f "$mount/.DS_Store"
           test -f "$mount/.background/background.tiff"
-          hdiutil detach "$mount"
+          hdiutil detach "$mount" || hdiutil detach -force "$mount"
+
+      # A picture of the screen with the window open, as a user first sees it.
+      # Only to look at, so it never fails the job, and only outside a
+      # release, whose publish step uploads every artifact of the run.
+      - name: Take a picture of the installer window
+        if: github.workflow == 'Build'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          dmg="$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -1)"
           mkdir -p dmg-window
           mount="$(hdiutil attach "$dmg" | grep -o '/Volumes/.*' | head -1)"
           open "$mount"
           sleep 4
           osascript -e 'tell application "Finder" to get bounds of front window' || true
-          screencapture -x dmg-window/window.png
+          screencapture -x dmg-window/window.png || true
           osascript -e 'tell application "Finder" to close every window' || true
-          hdiutil detach "$mount"
+          hdiutil detach "$mount" || hdiutil detach -force "$mount" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.workflow == 'Build'
         with:
           name: seogi-macos-dmg-window
           path: dmg-window/*

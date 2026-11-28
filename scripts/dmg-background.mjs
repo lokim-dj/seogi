@@ -42,7 +42,7 @@ const html =
   face(600, "Pretendard-SemiBold.otf") +
   face(700, "Pretendard-Bold.otf") +
   `html,body{margin:0;background:#000}svg{display:block}</style>` +
-  svg.replace(/<!--[\s\S]*?-->/g, "");
+  svg;
 
 /** Draws the SVG at `scale` and returns its pixels as RGB rows. */
 async function draw(browser, scale) {
