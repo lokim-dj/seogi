@@ -1,0 +1,48 @@
+{
+  "data": {
+    "type": "analysis",
+    "id": "ANALYSIS_ID",
+    "attributes": {
+      "date": 1764300100,
+      "status": "completed",
+      "stats": {
+        "malicious": 1,
+        "suspicious": 1,
+        "undetected": 68,
+        "harmless": 0,
+        "timeout": 0,
+        "confirmed-timeout": 0,
+        "failure": 1,
+        "type-unsupported": 4
+      },
+      "results": {
+        "EngineZ": {
+          "category": "malicious",
+          "engine_name": "EngineZ",
+          "engine_version": "2.1",
+          "result": "Trojan:Win32/Sample.A!ml",
+          "method": "blacklist"
+        },
+        "EngineY": {
+          "category": "suspicious",
+          "engine_name": "EngineY",
+          "result": "Unsafe `[click](here)` | label",
+          "method": "blacklist"
+        },
+        "EngineX": {
+          "category": "undetected",
+          "engine_name": "EngineX",
+          "result": null,
+          "method": "blacklist"
+        },
+        "EngineW": {
+          "category": "failure",
+          "engine_name": "EngineW",
+          "result": null,
+          "method": "blacklist"
+        }
+      }
+    }
+  },
+  "meta": { "file_info": { "sha256": "SHA", "size": 12 } }
+}

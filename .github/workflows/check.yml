@@ -32,6 +32,8 @@ jobs:
         run: bun run check:public
       - name: Public text check's own tests
         run: bun run test:public
+      - name: Release virus scan script's tests
+        run: bun run test:virustotal
       - name: Version and release notes
         run: bun run check:version
       - name: Formatting (Prettier, cargo fmt)
