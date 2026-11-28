@@ -25,7 +25,7 @@ android {
         applicationId = "io.github.lokimdj.seogi"
         minSdk = 33
         targetSdk = 36
-        versionCode = 4
+        versionCode = 5
         versionName = "0.1.19"
         // Optional: a Web OAuth client ID lets the app show Google's account
         // picker (Credential Manager) before asking for Drive. Drive itself
