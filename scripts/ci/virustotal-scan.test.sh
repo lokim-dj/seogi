@@ -93,6 +93,27 @@ expect_no_log "upload_url"
 if [ "$(grep -c '^POST' "$tmp/log")" -ne 1 ]; then echo "FAIL: the known file was uploaded"; failures=$((failures + 1)); fi
 stop_fake
 
+start_fake FAKE_KNOWN="$mac_sha"
+begin="$(date +%s)"
+run "requests are spaced VT_GAP apart" VT_GAP=2 -- "$tmp/Seogi_1.0.0_aarch64.dmg" "$tmp/Seogi_1.0.0_x64-setup.exe"
+took=$(($(date +%s) - begin))
+requests="$(wc -l < "$tmp/log")"
+# 2 lookups, 1 upload, 2 polls: 4 gaps of 2 s at least.
+if [ "$requests" -ne 5 ] || [ "$took" -lt 8 ]; then
+  echo "FAIL: $requests requests in $took s (want 5 in 8 s or more)"
+  failures=$((failures + 1))
+fi
+stop_fake
+
+start_fake FAKE_NEVER_DONE=1
+run "an analysis that never ends is asked about only every VT_GAP" VT_GAP=2 VT_DEADLINE=7 -- "$tmp/Seogi_1.0.0_x64-setup.exe"
+requests="$(wc -l < "$tmp/log")"
+if [ "$requests" -gt 5 ]; then
+  echo "FAIL: $requests requests in 7 s with 2 s apart"
+  failures=$((failures + 1))
+fi
+stop_fake
+
 start_fake FAKE_PENDING="$mac_sha"
 run "known without a finished report is uploaded" -- "$tmp/Seogi_1.0.0_aarch64.dmg"
 expect "- 백신 검사(VirusTotal) \`Seogi_1.0.0_aarch64.dmg\`: 70곳 중 2곳 탐지 (EngineY: Unsafe click(here)  label, EngineZ: Trojan:Win32/Sample.A!ml) — $gui/$mac_sha"

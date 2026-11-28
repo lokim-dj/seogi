@@ -66,10 +66,11 @@ left() { echo $((start + deadline_s - $(date +%s))); }
 
 # vt OUT URL [curl args…] — one request, spaced from the last by $gap
 # seconds and cut off at the deadline; over the quota (429) it waits a minute
-# and asks again while there is time. Prints the HTTP status ("000" when
-# there was no answer). The reply body is in OUT.
+# and asks again while there is time. Sets `code` to the HTTP status ("000"
+# when there was no answer); the reply body is in OUT. Call it directly, not
+# in $(…): a subshell would lose `last_request` and with it the spacing.
 vt() {
-  local out="$1" url="$2" wait now budget code
+  local out="$1" url="$2" wait now budget
   shift 2
   while :; do
     now="$(date +%s)"
@@ -77,7 +78,7 @@ vt() {
     if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
     budget="$(left)"
     if [ "$budget" -le 0 ]; then
-      echo "000"
+      code="000"
       return
     fi
     rm -f "$out"
@@ -91,7 +92,6 @@ vt() {
       last_request=$(($(date +%s) + quota_wait - gap))
       continue
     fi
-    echo "$code"
     return
   done
 }
@@ -138,7 +138,7 @@ for i in "${!files[@]}"; do
   fi
   sha[i]="$(sha256sum "$f" | cut -d' ' -f1)"
   out="$work/file-$i.json"
-  code="$(vt "$out" "$api/files/${sha[i]}")"
+  vt "$out" "$api/files/${sha[i]}"
   if [ "$code" = "200" ]; then
     jq '.data.attributes | {stats: .last_analysis_stats, results: .last_analysis_results}' \
       "$out" > "$work/result-$i.json" 2> /dev/null || true
@@ -159,7 +159,7 @@ for i in "${!files[@]}"; do
   target="$api/files"
   size="$(stat -c %s "$f" 2> /dev/null || stat -f %z "$f")"
   if [ "$size" -gt $((32 * 1024 * 1024)) ]; then
-    code="$(vt "$out" "$api/files/upload_url")"
+    vt "$out" "$api/files/upload_url"
     target="$(jq -r '.data // empty' "$out" 2> /dev/null)"
     # The address must use the API's own scheme (https, except in the tests).
     if [ "$code" != "200" ] || [[ "$target" != "${api%%://*}://"* ]]; then
@@ -167,7 +167,7 @@ for i in "${!files[@]}"; do
       continue
     fi
   fi
-  code="$(vt "$out" "$target" -X POST -F "file=@$f")"
+  vt "$out" "$target" -X POST -F "file=@$f"
   analysis[i]="$(jq -r '.data.id // empty' "$out" 2> /dev/null)"
   if [ "$code" != "200" ] || [ -z "${analysis[i]}" ]; then
     log "${name[i]}: upload failed: $(why "$code" "$out")"
@@ -184,7 +184,7 @@ while :; do
     [ "${state[i]}" = "waiting" ] || continue
     if [ "$(left)" -le 0 ]; then break 2; fi
     out="$work/analysis-$i.json"
-    code="$(vt "$out" "$api/analyses/${analysis[i]}")"
+    vt "$out" "$api/analyses/${analysis[i]}"
     if [ "$code" = "200" ]; then
       status="$(jq -r '.data.attributes.status // empty' "$out" 2> /dev/null)"
       if [ "$status" = "completed" ]; then
