@@ -4,25 +4,26 @@
   Finder counts its 28 pt title bar in the window's height. Finder puts the Seogi icon
   at (170, 170) and the Applications folder at (490, 170), both 128 pt, with
   their names under them; the arrow runs between the two. Finder draws those
-  names in black on any picture, in the dark appearance too.
+  names in black on any picture, in the dark appearance too, so the window
+  uses the paper palette: on ink the names could not be read.
 
-  Colours are seogi.css's ink tokens in sRGB (--bg, --line, --t1, --t3).
+  Colours are seogi.css's paper (light) tokens in sRGB (--bg, --line, --t1, --t3).
   Text is Pretendard (Medium for what is read, Regular around it).
   background.tiff is made from this file: bun run make:dmg-background
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
-  <rect width="660" height="400" fill="#161311"/>
+  <rect width="660" height="400" fill="#f2f0ed"/>
 
-  <g fill="none" stroke="#b5b0ab" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
+  <g fill="none" stroke="#544f4a" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">
     <path d="M262 170 H398"/>
     <path d="M392 165 L398 170 L392 175"/>
   </g>
 
-  <text x="330" y="306" text-anchor="middle" fill="#edebe7"
+  <text x="330" y="306" text-anchor="middle" fill="#1e1a16"
         font-family="Pretendard" font-weight="500" font-size="15" letter-spacing="-0.1">응용 프로그램으로 끌어다 놓으세요</text>
 
-  <path d="M64 340.5 H596" stroke="#312d2a" stroke-width="1"/>
+  <path d="M64 340.5 H596" stroke="#d0cdca" stroke-width="1"/>
 
-  <text x="330" y="366" text-anchor="middle" fill="#b5b0ab"
+  <text x="330" y="366" text-anchor="middle" fill="#544f4a"
         font-family="Pretendard" font-weight="400" font-size="11">처음 열 때 막히면: 시스템 설정 › 개인정보 보호 및 보안 › 그래도 열기</text>
 </svg>
