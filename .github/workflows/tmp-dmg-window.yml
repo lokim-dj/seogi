@@ -16,16 +16,20 @@ jobs:
           github-token: ${{ github.token }}
       - run: |
           dmg="$(ls *.dmg | head -1)"
-          system_profiler SPDisplaysDataType | grep -i resolution || true
           for look in false true; do
             osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $look"
+            killall Finder || true; sleep 3
+            defaults read -g AppleInterfaceStyle || echo "light"
+            osascript -e 'tell application "System Events" to tell appearance preferences to get dark mode'
             mount="$(hdiutil attach "$dmg" | grep -o '/Volumes/.*' | head -1)"
             open "$mount"; sleep 4
+            osascript -e 'tell application "Finder" to set bounds of front window to {100, 100, 760, 528}'
+            sleep 2
             osascript -e 'tell application "Finder" to get bounds of front window'
             screencapture -x full.png
             sips -g pixelWidth -g pixelHeight full.png
-            sips -c 560 860 --cropOffset 0 0 full.png --out crop.png >/dev/null
-            echo "BEGIN-$look"; base64 -i crop.png; echo "END-$look"
+            sips -Z 1280 full.png --out small.png >/dev/null
+            echo "BEGIN-$look"; base64 -i small.png; echo "END-$look"
             osascript -e 'tell application "Finder" to close every window' || true
             hdiutil detach "$mount"
           done
