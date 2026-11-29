@@ -399,6 +399,130 @@ pub async fn send_chat_completion(
     .await
 }
 
+/// Returns `schema` with `"additionalProperties": false` on every object in
+/// it. OpenAI's strict structured output (the API's `strict: true` and the
+/// Codex tool's `--output-schema`) refuses a whole request with a 400 when any
+/// object leaves it out, so every schema sent to a model goes through here
+/// rather than relying on each place that writes one to remember it.
+pub fn closed_schema(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    close_objects(&mut schema);
+    schema
+}
+
+/// Whether this schema node describes an object (its `type` says so, alone or
+/// among others, or it lists properties).
+fn is_object_schema(node: &serde_json::Map<String, Value>) -> bool {
+    node.get("type").is_some_and(|t| {
+        t == "object"
+            || t.as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t == "object"))
+    }) || node.contains_key("properties")
+}
+
+fn close_objects(schema: &mut Value) {
+    let Value::Object(node) = schema else {
+        return;
+    };
+    // One that is already there is left as written: a schema in its place (a
+    // map of names to values) would otherwise be turned silently into "no
+    // fields at all", and `open_object` reports it instead.
+    if is_object_schema(node) && !node.contains_key("additionalProperties") {
+        node.insert("additionalProperties".to_string(), Value::Bool(false));
+    }
+    // Only the places that hold schemas: a property may be named like a
+    // keyword ("type", "items"), so the walk never reads a field's name as one.
+    if let Some(Value::Object(properties)) = node.get_mut("properties") {
+        properties.values_mut().for_each(close_objects);
+    }
+    for key in ["$defs", "definitions"] {
+        if let Some(Value::Object(defs)) = node.get_mut(key) {
+            defs.values_mut().for_each(close_objects);
+        }
+    }
+    if let Some(items) = node.get_mut("items") {
+        match items {
+            Value::Array(items) => items.iter_mut().for_each(close_objects),
+            items => close_objects(items),
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+        if let Some(Value::Array(options)) = node.get_mut(key) {
+            options.iter_mut().for_each(close_objects);
+        }
+    }
+    if let Some(not) = node.get_mut("not") {
+        close_objects(not);
+    }
+}
+
+/// The first object in `schema` that does not say
+/// `"additionalProperties": false`, as a path such as
+/// `properties.items.items`; `None` when every object does.
+pub fn open_object(schema: &Value) -> Option<String> {
+    fn walk(schema: &Value, path: &str) -> Option<String> {
+        let Value::Object(node) = schema else {
+            return None;
+        };
+        let here = |key: &str| {
+            if path.is_empty() {
+                key.to_string()
+            } else {
+                format!("{path}.{key}")
+            }
+        };
+        if is_object_schema(node) && node.get("additionalProperties") != Some(&Value::Bool(false)) {
+            return Some(if path.is_empty() {
+                "(top)".to_string()
+            } else {
+                path.to_string()
+            });
+        }
+        if let Some(Value::Object(properties)) = node.get("properties") {
+            for (name, value) in properties {
+                if let Some(found) = walk(value, &here(&format!("properties.{name}"))) {
+                    return Some(found);
+                }
+            }
+        }
+        for key in ["$defs", "definitions"] {
+            if let Some(Value::Object(defs)) = node.get(key) {
+                for (name, value) in defs {
+                    if let Some(found) = walk(value, &here(&format!("{key}.{name}"))) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        match node.get("items") {
+            Some(Value::Array(items)) => {
+                for (i, value) in items.iter().enumerate() {
+                    if let Some(found) = walk(value, &here(&format!("items.{i}"))) {
+                        return Some(found);
+                    }
+                }
+            }
+            Some(items) => {
+                if let Some(found) = walk(items, &here("items")) {
+                    return Some(found);
+                }
+            }
+            None => {}
+        }
+        for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+            if let Some(Value::Array(options)) = node.get(key) {
+                for (i, value) in options.iter().enumerate() {
+                    if let Some(found) = walk(value, &here(&format!("{key}.{i}"))) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        node.get("not").and_then(|not| walk(not, &here("not")))
+    }
+    walk(schema, "")
+}
+
 /// Send a chat completion request with structured output support.
 /// When json_schema is provided, uses structured outputs mode.
 /// system_prompt is used as the system message when provided.
@@ -451,7 +575,7 @@ pub async fn send_chat_completion_with_schema(
         json_schema: JsonSchema {
             name: "transcription_output".to_string(),
             strict: true,
-            schema,
+            schema: closed_schema(&schema),
         },
     });
 
@@ -999,5 +1123,74 @@ mod tests {
         )
         .await;
         assert!(result.unwrap_err().contains("truncated"));
+    }
+
+    #[test]
+    fn every_object_in_a_schema_is_closed() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "ok": { "type": "boolean" },
+                // A field named like a keyword is still a field.
+                "type": { "type": "object", "properties": { "a": { "type": "string" } } },
+                "items": {
+                    "type": "array",
+                    "items": { "type": "object", "properties": { "b": { "type": "number" } } }
+                },
+                "either": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
+                "maybe": { "type": ["object", "null"], "properties": {} }
+            },
+            "required": ["ok"]
+        });
+        assert_eq!(open_object(&schema).as_deref(), Some("(top)"));
+        let closed = closed_schema(&schema);
+        assert_eq!(open_object(&closed), None);
+        assert_eq!(closed["properties"]["type"]["additionalProperties"], false);
+        assert_eq!(
+            closed["properties"]["items"]["items"]["additionalProperties"],
+            false
+        );
+        assert_eq!(
+            closed["properties"]["either"]["anyOf"][0]["additionalProperties"],
+            false
+        );
+        assert_eq!(closed["properties"]["maybe"]["additionalProperties"], false);
+        // Fields are not schemas: only real objects gain the key.
+        assert!(closed["properties"].get("additionalProperties").is_none());
+        assert!(closed["properties"]["ok"]
+            .get("additionalProperties")
+            .is_none());
+        assert!(closed["properties"]["items"]
+            .get("additionalProperties")
+            .is_none());
+    }
+
+    #[test]
+    fn an_additional_properties_already_written_is_kept() {
+        let map = serde_json::json!({
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+        });
+        let closed = closed_schema(&map);
+        assert_eq!(closed, map);
+        assert_eq!(open_object(&closed).as_deref(), Some("(top)"));
+    }
+
+    #[test]
+    fn an_open_object_deep_inside_is_found() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": { "type": "object", "properties": {} }
+                }
+            },
+            "additionalProperties": false
+        });
+        assert_eq!(
+            open_object(&schema).as_deref(),
+            Some("properties.items.items")
+        );
     }
 }

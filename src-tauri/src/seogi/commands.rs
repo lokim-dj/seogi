@@ -1572,6 +1572,18 @@ pub struct SummaryTry {
     pub trouble: String,
 }
 
+/// The answer the summary test asks for. OpenAI's strict mode (the Codex tool,
+/// a paid key) refuses the request outright when an object leaves out
+/// `"additionalProperties": false`.
+fn try_summary_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": { "ok": { "type": "boolean" } },
+        "required": ["ok"],
+        "additionalProperties": false,
+    })
+}
+
 /// Asks the minutes model one tiny question, to show that the chosen model
 /// answers and how quickly.
 #[tauri::command]
@@ -1579,11 +1591,7 @@ pub struct SummaryTry {
 pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<SummaryTry, String> {
     let provider = secretary.config().summary;
     off_screen(move || {
-        let schema = serde_json::json!({
-            "type": "object",
-            "properties": { "ok": { "type": "boolean" } },
-            "required": ["ok"],
-        });
+        let schema = try_summary_schema();
         let request = llm::Request {
             system: "Answer with the JSON object {\"ok\": true}.",
             user: "ok?",
@@ -1600,12 +1608,19 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
                 model: llm::in_use(&provider).label(),
                 trouble: String::new(),
             },
-            Err(e) => SummaryTry {
-                ok: false,
-                ms,
-                model: llm::in_use(&provider).label(),
-                trouble: llm::trouble_code(&format!("{e:#}")).to_string(),
-            },
+            Err(e) => {
+                let reason = format!("{e:#}");
+                let model = llm::in_use(&provider).label();
+                // The reason is the provider's own message; the key never
+                // goes into it (it travels in a header or the tool's login).
+                log::warn!("trying the minutes model {model} failed after {ms} ms: {reason}");
+                SummaryTry {
+                    ok: false,
+                    ms,
+                    model,
+                    trouble: llm::trouble_code(&reason).to_string(),
+                }
+            }
         })
     })
     .await
@@ -1627,6 +1642,11 @@ mod tests {
         assert_eq!(card_file("pdf").unwrap(), "한 장 요약.pdf");
         assert!(card_file("md").is_err());
         assert!(card_file("../x").is_err());
+    }
+
+    #[test]
+    fn the_summary_test_asks_for_a_closed_object() {
+        assert_eq!(crate::llm_client::open_object(&try_summary_schema()), None);
     }
 
     #[test]
