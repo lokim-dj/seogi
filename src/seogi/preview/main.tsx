@@ -58,6 +58,7 @@ import type {
   Misheard,
   Naming,
   PhoneStatus,
+  Provider,
   Readiness,
   RecordingState,
   Segment,
@@ -72,6 +73,7 @@ import type {
 import call from "../../../src-tauri/src/seogi/templates/call.json";
 import consult from "../../../src-tauri/src/seogi/templates/consult.json";
 import meetingTemplate from "../../../src-tauri/src/seogi/templates/meeting.json";
+import { isCloudModel } from "../lib/summary";
 import memo from "../../../src-tauri/src/seogi/templates/memo.json";
 import vendor from "../../../src-tauri/src/seogi/templates/vendor.json";
 import consultMeeting from "./fixtures/consult.json";
@@ -240,15 +242,26 @@ const config: Config = {
   diarize: true,
   speech_model: "",
   summary:
-    new URLSearchParams(window.location.search).get("summary") === "key"
-      ? { kind: "anthropic", model: "claude-opus-5-5", key: "anthropic" }
-      : new URLSearchParams(window.location.search).get("ollama") === "empty"
-        ? {
-            kind: "ollama",
-            model: "gemma3:12b",
-            base_url: "http://localhost:11434",
-          }
-        : { kind: "claude_cli", model: "claude-sonnet-5-5" },
+    {
+      key: {
+        kind: "anthropic",
+        model: "claude-opus-5-5",
+        key: "anthropic",
+      } as Provider,
+      // An Ollama cloud model saved before ADR 0002: shown, not used.
+      cloud: {
+        kind: "ollama",
+        base_url: "http://localhost:11434",
+        model: "gemma4:cloud",
+      } as Provider,
+    }[new URLSearchParams(window.location.search).get("summary") ?? ""] ??
+    (new URLSearchParams(window.location.search).get("ollama") === "empty"
+      ? {
+          kind: "ollama",
+          model: "gemma3:12b",
+          base_url: "http://localhost:11434",
+        }
+      : { kind: "claude_cli", model: "claude-sonnet-5-5" }),
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -927,7 +940,16 @@ const readinessNow = (): Readiness => {
       summary_ready: readiness.ollama_models.some(
         (name) => name === config.summary.model,
       ),
-      summary_fallback: null,
+      // A cloud model saved under Ollama gives way only to a model on this
+      // computer, as the backend's list of ways does (ADR 0002, decision 2).
+      summary_fallback:
+        isCloudModel(config.summary.model) && readiness.ollama_models[0]
+          ? {
+              kind: "ollama",
+              base_url: "http://localhost:11434",
+              model: readiness.ollama_models[0],
+            }
+          : null,
     };
   if (!keyMissing) return readiness;
   return {

@@ -50,6 +50,7 @@ import {
   keyOwnerOf,
   LOCAL,
   loginProvider,
+  isCloudModel,
   modelOptions,
   modeOf,
   selectedModel,
@@ -883,7 +884,8 @@ export default function Settings() {
                     </button>
                     {mode === "local" &&
                     readiness?.ollama_running &&
-                    !readiness.summary_ready ? (
+                    !readiness.summary_ready &&
+                    !isCloudModel(config.summary.model) ? (
                       <DownloadKey
                         name="summary"
                         label={t("onboarding.need.pull")}

@@ -956,9 +956,9 @@ pub fn status(app: &AppHandle) -> DictationStatus {
         Provider::Ollama { base_url, .. } => base_url.clone(),
         _ => "http://localhost:11434".to_string(),
     };
-    let ollama_listing = llm::ollama_listing(&ollama_url);
+    let ollama_listing = llm::ollama_list(&ollama_url);
     let ollama_running = ollama_listing.is_some();
-    let ollama = ollama_listing.unwrap_or_default();
+    let (ollama, remote) = ollama_listing.unwrap_or_default();
     DictationStatus {
         permitted,
         active: ACTIVE.load(Ordering::SeqCst),
@@ -971,7 +971,7 @@ pub fn status(app: &AppHandle) -> DictationStatus {
             None
         },
         models: speech_choices(app),
-        tidy_choices: tidy_choices(&config, &ollama_url, &ollama),
+        tidy_choices: tidy_choices(&config, &ollama_url, &ollama, &remote),
         ollama_running,
         recent: recent(app),
     }
@@ -1528,6 +1528,9 @@ fn wrapped(text: &str) -> String {
 /// Sends the words to `provider` and returns its answer. Blocks for at most
 /// about `limit`.
 fn ask(provider: &Provider, system: &str, text: &str, limit: Duration) -> Result<String> {
+    // A model saved before ADR 0002 that answers from a server is not sent
+    // (decision 2).
+    llm::refuse_off_computer(provider)?;
     if let Provider::Ollama { base_url, model } = provider {
         return ollama(base_url, model, system, text, limit);
     }
@@ -1828,6 +1831,7 @@ fn tidy_choices(
     config: &super::config::Config,
     ollama_url: &str,
     ollama: &[String],
+    remote: &[String],
 ) -> Vec<TidyChoice> {
     let mut choices = Vec::new();
     // Small models first: they are the ones quick enough.
@@ -1920,7 +1924,11 @@ fn tidy_choices(
                 Provider::ClaudeCli { .. } | Provider::CodexCli { .. } => Speed::Slow,
                 _ => Speed::Fair,
             },
-            metered: !chosen.is_local(),
+            // Free only when it runs here: not a model Ollama answers from
+            // a server (ADR 0002, decision 2).
+            metered: !chosen.is_local()
+                || matches!(chosen, Provider::Ollama { model, .. }
+                    if remote.iter().any(|name| name == model || name.strip_suffix(":latest") == Some(model.as_str()))),
         });
     }
     choices
@@ -1945,6 +1953,95 @@ fn billions(name: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_cloud_model_is_not_offered_as_free_and_never_sent() {
+        let cloud = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "gpt-oss:120b-cloud".into(),
+        };
+        let mut config = super::super::config::Config::default();
+        config.dictation.tidy_with = cloud.clone();
+        let choices = tidy_choices(
+            &config,
+            "http://localhost:11434",
+            &["gemma3:4b".to_string()],
+            &[],
+        );
+        let saved = choices.iter().find(|c| c.provider == cloud).unwrap();
+        assert!(saved.metered, "a cloud model is not free and local");
+        let local = choices.iter().find(|c| c.label == "gemma3:4b").unwrap();
+        assert!(!local.metered);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let sent_to = Provider::Ollama {
+            base_url: format!("http://{}", listener.local_addr().unwrap()),
+            model: "gemma4:cloud".into(),
+        };
+        assert!(ask(&sent_to, "s", "말", Duration::from_secs(2)).is_err());
+        // Nor through Ollama's OpenAI-compatible address.
+        let compatible = Provider::OpenAiCompatible {
+            base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+            model: "gemma4:cloud".into(),
+            key: String::new(),
+        };
+        let error = ask(&compatible, "s", "말", Duration::from_secs(2)).unwrap_err();
+        assert!(
+            error.to_string().contains(llm::NOT_ON_THIS_COMPUTER),
+            "{error}"
+        );
+        assert!(listener.accept().is_err(), "nothing may reach Ollama");
+    }
+
+    #[test]
+    fn a_model_ollama_answers_from_a_server_is_not_free_and_never_sent() {
+        let mine = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "mine".into(),
+        };
+        let mut config = super::super::config::Config::default();
+        config.dictation.tidy_with = mine.clone();
+        let choices = tidy_choices(
+            &config,
+            "http://localhost:11434",
+            &["gemma3:4b".to_string()],
+            &["mine:latest".to_string()],
+        );
+        assert!(choices.iter().find(|c| c.provider == mine).unwrap().metered);
+
+        let tags = r#"{"models":[{"name":"mine:latest","size":1,"remote_model":"big","remote_host":"https://ollama.com:443"}]}"#;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let asked = String::from_utf8_lossy(&buf[..n]).to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{tags}",
+                    tags.len()
+                )
+                .as_bytes(),
+            );
+            listener.set_nonblocking(true).unwrap();
+            (asked, listener.accept().is_err())
+        });
+        let sent_to = Provider::Ollama {
+            base_url: url,
+            model: "mine".into(),
+        };
+        let error = ask(&sent_to, "s", "말", Duration::from_secs(2)).unwrap_err();
+        assert!(
+            error.to_string().contains(llm::NOT_ON_THIS_COMPUTER),
+            "{error}"
+        );
+        let (asked, nothing_more) = served.join().unwrap();
+        assert!(asked.starts_with("GET /api/tags"), "{asked}");
+        assert!(nothing_more, "the words are not sent");
+    }
 
     #[test]
     fn the_permission_watcher_tells_once_and_listens_again_when_allowed() {
