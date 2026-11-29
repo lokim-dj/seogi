@@ -158,6 +158,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
+            TokenResult.Offline -> return@withLock Outcome.OFFLINE
         }
         try {
             reader.trash(token, m.folderId) // false: already gone, which is as wanted
@@ -185,6 +186,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
+            TokenResult.Offline -> return@withLock Outcome.OFFLINE
         }
         var outcome = Outcome.DONE
         for (m in waiting) {
@@ -234,6 +236,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
+            TokenResult.Offline -> return@withLock Outcome.OFFLINE
         }
         try {
             sync(token)
@@ -359,6 +362,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> throw NeedLogin()
+            TokenResult.Offline -> throw IOException("no internet for the token")
         }
         val part = File(folder, "${safe(fileId)}.$ext.part")
         // More than the file holds: not a piece of it; start over.

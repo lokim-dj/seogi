@@ -11,6 +11,7 @@ import io.github.lokimdj.seogi.upload.DriveHttpException
 import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.UploadStatus
+import io.github.lokimdj.seogi.upload.needsLoginNotice
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -156,6 +157,28 @@ class UploaderTest {
         assertEquals(Uploader.Outcome.NEED_LOGIN, uploader(s, FakeDrive(), TokenResult.NeedLogin).runAll())
         assertEquals(UploadState.FAILED, s.get("a")!!.upload)
         assertEquals(UploadError.NEED_LOGIN, s.get("a")!!.error)
+    }
+
+    /** #142: no internet while asking Google for a token is not a lost login; the queue tries again. */
+    @Test fun noInternetForTheTokenIsRetriedNotALostLogin() = runTest {
+        val s = store().apply { upsert(recording("a")) }
+        assertEquals(Uploader.Outcome.RETRY, uploader(s, FakeDrive(), TokenResult.Offline).runAll())
+        assertEquals(UploadError.OFFLINE, s.get("a")!!.error)
+    }
+
+    /** #142: Google's network and timeout answers are "offline"; every other answer still asks for a login. */
+    @Test fun tokenErrorsAreSortedByWhatHappened() {
+        assertEquals(TokenResult.Offline, TokenResult.afterError(7)) // NETWORK_ERROR
+        assertEquals(TokenResult.Offline, TokenResult.afterError(15)) // TIMEOUT
+        assertEquals(TokenResult.NeedLogin, TokenResult.afterError(4)) // SIGN_IN_REQUIRED
+        assertEquals(TokenResult.NeedLogin, TokenResult.afterError(8)) // INTERNAL_ERROR
+    }
+
+    /** #142: someone who never signed in is not told their login "came off" after every recording. */
+    @Test fun aLoginNoticeOnlyForSomeoneWhoSignedIn() {
+        assertEquals(true, Uploader.Outcome.NEED_LOGIN.needsLoginNotice(everSignedIn = true))
+        assertEquals(false, Uploader.Outcome.NEED_LOGIN.needsLoginNotice(everSignedIn = false))
+        assertEquals(false, Uploader.Outcome.RETRY.needsLoginNotice(everSignedIn = true))
     }
 
     @Test fun oneExpiredTokenIsRetriedTwoAreALostLogin() = runTest {
