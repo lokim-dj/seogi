@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use super::store::Gap;
 use super::transcript::{clock, Transcript};
 
 /// The most places one claim's lines are taken from.
@@ -73,8 +74,9 @@ impl Judgement {
 }
 
 /// The lines of `transcript` around `places` (start times of segments), as
-/// the checker reads them; overlapping stretches are shown once.
-pub fn lines_around(transcript: &Transcript, places: &[u64]) -> String {
+/// the checker reads them; overlapping stretches are shown once. `gaps`:
+/// where the microphone was away.
+pub fn lines_around(transcript: &Transcript, _gaps: &[Gap], places: &[u64]) -> String {
     let segments = &transcript.segments;
     if segments.is_empty() {
         return String::new();
@@ -386,15 +388,42 @@ mod tests {
             (27_000, 2, "생각해 볼게요"),
             (30_000, 1, "네"),
         ]);
-        let lines = lines_around(&t, &[3_000, 6_000]);
+        let lines = lines_around(&t, &[], &[3_000, 6_000]);
         assert!(lines.starts_with("[00:00:00] 실장: 안녕하세요\n"));
         assert!(lines.contains("[00:00:06] 실장: 주방 옮기는 건 괜찮습니다\n"));
         assert!(lines.ends_with("[00:00:15] 고객: 네\n"));
         assert!(!lines.contains("다음 안건"));
         assert_eq!(lines.matches("주방 옮기는 건").count(), 1);
         // Two places far apart are shown as two stretches.
-        let apart = lines_around(&t, &[0, 30_000]);
+        let apart = lines_around(&t, &[], &[0, 30_000]);
         assert!(apart.contains("…\n[00:00:24]"));
+    }
+
+    /// #119: the checker reads the line the transcript windows carry where
+    /// the microphone was away, so the words on either side are not read as
+    /// one sentence.
+    #[test]
+    fn the_checker_reads_where_the_microphone_was_away() {
+        let t = transcript(&[
+            (0, 1, "계약은 그대로 하고"),
+            (5_200, 1, "다음 주에 취소합니다"),
+        ]);
+        let gaps = [Gap {
+            at_ms: 5_100,
+            gap_ms: 40_000,
+        }];
+        assert_eq!(
+            lines_around(&t, &gaps, &[5_200]),
+            "[00:00:00] 실장: 계약은 그대로 하고\n\
+             [마이크 끊김 00:00:05 (40초 끊김): 이 사이의 말은 녹음에 없습니다]\n\
+             [00:00:05] 실장: 다음 주에 취소합니다\n"
+        );
+        // A gap outside the lines shown is not shown.
+        let later = [Gap {
+            at_ms: 60_000,
+            gap_ms: 1_000,
+        }];
+        assert!(!lines_around(&t, &later, &[0]).contains("마이크 끊김"));
     }
 
     #[test]
