@@ -3,6 +3,7 @@ package io.github.lokimdj.seogi.data
 import io.github.lokimdj.seogi.upload.DriveHttpException
 import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.DriveReader
+import io.github.lokimdj.seogi.upload.SharedRoot
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,13 +61,16 @@ data class PhoneEdits(val edits: Map<String, Edit> = emptyMap(), val pending: Bo
  * stay in Drive until the user plays one ([audio]).
  *
  * Nothing here writes to Drive except making the shared folder when there is
- * none yet, as uploading does.
+ * none yet, and moving the phone's recordings out of a newer marked folder
+ * into the shared one ([SharedRoot]), as uploading does.
  */
 class MeetingLibrary(
     private val dir: File,
     private val reader: DriveReader,
     private val tokens: suspend () -> TokenResult,
-    private val folder: Uploader.FolderCache,
+    folder: Uploader.FolderCache,
+    /** Drive files this phone uploaded, known by id (the recordings list). */
+    known: () -> Set<String> = { emptySet() },
 ) {
     enum class Outcome { DONE, OFFLINE, NEED_LOGIN, FAILED }
 
@@ -77,6 +81,7 @@ class MeetingLibrary(
     private val docs = HashMap<String, MeetingDoc>()
     private val downloading = HashMap<String, Mutex>()
     private val phoneLock = Any()
+    private val root = SharedRoot(reader, folder, known)
 
     private val state = MutableStateFlow(load())
 
@@ -153,6 +158,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
+            TokenResult.Offline -> return@withLock Outcome.OFFLINE
         }
         try {
             reader.trash(token, m.folderId) // false: already gone, which is as wanted
@@ -180,6 +186,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
+            TokenResult.Offline -> return@withLock Outcome.OFFLINE
         }
         var outcome = Outcome.DONE
         for (m in waiting) {
@@ -195,40 +202,61 @@ class MeetingLibrary(
         outcome
     }
 
+    /**
+     * Writes `고친것-폰.json` with this phone's changes added to what is
+     * there (issue #166): another phone, or this one before the app was put
+     * on again, may have written it, so Drive's copy is read first and every
+     * change in it is kept ([Edits.union]). When it cannot be read, nothing
+     * is written and the changes wait for the next try.
+     */
     private fun push(token: String, m: DriveMeeting) {
-        val mine = phoneEdits(m.id)
-        val text = EditsFile.phone(m.id, mine.edits.values)
         var fileId = m.phoneEditsFileId
+        var theirs: Map<String, Edit> = emptyMap()
         if (fileId != null) {
             try {
-                reader.rewriteJson(token, fileId, text)
+                theirs = readPhoneFile(token, fileId)
             } catch (e: DriveHttpException) {
                 if (e.code != 404) throw e
-                fileId = null // gone (trashed by hand): made again
+                fileId = null // gone (trashed by hand): found or made again
             }
         }
         if (fileId == null) {
-            // Made before but its id lost (the answer did not come back): use that one.
+            // Made before but its id lost (the answer did not come back, a new phone): use that one.
             fileId = reader.filesIn(token, listOf(m.folderId)).firstOrNull { it.name == Edits.PHONE_FILE }?.id
-                ?.also { reader.rewriteJson(token, it, text) }
-                ?: reader.writeJson(token, m.folderId, Edits.PHONE_FILE, text)
+            if (fileId != null) theirs = readPhoneFile(token, fileId)
+        }
+        val mine = phoneEdits(m.id)
+        val text = EditsFile.phone(m.id, Edits.union(theirs, mine.edits).values)
+        if (fileId != null) {
+            reader.rewriteJson(token, fileId, text)
+        } else {
+            fileId = reader.writeJson(token, m.folderId, Edits.PHONE_FILE, text)
         }
         synchronized(phoneLock) {
-            // A change made while this one was on its way stays waiting.
+            // What Drive had is kept here too, so the next send keeps it as
+            // well; a change made while this one was on its way stays waiting.
             val now = phoneEdits(m.id)
-            if (now.edits == mine.edits) {
-                writeAtomically(phoneFile(m.id), json.encodeToString(PhoneEdits.serializer(), now.copy(pending = false)))
-            }
+            val kept = PhoneEdits(Edits.union(theirs, now.edits), pending = now.edits != mine.edits)
+            writeAtomically(phoneFile(m.id), json.encodeToString(PhoneEdits.serializer(), kept))
         }
         val id = fileId
         save(state.value.map { if (it.id == m.id) it.copy(phoneEditsFileId = id) else it })
     }
+
+    /**
+     * The changes in Drive's `고친것-폰.json`. A file that is not a changes
+     * file at all holds nothing to keep (the computer cannot read it either),
+     * so it is written over; one that cannot be read throws.
+     */
+    private fun readPhoneFile(token: String, fileId: String): Map<String, Edit> =
+        EditsFile.parse(reader.readText(token, fileId))?.byKey() ?: emptyMap()
 
     /** Lists the shared folder and reads what changed. Never throws. */
     suspend fun refresh(): Outcome = lock.withLock {
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
+            TokenResult.Offline -> return@withLock Outcome.OFFLINE
         }
         try {
             sync(token)
@@ -306,11 +334,8 @@ class MeetingLibrary(
         save(list)
     }
 
-    /** The saved shared folder while it is usable; else the marked one, found (or made) again. */
-    private fun rootFolder(token: String): String {
-        folder.folderId?.let { if (reader.folderUsable(token, it)) return it }
-        return reader.ensureFolder(token).also { folder.folderId = it }
-    }
+    /** The oldest marked folder, asked of Drive at every look; the saved one only offline (issue #123). */
+    private fun rootFolder(token: String): String = root.resolve(token).id
 
     private fun read(token: String, record: DriveItem): MeetingDoc? {
         val text = reader.readText(token, record.id)
@@ -357,6 +382,7 @@ class MeetingLibrary(
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
             TokenResult.NeedLogin -> throw NeedLogin()
+            TokenResult.Offline -> throw IOException("no internet for the token")
         }
         val part = File(folder, "${safe(fileId)}.$ext.part")
         // More than the file holds: not a piece of it; start over.

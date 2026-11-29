@@ -15,6 +15,7 @@ impl Secretary {
         if recording.is_some() {
             bail!("a recording is already in progress");
         }
+        self.refuse_while_restarting()?;
         let config = self.config();
         let started_at_ms = now_ms();
         let title = title.map(|t| t.trim().to_string()).unwrap_or_default();

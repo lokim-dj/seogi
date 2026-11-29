@@ -67,6 +67,27 @@ data class MeetingDoc(
     @Serializable
     data class Line(@SerialName("start_ms") val startMs: Long = 0, @SerialName("end_ms") val endMs: Long = 0, val speaker: Int? = null, val text: String = "")
 
+    /** A group of tasks as shown: its title, or null when the heading "할 일" says it all. */
+    data class TaskGroup(val title: String?, val entries: List<Entry>)
+
+    /**
+     * The tasks in the groups the minutes wrote them in, in their order
+     * ("우리 할 일", then "상대 할 일"), as the computer shows them (issue
+     * #170). A group's title is shown when there is more than one, or when
+     * the only one says whose tasks they are ("우리 할 일"), the same rule as
+     * `titleNeeded` in the computer's `src/seogi/lib/tasks.ts`. Without
+     * sections (an older `회의.json`), all tasks in one group.
+     */
+    val taskGroups: List<TaskGroup>
+        get() {
+            val groups = sections.filter { it.kind == "tasks" }
+            if (groups.isEmpty()) return listOf(TaskGroup(null, tasks))
+            return groups.map { s ->
+                val shown = groups.size > 1 || namesASide(s.title)
+                TaskGroup(if (shown) s.title.ifBlank { null } else null, s.entries)
+            }
+        }
+
     /** The sections that are not tasks: they go under "자세히". */
     val otherSections: List<Section> get() = sections.filter { it.kind != "tasks" && it.entries.isNotEmpty() }
 
@@ -75,6 +96,11 @@ data class MeetingDoc(
         id?.let { n -> speakers.firstOrNull { it.id == n }?.name?.takeIf { it.isNotBlank() } }
 
     companion object {
+        /** A title that says whose tasks they are, as `sideOf` in the computer's `src/seogi/lib/tasks.ts`. */
+        private val SIDE_TITLE = Regex("^(?:우리|저희|고객|상대\\s*업체|상대방|상대|업체)(?:\\s*(?:쪽|측))?\\s*(?:숙제|할\\s*일)$")
+
+        fun namesASide(title: String): Boolean = SIDE_TITLE.matches(title.trim())
+
         private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
 
         /** Null when the text is not a meeting the phone can read. */

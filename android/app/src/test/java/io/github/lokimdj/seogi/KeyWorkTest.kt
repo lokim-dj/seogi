@@ -27,6 +27,18 @@ class KeyWorkTest {
         assertEquals(KeyWork.WORK_BASE_MS + 120_000, longest)
     }
 
+    @Test fun anEngineCallHasALimitPastTheKeysCap() {
+        // #121: a stuck call is ended, but only after the key stopped waiting for the same sound.
+        assertEquals(KeyWork.ENGINE_BASE_MS, KeyWork.engineLimitMs(0))
+        assertEquals(KeyWork.ENGINE_BASE_MS + 4_000, KeyWork.engineLimitMs(2 * SpeechEngine.RATE))
+        assertEquals(KeyWork.ENGINE_BASE_MS, KeyWork.engineLimitMs(-5))
+        for (samples in listOf(0, Speech.MIN_SAMPLES, SpeechEngine.RATE * 10, Speech.MAX_PIECE_SAMPLES)) {
+            assertTrue(KeyWork.engineLimitMs(samples) > KeyWork.workCapMs(samples))
+        }
+        // The longest piece is ended within two minutes, so the sentences after it are not held long.
+        assertTrue(KeyWork.engineLimitMs(Speech.MAX_PIECE_SAMPLES) <= 120_000)
+    }
+
     @Test fun listeningEndsSoonAfterTheMicrophoneWouldHaveFilledUp() {
         val full = Speech.MAX_SAMPLES * 1000L / SpeechEngine.RATE
         assertTrue(KeyWork.LISTEN_CAP_MS > full)
