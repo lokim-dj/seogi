@@ -278,10 +278,22 @@ struct Job<'a> {
     model: &'a JobModel,
 }
 
+/// What runs the speech model on one chunk's audio: the engine, or a stand-in
+/// in the tests.
+trait ChunkEngine {
+    fn run_chunk(&self, pcm: Vec<f32>, options: &RunOptions) -> Result<RunOutput, EngineError>;
+}
+
+impl ChunkEngine for Job<'_> {
+    fn run_chunk(&self, pcm: Vec<f32>, options: &RunOptions) -> Result<RunOutput, EngineError> {
+        self.tm.run_recording_chunk(pcm, options, self.model)
+    }
+}
+
 /// What every chunk of a recording is decoded with.
 #[derive(Clone, Copy)]
 struct Decoding<'a> {
-    job: &'a Job<'a>,
+    job: &'a dyn ChunkEngine,
     request: &'a Request<'a>,
     options: &'a RunOptions,
     monitor: &'a dyn Monitor,
@@ -303,7 +315,6 @@ fn decode_chunks(
     let timed = model.timestamps != TimestampKind::None;
     let window_secs = if timed { 30.0 } else { 20.0 };
     let plan = chunks::plan(speech, turns, request.pcm, &Rules::for_window(window_secs));
-    stats.chunks = plan.len() as u32;
 
     let hints = if model.supports_vocabulary {
         request.vocabulary.hints(request.mentions, MAX_HINTS)
@@ -333,6 +344,25 @@ fn decode_chunks(
         model.timestamps
     );
 
+    let with = Decoding {
+        job,
+        request,
+        options: &options,
+        monitor,
+    };
+    decode_plan(&with, &plan, turns, stats)
+}
+
+/// Every chunk of `plan` decoded, in order: the lines and what the
+/// vocabulary corrected in them. `None` if cancelled.
+fn decode_plan(
+    with: &Decoding<'_>,
+    plan: &[Chunk],
+    turns: &[Turn],
+    stats: &mut Stats,
+) -> Result<Option<(Vec<Segment>, Vec<Corrected>)>> {
+    let monitor = with.monitor;
+    stats.chunks = plan.len() as u32;
     let total: usize = plan
         .iter()
         .map(|chunk| chunk.range.len())
@@ -341,15 +371,9 @@ fn decode_chunks(
     let mut done = 0usize;
     let mut segments: Vec<Segment> = Vec::new();
     let mut corrections: Vec<Corrected> = Vec::new();
-    let with = Decoding {
-        job,
-        request,
-        options: &options,
-        monitor,
-    };
     monitor.progress(Stage::Transcribing, 0.0);
-    for chunk in &plan {
-        let Some(lines) = decode_chunk(&with, chunk, stats, &mut corrections, 0)? else {
+    for chunk in plan {
+        let Some(lines) = decode_chunk(with, chunk, stats, &mut corrections, 0)? else {
             return Ok(None);
         };
         for mut line in lines {
@@ -397,7 +421,7 @@ fn decode_chunk(
         }
         attempts += 1;
         let pcm = request.pcm[chunk.range.clone()].to_vec();
-        match job.tm.run_recording_chunk(pcm, options, job.model) {
+        match job.run_chunk(pcm, options) {
             // A dictation's cancel caught this chunk: it is not our cancel.
             Err(EngineError::Cancelled) if attempts < MAX_CHUNK_ATTEMPTS => {
                 warn!("A chunk was interrupted; trying it again");
@@ -659,6 +683,110 @@ fn overlaps_another_speaker(line: &Segment, turns: &[Turn]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A speech engine that hears "말" in every run, except a run that
+    /// touches audio marked `HARD` (music, a noise the model loops on): that
+    /// one fails however it is cut.
+    struct Engine {
+        runs: std::cell::Cell<u32>,
+    }
+    const HARD: f32 = 0.5;
+
+    impl ChunkEngine for Engine {
+        fn run_chunk(
+            &self,
+            pcm: Vec<f32>,
+            _options: &RunOptions,
+        ) -> Result<RunOutput, EngineError> {
+            self.runs.set(self.runs.get() + 1);
+            if pcm.contains(&HARD) {
+                return Err(EngineError::Failed("output loops".into()));
+            }
+            let mut transcript = transcribe_cpp::Transcript::default();
+            transcript.segments.push(transcribe_cpp::Segment {
+                t0_ms: 0,
+                t1_ms: (pcm.len() * 1000 / RATE) as i64,
+                text: "말".into(),
+                ..Default::default()
+            });
+            Ok(RunOutput {
+                transcript,
+                decode: Vec::new(),
+            })
+        }
+    }
+
+    struct Quiet(AtomicBool);
+    impl Monitor for Quiet {
+        fn progress(&self, _stage: Stage, _fraction: f32) {}
+        fn cancel_flag(&self) -> &AtomicBool {
+            &self.0
+        }
+    }
+
+    /// `chunks` chunks of 28 s; the ones in `hard` cannot be transcribed.
+    fn decode(
+        chunks: usize,
+        hard: &[usize],
+    ) -> (Result<Option<(Vec<Segment>, Vec<Corrected>)>>, Stats) {
+        let len = 28 * RATE;
+        let mut pcm = vec![0.0f32; chunks * len];
+        for &k in hard {
+            pcm[k * len..(k + 1) * len].fill(HARD);
+        }
+        let plan: Vec<Chunk> = (0..chunks)
+            .map(|k| Chunk {
+                range: k * len..(k + 1) * len,
+                speaker: 1,
+            })
+            .collect();
+        let vocabulary = Vocabulary::default();
+        let request = Request {
+            pcm: &pcm,
+            language: "ko",
+            vocabulary: &vocabulary,
+            mentions: &[],
+            diarize: false,
+            model_id: None,
+        };
+        let engine = Engine {
+            runs: Default::default(),
+        };
+        let monitor = Quiet(AtomicBool::new(false));
+        let with = Decoding {
+            job: &engine,
+            request: &request,
+            options: &RunOptions::default(),
+            monitor: &monitor,
+        };
+        let mut stats = Stats::default();
+        let decoded = decode_plan(&with, &plan, &[], &mut stats);
+        (decoded, stats)
+    }
+
+    /// #122: a 14-minute meeting where one 28 s stretch cannot be
+    /// transcribed keeps the other 29 chunks' words.
+    #[test]
+    fn one_hard_stretch_does_not_fail_the_whole_transcript() {
+        let (decoded, stats) = decode(30, &[3]);
+        let decoded = decoded.unwrap_or_else(|e| {
+            panic!(
+                "1 of {} chunks failed, yet: {e:#} (failed_chunks = {})",
+                stats.chunks, stats.failed_chunks
+            )
+        });
+        let (lines, _) = decoded.expect("not cancelled");
+        assert_eq!(lines.len(), 29, "every other chunk's words are kept");
+    }
+
+    /// An engine that fails on most of the recording is broken: the
+    /// transcript would not be worth trusting, so it still fails.
+    #[test]
+    fn a_broken_engine_still_fails_the_transcript() {
+        let hard: Vec<usize> = (0..30).filter(|k| k % 3 != 0).collect();
+        let (decoded, _) = decode(30, &hard);
+        assert!(decoded.is_err());
+    }
 
     #[test]
     fn the_vocabulary_s_corrections_are_in_the_words_and_remember_what_was_heard() {
