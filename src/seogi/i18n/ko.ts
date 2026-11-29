@@ -858,6 +858,7 @@ const ko = {
       keyGeminiTop: "가장 정확합니다. 무료 키로는 쓸 수 없어요",
       keyGeminiFree: "빠르고, 무료 키로도 쓸 수 있어요",
       notInstalled: "이 컴퓨터에 없음",
+      cloud: "컴퓨터 밖 서버에서 도는 모델이라 쓰지 않음",
       notListed: "목록에 없는 이름",
     },
     modelNoOllama: "이 컴퓨터에 받아 둔 정리용 모델이 없습니다.",

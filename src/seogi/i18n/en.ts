@@ -871,6 +871,7 @@ const en: Strings = {
       keyGeminiTop: "The most accurate. Not available with a free key",
       keyGeminiFree: "Fast, and works with a free key",
       notInstalled: "not on this computer",
+      cloud: "runs on a server, not on this computer, so not used",
       notListed: "a name not on the list",
     },
     modelNoOllama: "No summary model has been downloaded to this computer.",

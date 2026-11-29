@@ -53,6 +53,7 @@ import type {
   Misheard,
   Naming,
   PhoneStatus,
+  Provider,
   Readiness,
   RecordingState,
   Segment,
@@ -222,10 +223,22 @@ const config: Config = {
   language: "ko",
   diarize: true,
   speech_model: "",
-  summary:
-    new URLSearchParams(window.location.search).get("summary") === "key"
-      ? { kind: "anthropic", model: "claude-opus-5-5", key: "anthropic" }
-      : { kind: "claude_cli", model: "claude-sonnet-5-5" },
+  summary: {
+    key: {
+      kind: "anthropic",
+      model: "claude-opus-5-5",
+      key: "anthropic",
+    } as Provider,
+    // An Ollama cloud model saved before ADR 0002: shown, not used.
+    cloud: {
+      kind: "ollama",
+      base_url: "http://localhost:11434",
+      model: "gemma4:cloud",
+    } as Provider,
+  }[new URLSearchParams(window.location.search).get("summary") ?? ""] ?? {
+    kind: "claude_cli",
+    model: "claude-sonnet-5-5",
+  },
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -382,9 +395,18 @@ const readiness: Readiness = {
   claude_cli: true,
   codex_cli: false,
   summary: "claude sonnet",
-  summary_ready: true,
+  // A saved cloud model is not ready; the minutes go to the next way.
+  summary_ready:
+    new URLSearchParams(window.location.search).get("summary") !== "cloud",
   summary_model_refused: false,
-  summary_fallback: null,
+  summary_fallback:
+    new URLSearchParams(window.location.search).get("summary") === "cloud"
+      ? {
+          kind: "ollama",
+          base_url: "http://localhost:11434",
+          model: "gemma3:12b",
+        }
+      : null,
   claude_models: [
     { id: "claude-opus-5-5", label: "Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },

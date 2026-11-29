@@ -1610,6 +1610,10 @@ fn ollama(
     text: &str,
     limit: Duration,
 ) -> Result<String> {
+    // A cloud model saved before ADR 0002 is not sent (decision 2).
+    if llm::is_cloud_model(model) {
+        anyhow::bail!("{model} {}", llm::NOT_ON_THIS_COMPUTER);
+    }
     let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
     let mut messages = vec![json!({ "role": "system", "content": system })];
     for (heard, tidied) in TIDY_EXAMPLES {
@@ -1941,6 +1945,34 @@ fn billions(name: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_cloud_model_is_not_offered_as_free_and_never_sent() {
+        let cloud = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "gpt-oss:120b-cloud".into(),
+        };
+        let mut config = super::super::config::Config::default();
+        config.dictation.tidy_with = cloud.clone();
+        let choices = tidy_choices(
+            &config,
+            "http://localhost:11434",
+            &["gemma3:4b".to_string()],
+        );
+        let saved = choices.iter().find(|c| c.provider == cloud).unwrap();
+        assert!(saved.metered, "a cloud model is not free and local");
+        let local = choices.iter().find(|c| c.label == "gemma3:4b").unwrap();
+        assert!(!local.metered);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let sent_to = Provider::Ollama {
+            base_url: format!("http://{}", listener.local_addr().unwrap()),
+            model: "gemma4:cloud".into(),
+        };
+        assert!(ask(&sent_to, "s", "말", Duration::from_secs(2)).is_err());
+        assert!(listener.accept().is_err(), "nothing may reach Ollama");
+    }
 
     #[test]
     fn the_permission_watcher_tells_once_and_listens_again_when_allowed() {
