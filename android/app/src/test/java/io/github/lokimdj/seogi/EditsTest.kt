@@ -90,7 +90,9 @@ class EditsTest {
             return text.getValue(fileId)
         }
         override fun download(token: String, fileId: String, to: File, onProgress: (Long, Long) -> Unit) = Unit
+        var failWrites = false
         override fun writeJson(token: String, folderId: String, name: String, text: String): String {
+            if (failWrites) throw java.io.IOException("offline")
             writes++
             this.text["P"] = text
             files += DriveItem("P", name, folderId, 1, null, 1, null)
@@ -232,5 +234,41 @@ class EditsTest {
         r.offline = false
         assertEquals(MeetingLibrary.Outcome.DONE, lib.pushEdits())
         assertEquals(setOf("done:t1", "speaker:1"), EditsFile.parse(r.text["OLD"]!!)!!.byKey().keys)
+    }
+
+    /**
+     * #186: a change that could not reach Drive is marked, so the meeting
+     * says so; not while it is first on its way, and no more once sent.
+     */
+    @Test fun aChangeThatDidNotReachDriveIsMarkedUntilSent() = runBlocking {
+        val r = Reader()
+        r.text["J"] = """{"id":"m","tasks":[{"id":"t1","text":"보내기"}]}"""
+        r.files += DriveItem("J", "회의.json", "F", 1, null, 1, null)
+        val lib = library(r)
+        lib.refresh()
+        lib.edit("m", "done:t1", JsonPrimitive(true), nowMs = 100)
+        assertFalse("m" in lib.unsent.value) // waiting, not failed yet
+        r.failWrites = true
+        assertEquals(MeetingLibrary.Outcome.OFFLINE, lib.pushEdits())
+        assertTrue("m" in lib.unsent.value)
+        r.failWrites = false
+        assertEquals(MeetingLibrary.Outcome.DONE, lib.pushEdits())
+        assertFalse("m" in lib.unsent.value)
+    }
+
+    /** #186: signed out, every change waiting is marked too. */
+    @Test fun signedOutChangesAreMarked() = runBlocking {
+        val r = Reader()
+        r.text["J"] = """{"id":"m","tasks":[{"id":"t1","text":"보내기"}]}"""
+        r.files += DriveItem("J", "회의.json", "F", 1, null, 1, null)
+        var signedIn = true
+        val lib = MeetingLibrary(File(tmp.root, "m"), r, { if (signedIn) TokenResult.Ok("t") else TokenResult.NeedLogin }, object : Uploader.FolderCache {
+            override var folderId: String? = "ROOT"
+        })
+        lib.refresh()
+        lib.edit("m", "done:t1", JsonPrimitive(true), nowMs = 100)
+        signedIn = false
+        assertEquals(MeetingLibrary.Outcome.NEED_LOGIN, lib.pushEdits())
+        assertTrue("m" in lib.unsent.value)
     }
 }

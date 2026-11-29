@@ -66,6 +66,8 @@ fun HomeScreen(
     onFixA11y: () -> Unit = {},
     reading: Boolean = false,
     onPull: () -> Unit = {},
+    listProblem: String? = null,
+    onRefresh: () -> Unit = {},
 ) {
     val zone = ZoneId.systemDefault()
     val eventLine: @Composable () -> Unit = {
@@ -105,6 +107,13 @@ fun HomeScreen(
                 T(
                     stringResource(R.string.save_failed_line), size = 13.sp, color = pal.rt,
                     modifier = Modifier.padding(vertical = 11.dp),
+                )
+                Hairline()
+            }
+            if (listProblem != null) {
+                T(
+                    listProblem, size = 13.sp, color = pal.rt, quiet = true,
+                    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onRefresh).padding(vertical = 11.dp),
                 )
                 Hairline()
             }
