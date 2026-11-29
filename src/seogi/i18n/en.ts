@@ -47,7 +47,7 @@ const en: Strings = {
   },
   context: {
     title: "This meeting",
-    lead: "Names and a note for this meeting only. With the vocabulary, which is for every meeting, they are used for the transcript and the minutes. They may be left empty; a calendar event fills in the people and the place.",
+    lead: "Names and a note for this meeting only. With the vocabulary, which is for every meeting, they are used for the transcript and the minutes. They may be left empty; a calendar event fills in the people and the place. Names go to the AI you chose too; with 'This computer' they stay here.",
     people: "People",
     peopleHint: "Separated by commas",
     place: "Site",
@@ -231,7 +231,7 @@ const en: Strings = {
     add: "Add",
     remove: "Remove {{name}}",
     typeHint:
-      "Type a name and press Enter to add it. Names stay on this computer and no one else sees them.",
+      "Type a name and press Enter to add it. Names are sent along to the AI you chose for the minutes. Choose 'This computer' and they never leave it.",
   },
   permissionLost: {
     typing: "To use dictation, allow Seogi again in Accessibility",
@@ -676,7 +676,7 @@ const en: Strings = {
     placeField: "Site",
     noteField: "Meeting note",
     contextHint:
-      "The names, site and note are used for the transcript and the minutes once the recording ends. They may be left empty.",
+      "The names, site and note are used for the transcript and the minutes once the recording ends. They may be left empty. Names go to the AI you chose too; with 'This computer' they stay here.",
   },
   onboarding: {
     steps: "First-run steps",
