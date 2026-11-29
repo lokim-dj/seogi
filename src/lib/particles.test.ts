@@ -70,6 +70,13 @@ assert.equal(withParticle("MacBook Pro", "으로"), "MacBook Pro로"); // 프로
 assert.equal(withParticle("Outlook", "으로"), "Outlook으로"); // 아웃룩으로
 assert.equal(withParticle("Logitech", "을를"), "Logitech을"); // 로지텍을
 assert.equal(withParticle("GitHub", "을를"), "GitHub를"); // 깃허브를
+assert.equal(withParticle("Whale", "이가"), "Whale이"); // 웨일이
+assert.equal(withParticle("Whale", "으로"), "Whale로"); // 웨일로
+assert.equal(withParticle("App", "을를"), "App을"); // 앱을
+assert.equal(withParticle("WhatsApp", "이가"), "WhatsApp이"); // 왓츠앱이
+assert.equal(withParticle("KakaoTalk", "이가"), "KakaoTalk이"); // 카카오톡이
+assert.equal(withParticle("진척 50%", "을를"), "진척 50%를"); // 퍼센트를
+assert.equal(withParticle("'50%'", "이가"), "'50%'가");
 assert.equal(withParticle("SLACK", "을를"), "SLACK을"); // 슬랙을
 
 // Nothing to tell by: both forms, as Korean writes them when unsure.

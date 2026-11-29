@@ -59,6 +59,8 @@ const LETTER: Record<string, number> = { L: RIEUL, M: SOME, N: SOME, R: RIEUL };
  * skipped: "회의 (2차)" is judged by 차.
  */
 export function finalOf(word: string): number | null {
+  // A percent sign is read aloud, 퍼센트, which ends open: "50%를".
+  if (/%[^0-9A-Za-z가-힣]*$/u.test(word)) return NONE;
   const text = word.replace(/[^0-9A-Za-z가-힣]+$/u, "");
   const last = text.slice(-1);
   if (!last) return null;
@@ -83,10 +85,11 @@ export function finalOf(word: string): number | null {
   }
   // A word, as it is usually written in Korean.
   const end = letters.toLowerCase();
-  // Excel 엑셀; Google 구글, Apple 애플.
-  if (/(l|[^aeiou]le)$/.test(end)) return RIEUL;
+  // Excel 엑셀; Google 구글, Apple 애플; Whale 웨일, Mobile 모바일.
+  if (/(l|le)$/.test(end)) return RIEUL;
   // Zoom 줌, Notion 노션, Slack 슬랙; a silent e after m or n: iPhone 아이폰.
-  if (/(m|n|ng|ck|[aeiou][mn]e)$/.test(end)) return SOME;
+  // A doubled p and -lk close it too: App 앱, WhatsApp 왓츠앱, KakaoTalk 카카오톡.
+  if (/(m|n|ng|ck|pp|lk|[aeiou][mn]e)$/.test(end)) return SOME;
   // A stop after one short vowel closes the syllable: Mac 맥, chat 챗, web 웹,
   // and so do -ook and -ech: MacBook 맥북, Logitech 로지텍. After a long
   // vowel or another consonant it gets its own 으: meet 미트, test 테스트,
