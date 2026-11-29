@@ -10,7 +10,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { platform } from "@tauri-apps/plugin-os";
 import { commands, type CalendarCheck, type SignIns } from "@/bindings";
 import { NS } from "../i18n";
-import { friendlyPath, keysLabel, keysShort, shortModel } from "../lib/format";
+import { friendlyPath, keysLabel, shortModel } from "../lib/format";
 import { gigabytes, gigabytesShort, minutesToDownload } from "../lib/speech";
 import {
   KEY_OWNERS,
@@ -101,10 +101,7 @@ export default function Onboarding() {
     void commands.seogiDictation().then((dictation) => {
       if (!dictation.enabled || !dictation.shortcut) return;
       const mac = platform() === "macos";
-      const keys = mac
-        ? keysShort(dictation.shortcut, true)
-        : keysLabel(dictation.shortcut, false);
-      setDictationKeys(keys.replace(/space/i, "Space"));
+      setDictationKeys(keysLabel(dictation.shortcut, mac));
     });
     // Whether the key could be registered: dictation starts listening a
     // moment after the app starts, so this looks once that has happened.

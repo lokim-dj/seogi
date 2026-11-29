@@ -10,7 +10,7 @@ import { FlagGlyph, RightIcon, StopGlyph } from "../components/icons";
 import { setMeetingInfo } from "../components/MeetingContext";
 import { PeopleLine } from "../components/People";
 import { NS } from "../i18n";
-import { clock, keysShort } from "../lib/format";
+import { clock, keysLabel } from "../lib/format";
 import { useSeogi } from "../store";
 
 const KINDS = ["consult", "vendor", "meeting"] as const;
@@ -151,7 +151,7 @@ export default function Recording() {
             <FlagGlyph className="rt" />
             {t("recording.mark")}
             {config ? (
-              <span className="k">{keysShort(config.mark_shortcut, mac)}</span>
+              <span className="k">{keysLabel(config.mark_shortcut, mac)}</span>
             ) : null}
           </button>
           <button

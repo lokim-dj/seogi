@@ -314,6 +314,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The shortcut is never cut short: on a narrow window it wraps. */
+  .a-rec .lbl .keys {
+    white-space: normal;
+  }
   .a-rec .lbl b {
     font-size: 16px;
     letter-spacing: -0.02em;

@@ -1047,7 +1047,10 @@ await flow(
   async (page, called) => {
     const keys = page.getByRole("combobox", { name: "단축키" });
     const first = await keys.locator("option").first().textContent();
-    expect(first?.startsWith("⌥Space"), "Option+Space is not the default");
+    expect(
+      first?.startsWith("Option+Space"),
+      "Option+Space is not the default",
+    );
     await page.getByText("다른 앱 Handy 도").waitFor({ timeout: 2000 });
     await keys.selectOption("ctrl+shift+space");
     await page.waitForTimeout(300);

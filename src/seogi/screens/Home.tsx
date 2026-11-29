@@ -29,7 +29,7 @@ import PermissionNotice from "../components/PermissionNotice";
 import SpeechModelNotice from "../components/SpeechModelNotice";
 import { ConfirmDelete, busy } from "../components/DeleteMeeting";
 import { NS } from "../i18n";
-import { clock, daysAgo, fullDay, hm, keysShort, longDay } from "../lib/format";
+import { clock, daysAgo, fullDay, hm, keysLabel, longDay } from "../lib/format";
 import { arrange, goingNow, nextAfter } from "../lib/upcoming";
 import { MICROPHONE_DENIED, useSeogi } from "../store";
 
@@ -134,7 +134,7 @@ export default function Home() {
           >
             <SearchIcon />
             <span>{t("band.find")}</span>
-            <span className="t3">{mac ? "⌘K" : "Ctrl+K"}</span>
+            <span className="t3">{mac ? "Command+K" : "Ctrl+K"}</span>
           </button>
           <button
             type="button"
@@ -286,10 +286,10 @@ function RecordLine({ onNote }: { onNote: (note: string) => void }) {
         ) : (
           <>
             <b>{t("band.record")}</b>
-            <span>
+            <span className="keys">
               {config
                 ? t("home.shortcutAnywhere", {
-                    keys: keysShort(config.record_shortcut, mac),
+                    keys: keysLabel(config.record_shortcut, mac),
                   })
                 : null}
             </span>
