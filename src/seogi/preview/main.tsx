@@ -911,7 +911,7 @@ mockIPC(
     switch (command) {
       // The few commands that change something, so a flow can be walked.
       case "seogi_set_config":
-        Object.assign(config, args.config as Config);
+        Object.assign(config, args.after as Config);
         return null;
       case "seogi_copy_last_dictation":
         return null;

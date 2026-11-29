@@ -242,7 +242,7 @@ export default function Settings() {
   };
 
   const save = async (next: Config) => {
-    const error = await saveConfig(next);
+    const error = await saveConfig(config, next);
     setNote(error ? t("failed", { reason: error }) : t("settings.saved"));
   };
 
@@ -320,7 +320,7 @@ export default function Settings() {
     const address = result.data.address || source;
     setNewUrl("");
     if (config.calendar_urls.includes(address)) return;
-    const error = await saveConfig({
+    const error = await saveConfig(config, {
       ...config,
       calendar_urls: [...config.calendar_urls, address],
     });
@@ -347,7 +347,10 @@ export default function Settings() {
     const chosen = on
       ? [...config.mac_calendars.filter((other) => other !== id), id]
       : config.mac_calendars.filter((other) => other !== id);
-    const error = await saveConfig({ ...config, mac_calendars: chosen });
+    const error = await saveConfig(config, {
+      ...config,
+      mac_calendars: chosen,
+    });
     if (error) {
       setNote(t("failed", { reason: error }));
       return;

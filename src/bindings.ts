@@ -1175,9 +1175,9 @@ async seogiMicrophones() : Promise<Result<Microphone[], string>> {
 async seogiConfig() : Promise<Config> {
     return await TAURI_INVOKE("seogi_config");
 },
-async seogiSetConfig(config: Config) : Promise<Result<null, string>> {
+async seogiSetConfig(before: Config, after: Config) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("seogi_set_config", { config }) };
+    return { status: "ok", data: await TAURI_INVOKE("seogi_set_config", { before, after }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
