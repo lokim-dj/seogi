@@ -560,13 +560,68 @@ mod tests {
     #[test]
     fn written_words_are_not_a_key() {
         let config = config();
-        for keys in ["⌃⌥R", "컨트롤 알트 R", "Ctrl+Alt+", "", "  "] {
+        for keys in ["⌃⌥R", "컨트롤 알트 R", "Ctrl+Alt+"] {
             assert_eq!(
                 shortcut_problem(ShortcutKind::Record, keys, &config, "").as_deref(),
                 Some("shortcut_refused"),
                 "{keys}"
             );
         }
+    }
+
+    /// "None" turns a shortcut off, as the settings file has always allowed,
+    /// even while the dictation key is also empty.
+    #[test]
+    fn no_key_turns_a_shortcut_off() {
+        let config = config();
+        for keys in ["", "  "] {
+            assert_eq!(shortcut_problem(ShortcutKind::Record, keys, &config, ""), None);
+            assert_eq!(shortcut_problem(ShortcutKind::Mark, keys, &config, ""), None);
+        }
+        let off = Config {
+            record_shortcut: String::new(),
+            mark_shortcut: String::new(),
+            ..Config::default()
+        };
+        assert_eq!(shortcut_problem(ShortcutKind::Mark, "", &off, ""), None);
+    }
+
+    /// Picking the key already saved is skipped only when the system really
+    /// holds it; a key that failed at startup is tried again, and turning off
+    /// a key that never worked still saves "none".
+    #[test]
+    fn the_same_key_is_skipped_only_when_it_works() {
+        assert!(unchanged("Ctrl+Alt+R", Some("ctrl+alt+r"), "Ctrl+Alt+R"));
+        assert!(unchanged("", None, ""));
+        assert!(unchanged("", None, "  "));
+        assert!(!unchanged("Ctrl+Alt+R", None, "Ctrl+Alt+R"));
+        assert!(!unchanged("Ctrl+Alt+R", None, ""));
+        assert!(!unchanged("Ctrl+Alt+R", Some("Ctrl+Alt+R"), ""));
+        assert!(!unchanged("Ctrl+Alt+R", Some("Ctrl+Alt+R"), "Ctrl+Alt+F9"));
+    }
+
+    /// A saved key the system does not hold is named, so the settings can
+    /// say it does not work; an empty one is off, not broken.
+    #[test]
+    fn a_saved_key_the_system_does_not_hold_is_named() {
+        let config = config();
+        let mut held = HeldShortcuts::default();
+        assert_eq!(
+            held.not_working(&config),
+            vec![ShortcutKind::Record, ShortcutKind::Mark]
+        );
+        held.set(ShortcutKind::Record, "ctrl+alt+r");
+        assert_eq!(held.not_working(&config), vec![ShortcutKind::Mark]);
+        held.set(ShortcutKind::Mark, "Ctrl+Alt+M");
+        assert!(held.not_working(&config).is_empty());
+        assert_eq!(held.get(ShortcutKind::Mark), Some("Ctrl+Alt+M"));
+        held.set(ShortcutKind::Mark, "");
+        assert_eq!(held.get(ShortcutKind::Mark), None);
+        let off = Config {
+            mark_shortcut: String::new(),
+            ..config.clone()
+        };
+        assert!(held.not_working(&off).is_empty());
     }
 
     #[test]
