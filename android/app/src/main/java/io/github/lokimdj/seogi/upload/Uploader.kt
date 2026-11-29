@@ -47,6 +47,19 @@ sealed interface TokenResult {
 fun Uploader.Outcome.needsLoginNotice(everSignedIn: Boolean) = this == Uploader.Outcome.NEED_LOGIN && everSignedIn
 
 /**
+ * The user asked to try [r] again: it waits for the queue once more. A full
+ * Drive held up every recording, so all it held up wait again together.
+ */
+suspend fun RecordingStore.tryAgain(r: Recording) {
+    val again = if (r.error == UploadError.DRIVE_FULL) heldByFullDrive(this) else listOf(r.id)
+    again.forEach { id -> update(id) { it.copy(upload = UploadState.WAITING, error = null) } }
+}
+
+/** The recordings a full Drive stopped. */
+private fun heldByFullDrive(store: RecordingStore) =
+    store.all.value.filter { it.upload == UploadState.FAILED && it.error == UploadError.DRIVE_FULL }.map { it.id }
+
+/**
  * Uploads every recording that still needs it, oldest first, one at a time:
  * the sidecar JSON, then the audio in 8 MB pieces through a resumable
  * session. Progress is saved after every piece, so an upload stopped by the
@@ -79,12 +92,16 @@ class Uploader(
         var folderId: String?
     }
 
-    enum class Outcome { DONE, RETRY, NEED_LOGIN }
+    enum class Outcome { DONE, RETRY, NEED_LOGIN, DRIVE_FULL }
 
     /**
      * One pass over everything waiting, oldest first. A recording that fails
      * for a reason the queue handles itself does not hold up the ones after
      * it; the pass then ends with [Outcome.RETRY] so the queue comes back.
+     *
+     * A full Drive stops the pass: every recording waiting is marked as held
+     * up by it, and none is sent again until one goes through (a new
+     * recording after space was freed) or the user tries again.
      */
     suspend fun runAll(): Outcome {
         var outcome = Outcome.DONE
@@ -95,10 +112,15 @@ class Uploader(
                 .filter { it.needsUpload && it.id !in tried && !skip(it.id) }
                 .minByOrNull { it.startedAt } ?: break
             tried += next.id
+            val before = finished
             when (uploadOne(next)) {
-                Outcome.DONE -> Unit
+                Outcome.DONE -> if (finished > before) roomAgain()
                 Outcome.NEED_LOGIN -> return Outcome.NEED_LOGIN
                 Outcome.RETRY -> outcome = Outcome.RETRY
+                Outcome.DRIVE_FULL -> {
+                    holdForFullDrive()
+                    return Outcome.DRIVE_FULL
+                }
             }
         }
         gatherLate()
@@ -149,6 +171,10 @@ class Uploader(
                     return Outcome.DONE
                 } catch (e: DriveHttpException) {
                     when {
+                        e.driveFull -> {
+                            fail(id, UploadError.DRIVE_FULL)
+                            return Outcome.DRIVE_FULL
+                        }
                         e.code == 401 && !authRetried -> authRetried = true
                         e.code == 401 || (e.code == 403 && e.message.orEmpty().contains("insufficient", true)) -> {
                             fail(id, UploadError.NEED_LOGIN)
@@ -262,6 +288,20 @@ class Uploader(
         io { drive.updateSmall(token, keep.id, JSON_MIME, bytes) }
         mine.drop(1).forEach { extra -> io { drive.trash(token, extra.id) } }
         return keep.id
+    }
+
+    /** Drive is full: everything waiting is held up by it, not sent only to be refused. */
+    private suspend fun holdForFullDrive() {
+        store.all.value.filter { it.needsUpload && !skip(it.id) }.forEach { r ->
+            store.update(r.id) { it.copy(upload = UploadState.FAILED, error = UploadError.DRIVE_FULL) }
+        }
+    }
+
+    /** An upload went through, so Drive has room: the ones a full Drive held up wait again. */
+    private suspend fun roomAgain() {
+        heldByFullDrive(store).forEach { id ->
+            store.update(id) { it.copy(upload = UploadState.WAITING, error = null) }
+        }
     }
 
     private suspend fun backToWaiting(id: String) = withContext(NonCancellable) {

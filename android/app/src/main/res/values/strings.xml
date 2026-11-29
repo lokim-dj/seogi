@@ -13,6 +13,7 @@
     <string name="notice_upload_stopped">녹음을 올리지 못했어요</string>
     <string name="notice_need_login">구글 로그인이 풀렸어요. 서기를 열어 다시 로그인하면 이어서 올립니다.</string>
     <string name="notice_missing">폰에서 녹음 파일을 찾지 못했어요.</string>
+    <string name="notice_drive_full">구글 드라이브 저장 공간이 가득 찼어요. 공간을 비운 뒤 서기에서 \'지금 다시\'를 누르면 이어서 올립니다. 녹음은 폰에 그대로 있어요.</string>
     <string name="error_cannot_record">녹음을 시작하지 못했어요. 서기를 열어 둔 채 다시 눌러 주세요.</string>
     <string name="mic_needed">마이크를 허용해야 녹음할 수 있어요. 설정 › 권한에서 마이크를 켜 주세요.</string>
     <string name="error_mic_busy">마이크를 다른 앱이 쓰고 있어요. 통화나 다른 녹음을 끝내고 다시 눌러 주세요.</string>
@@ -75,6 +76,7 @@
     <string name="err_server">드라이브 오류</string>
     <string name="err_need_login">로그인 필요</string>
     <string name="err_missing">폰에 없음</string>
+    <string name="err_drive_full">드라이브 공간 없음</string>
     <string name="sub_failed_auto">실패 · %1$s · 연결되면 알아서 다시</string>
     <string name="sub_failed">실패 · %1$s</string>
     <string name="sub_after_previous">앞 파일 다음</string>
