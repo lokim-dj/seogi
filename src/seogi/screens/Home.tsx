@@ -31,6 +31,7 @@ import { ConfirmDelete, busy } from "../components/DeleteMeeting";
 import { NS } from "../i18n";
 import { clock, daysAgo, fullDay, hm, keysLabel, longDay } from "../lib/format";
 import { arrange, goingNow, nextAfter } from "../lib/upcoming";
+import { minutesStopped } from "../lib/waiting";
 import { MICROPHONE_DENIED, useSeogi } from "../store";
 
 const RECORDING_KINDS = [
@@ -935,6 +936,10 @@ function Status({ meeting }: { meeting: MeetingSummary }) {
         </span>
       );
     case "transcribed":
+      // Stopped trying: in red, as needing a look, not as waiting (#140).
+      if (minutesStopped(meeting)) {
+        return <span className="st rt">{t("home.minutesStopped")}</span>;
+      }
       return <span className="st t3">{t("home.transcribed")}</span>;
     case "recording":
       return (

@@ -11,6 +11,7 @@ import { platform } from "@tauri-apps/plugin-os";
 import { commands, type CalendarCheck, type SignIns } from "@/bindings";
 import { NS } from "../i18n";
 import { friendlyPath, keysLabel, shortModel } from "../lib/format";
+import { downloading, startDownload } from "../lib/downloads";
 import { gigabytes, gigabytesShort, minutesToDownload } from "../lib/speech";
 import {
   KEY_OWNERS,
@@ -57,7 +58,7 @@ export default function Onboarding() {
   );
   const [owner, setOwner] = useState<KeyOwner>("anthropic");
   const [key, setKey] = useState("");
-  const [pulling, setPulling] = useState(false);
+  const [pulling, setPulling] = useState(() => !!downloading("summary"));
   const [url, setUrl] = useState("");
   const [checking, setChecking] = useState(false);
   const [calendar, setCalendar] = useState<CalendarCheck | null>(null);
@@ -190,12 +191,27 @@ export default function Onboarding() {
     !readiness.ollama_models.includes("gemma3:12b");
   const loginFound = signIns?.[tool] === "signed_in";
 
+  // A pull started before this screen opened: wait for it here too.
+  useEffect(() => {
+    const going = downloading("summary");
+    if (!going) return;
+    void going.then(() => {
+      setPulling(false);
+      void refreshSetup();
+    });
+  }, [refreshSetup]);
+
+  // Through the shared downloads, so the settings opened while it runs show
+  // it under way rather than offer a second one.
   const pull = async () => {
     setPulling(true);
     await saveConfig(config, { ...config, summary: LOCAL });
-    const result = await commands.seogiPullSummaryModel();
+    await startDownload("summary", async () => {
+      const result = await commands.seogiPullSummaryModel();
+      if (result.status === "error") setTrouble(result.error);
+      return result;
+    });
     setPulling(false);
-    if (result.status === "error") setTrouble(result.error);
     await refreshSetup();
   };
 

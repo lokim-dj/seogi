@@ -193,13 +193,23 @@ impl Config {
         self.dictation = current.dictation.clone();
     }
 
+    /// The two meeting shortcuts as they are saved in `current`. They change
+    /// only through `Secretary::set_shortcut`, which registers a key with
+    /// the system before saving it, so the settings screen sending every
+    /// setting back cannot save a key that was never registered.
+    pub fn keep_shortcuts_of(&mut self, current: &Config) {
+        self.record_shortcut = current.record_shortcut.clone();
+        self.mark_shortcut = current.mark_shortcut.clone();
+    }
+
     /// These settings with what a screen changed put on them: each setting
     /// that differs between `before`, the copy the screen read, and `after`,
     /// what it sends back, is taken from `after`; every other one stays as
     /// it is now. So a screen holding a copy from before another place
     /// changed a setting (an event muted in the banner, a folder watched)
     /// cannot undo that change by saving something else. The dictation
-    /// settings stay as they are either way ([`Config::keep_dictation_of`]).
+    /// settings and the meeting shortcuts stay as they are either way
+    /// ([`Config::keep_dictation_of`], [`Config::keep_shortcuts_of`]).
     pub fn with_changes(&self, before: &Config, after: &Config) -> Result<Config> {
         let mut merged = serde_json::to_value(self)?;
         let before = serde_json::to_value(before)?;
@@ -217,6 +227,7 @@ impl Config {
         }
         let mut config: Config = serde_json::from_value(merged)?;
         config.keep_dictation_of(self);
+        config.keep_shortcuts_of(self);
         Ok(config)
     }
 
@@ -535,10 +546,31 @@ mod tests {
         assert!(!from_screen.remind);
     }
 
+    /// The shortcuts change only through `Secretary::set_shortcut`, which
+    /// registers them first; a screen sending every setting back with an old
+    /// copy must not put back a key that is no longer registered.
+    #[test]
+    fn the_settings_screen_cannot_undo_a_shortcut() {
+        let saved = Config {
+            record_shortcut: "Ctrl+Shift+F9".to_string(),
+            ..Config::default()
+        };
+        let mut from_screen = Config {
+            record_shortcut: "아무 글자".to_string(),
+            mark_shortcut: String::new(),
+            remind: false,
+            ..Config::default()
+        };
+        from_screen.keep_shortcuts_of(&saved);
+        assert_eq!(from_screen.record_shortcut, "Ctrl+Shift+F9");
+        assert_eq!(from_screen.mark_shortcut, saved.mark_shortcut);
+        assert!(!from_screen.remind);
+    }
+
     #[test]
     fn a_config_from_the_screen_keeps_the_events_muted_in_the_banner() {
         // #127: the settings screen read its copy before the banner muted an
-        // event, then saved a new shortcut from that copy.
+        // event, then saved another setting from that copy.
         let read_by_screen = Config::default();
         let mut now = read_by_screen.clone();
         now.muted_events = vec!["weekly-standup".to_string()];
@@ -549,11 +581,17 @@ mod tests {
             since_ms: 1,
         });
         let mut from_screen = read_by_screen.clone();
+        from_screen.remind_minutes_before = read_by_screen.remind_minutes_before + 5;
         from_screen.record_shortcut = "Ctrl+Alt+Q".to_string();
         let saved = now.with_changes(&read_by_screen, &from_screen).unwrap();
         assert_eq!(saved.muted_events, vec!["weekly-standup".to_string()]);
         assert_eq!(saved.watched, now.watched);
-        assert_eq!(saved.record_shortcut, "Ctrl+Alt+Q");
+        assert_eq!(
+            saved.remind_minutes_before,
+            from_screen.remind_minutes_before
+        );
+        // The shortcuts change only through `Secretary::set_shortcut`.
+        assert_eq!(saved.record_shortcut, now.record_shortcut);
         // What the screen changed is saved, even back to what it read.
         let mut unmuted = now.clone();
         unmuted.muted_events.clear();

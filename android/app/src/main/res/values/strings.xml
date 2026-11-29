@@ -157,6 +157,7 @@
     <string name="e_fix_line">이 줄 고치기</string>
     <string name="e_name_speaker">말한 사람 이름</string>
     <string name="e_keep">고치기</string>
+    <string name="e_unsent">고친 것을 아직 드라이브에 보내지 못했어요. 폰에 남아 있고, 연결되면 보내요.</string>
     <string name="e_hint">할 일을 눌러 끝냄 표시, 줄이나 이름을 눌러 고칠 수 있어요. 컴퓨터에도 보입니다.</string>
     <string name="p_play">듣기</string>
     <string name="p_pause">멈춤</string>
@@ -292,5 +293,5 @@
     <string name="login_app_setup">앱 설정 문제로 로그인할 수 없어요(오류 %1$d). 서기의 GitHub 페이지에 글로 알려 주세요.</string>
     <string name="login_failed_code">%1$s (오류 %2$d)</string>
     <string name="login_done">%1$s 계정에 연결했어요</string>
-    <string name="login_failed">로그인하지 못했어요. 회사 계정이면 관리자가 외부 앱을 막아 두었을 수 있어요. 관리자에게 \'서기\' 앱 하나만 허용해 달라고 부탁하거나 개인 계정으로 해 보세요.</string>
+    <string name="login_failed">로그인하지 못했어요. 잠시 뒤 다시 해 보세요. 계속 안 되면 다른 구글 계정으로 해 보세요.</string>
 </resources>

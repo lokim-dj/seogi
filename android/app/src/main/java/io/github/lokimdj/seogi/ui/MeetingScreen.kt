@@ -79,6 +79,8 @@ fun MeetingScreen(
     onTake: (OtherEdit) -> Unit = {},
     /** Where "←" goes back to, by name (#197); the home when null. */
     backTo: String? = null,
+    /** Changes made here that could not reach Drive yet (#186). */
+    unsent: Boolean = false,
 ) {
     val zone = ZoneId.systemDefault()
     var more by rememberSaveable { mutableStateOf(false) }
@@ -97,6 +99,9 @@ fun MeetingScreen(
                         stringResource(if (fromPhone) R.string.m_from_phone else R.string.m_from_computer),
                     ).joinToString(" · ")
                     T(sub, size = 12.5.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 3.dp))
+                    if (unsent) {
+                        T(stringResource(R.string.e_unsent), size = 12.5.sp, color = pal.rt, quiet = true, modifier = Modifier.padding(top = 10.dp))
+                    }
                     if (doc != null && doc.summary.isNotBlank()) {
                         T(doc.summary, size = 14.sp, color = pal.t2, quiet = true, modifier = Modifier.padding(top = 12.dp))
                     }

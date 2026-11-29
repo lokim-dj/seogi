@@ -6,6 +6,7 @@ import io.github.lokimdj.seogi.upload.DriveReader
 import io.github.lokimdj.seogi.upload.SharedRoot
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -107,6 +108,16 @@ class MeetingLibrary(
     private fun computerFile(id: String) = File(dir, "${safe(id)}.computer-edits.json")
     private fun phoneFile(id: String) = File(dir, "${safe(id)}.phone-edits.json")
 
+    // Changes still here from an earlier run of the app were not sent either.
+    private val unsentState = MutableStateFlow(state.value.filter { phoneEdits(it.id).pending }.map { it.id }.toSet())
+
+    /**
+     * Meetings with changes made here that the last try could not send to
+     * Drive (#186); they stay on the phone and go with the next send. A
+     * change still on its first way is not in it.
+     */
+    val unsent: StateFlow<Set<String>> = unsentState.asStateFlow()
+
     /** Bumped whenever a meeting's changes change, so the screen reads them again. */
     private val editsState = MutableStateFlow(0)
     val editsChanged: StateFlow<Int> = editsState.asStateFlow()
@@ -182,24 +193,47 @@ class MeetingLibrary(
     /** Sends this phone's changes that Drive does not have yet. Never throws. */
     suspend fun pushEdits(): Outcome = lock.withLock {
         val waiting = state.value.filter { phoneEdits(it.id).pending }
-        if (waiting.isEmpty()) return@withLock Outcome.DONE
+        // Meetings whose changes stay here after this try: every waiting one is
+        // sent, or failed, or (after a stop or a cancel) counted as failed, so this is the mark.
+        val failed = mutableSetOf<String>()
+        fun done(outcome: Outcome): Outcome {
+            unsentState.value = failed.toSet()
+            return outcome
+        }
+        if (waiting.isEmpty()) {
+            unsentState.value = emptySet()
+            return@withLock Outcome.DONE
+        }
         val token = when (val t = tokens()) {
             is TokenResult.Ok -> t.token
-            TokenResult.NeedLogin -> return@withLock Outcome.NEED_LOGIN
-            TokenResult.Offline -> return@withLock Outcome.OFFLINE
+            TokenResult.NeedLogin -> { failed += waiting.map { it.id }; return@withLock done(Outcome.NEED_LOGIN) }
+            TokenResult.Offline -> { failed += waiting.map { it.id }; return@withLock done(Outcome.OFFLINE) }
         }
         var outcome = Outcome.DONE
-        for (m in waiting) {
+        for ((i, m) in waiting.withIndex()) {
             try {
                 push(token, m)
+            } catch (e: CancellationException) {
+                failed += waiting.drop(i).map { it.id }
+                done(Outcome.FAILED)
+                throw e
             } catch (e: IOException) {
-                return@withLock Outcome.OFFLINE
+                failed += waiting.drop(i).map { it.id }
+                return@withLock done(Outcome.OFFLINE)
             } catch (e: DriveHttpException) {
-                if (needsLogin(e)) return@withLock Outcome.NEED_LOGIN
+                if (needsLogin(e)) {
+                    failed += waiting.drop(i).map { it.id }
+                    return@withLock done(Outcome.NEED_LOGIN)
+                }
+                failed += m.id
+                outcome = Outcome.FAILED
+            } catch (e: Exception) {
+                // An answer not expected: this meeting's changes wait, as "never throws" says.
+                failed += m.id
                 outcome = Outcome.FAILED
             }
         }
-        outcome
+        done(outcome)
     }
 
     /**

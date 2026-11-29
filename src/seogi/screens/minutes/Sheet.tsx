@@ -16,6 +16,7 @@ import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { type Player } from "../../lib/player";
 import { doubtCount, doubted } from "../../lib/doubts";
 import { titleNeeded } from "../../lib/tasks";
+import { minutesStopped, troubleWord } from "../../lib/waiting";
 import {
   againNote,
   type AgainNote,
@@ -573,9 +574,10 @@ function NoMinutes({
     <div className="mt-8">
       <p className="m-0 max-w-[60ch] text-[15px] leading-[1.7] t2">
         {said}{" "}
-        {meeting.error
-          ? t(`trouble.${meeting.error}`, { defaultValue: "" })
+        {troubleWord(meeting)
+          ? t(`trouble.${troubleWord(meeting)}`, { defaultValue: "" })
           : null}
+        {minutesStopped(meeting) ? ` ${t("minutes.triedOften")}` : null}
       </p>
       {offer.speech || offer.minutes ? (
         <div className="flex flex-wrap items-center gap-2.5 mt-3">
