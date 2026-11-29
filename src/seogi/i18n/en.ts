@@ -231,7 +231,7 @@ const en: Strings = {
     add: "Add",
     remove: "Remove {{name}}",
     typeHint:
-      "Type a name and press Enter to add it. Names stay on this computer and no one else sees them.",
+      "Type a name and press Enter to add it. Names are sent along to the AI you chose for the minutes. Choose 'This computer' and they never leave it.",
   },
   permissionLost: {
     typing: "To use dictation, allow Seogi again in Accessibility",
