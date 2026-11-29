@@ -43,7 +43,6 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.CommonStatusCodes
 import io.github.lokimdj.seogi.data.Edits
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.MeetingLibrary
@@ -91,6 +90,7 @@ import io.github.lokimdj.seogi.upload.DeleteWindow
 import io.github.lokimdj.seogi.upload.Deleter
 import io.github.lokimdj.seogi.upload.DriveApi
 import io.github.lokimdj.seogi.upload.GoogleAuth
+import io.github.lokimdj.seogi.upload.LoginFailure
 import io.github.lokimdj.seogi.upload.UploadQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -187,12 +187,13 @@ class MainActivity : ComponentActivity() {
 
     private fun loginErrorText(e: Exception): String {
         val code = (e as? ApiException)?.statusCode
-        return when (code) {
-            CommonStatusCodes.CANCELED -> getString(R.string.login_not_finished)
-            CommonStatusCodes.NETWORK_ERROR -> getString(R.string.login_offline)
-            CommonStatusCodes.DEVELOPER_ERROR -> getString(R.string.login_app_setup, code)
-            null -> getString(R.string.login_failed)
-            else -> getString(R.string.login_failed_code, getString(R.string.login_failed), code)
+        return when (LoginFailure.of(code)) {
+            LoginFailure.NOT_FINISHED -> getString(R.string.login_not_finished)
+            LoginFailure.OFFLINE -> getString(R.string.login_offline)
+            LoginFailure.APP_SETUP -> getString(R.string.login_app_setup, code)
+            // Not guessed at (#188): try again, with Google's code when there is one.
+            LoginFailure.UNKNOWN ->
+                if (code == null) getString(R.string.login_failed) else getString(R.string.login_failed_code, getString(R.string.login_failed), code)
         }
     }
 
