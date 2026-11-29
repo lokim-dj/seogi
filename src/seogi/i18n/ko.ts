@@ -243,8 +243,9 @@ const ko = {
   update: {
     available: "새 버전 {{version}}{{version, 이가}} 있어요",
     install: "설치",
-    busy: "녹음이나 회의록 정리가 끝나면 설치할 수 있어요",
+    busy: "받아 두고, 녹음·정리가 끝나면 설치해요",
     downloading: "받는 중 {{percent}}%",
+    waiting: "끝나면 설치하고 다시 켜요",
     restarting: "다시 켜는 중",
     failed: "설치하지 못했어요. 다시 눌러 주세요.",
   },
