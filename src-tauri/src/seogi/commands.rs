@@ -1710,6 +1710,7 @@ fn ask_tiny(provider: &Provider, secrets: llm::Secrets<'_>) -> Result<(), String
 #[tauri::command]
 #[specta::specta]
 pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<SummaryTry, String> {
+    let secretary = secretary.inner().clone();
     let provider = secretary.config().summary;
     off_screen(move || {
         let started = std::time::Instant::now();
