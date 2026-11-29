@@ -562,6 +562,22 @@ fn ask_with(batch: &[usize], send: &dyn Fn(&[usize]) -> anyhow::Result<Value>) -
         Ok(answer) => Answer::Lines(read(&answer, batch)),
         Err(e) => {
             let reason = format!("{e:#}");
+            if reason.contains(llm::CUT_OFF) && batch.len() > 1 {
+                // The answer did not fit: ask about half as much at a time.
+                warn!(
+                    "Polishing {} lines at once is too much for the model; asking in two halves",
+                    batch.len()
+                );
+                let (first, second) = batch.split_at(batch.len() / 2);
+                return match (ask_with(first, send), ask_with(second, send)) {
+                    (Answer::Lines(mut lines), Answer::Lines(more)) => {
+                        lines.extend(more);
+                        Answer::Lines(lines)
+                    }
+                    (Answer::Limit, _) | (_, Answer::Limit) => Answer::Limit,
+                    _ => Answer::Failed,
+                };
+            }
             warn!("Polishing a batch failed: {reason}");
             if llm::hit_limit(&reason) {
                 Answer::Limit

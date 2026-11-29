@@ -548,11 +548,19 @@ pub fn parse_json(text: &str) -> Result<Value> {
 
 /// What a provider's error says when the model ran out of room for its
 /// answer. Callers look for it to ask about less at a time.
-pub const CUT_OFF: &str = "the answer was cut off at the model's output limit";
+/// The key providers' cut-off answers say it too.
+pub const CUT_OFF: &str = crate::llm_client::CUT_OFF;
 
 /// The most tokens a local model may answer with. An answer that needs more
 /// is reported as cut off, and the caller asks about less at a time.
 const ANSWER_TOKENS: u32 = 8_192;
+
+/// The most tokens a model behind an Anthropic key may answer with (the API
+/// needs a number). Thinking counts toward it, and a window of a busy meeting
+/// asks for many items each with a quote: 4,096, which is plenty for a
+/// dictation, cut such answers off. Large, yet small enough that an answer
+/// comes back without streaming.
+const KEY_ANSWER_TOKENS: u32 = 16_000;
 
 /// A context size that holds the request and its answer. Korean runs about a
 /// token per character, sometimes more.
@@ -678,7 +686,14 @@ fn anthropic_at(
         request.system, request.schema, request.user
     );
     let answer = tauri::async_runtime::block_on(async {
-        crate::llm_client::send_chat_completion(&provider, api_key, model, prompt, true).await
+        crate::llm_client::send_anthropic_message(
+            &provider,
+            api_key,
+            model,
+            prompt,
+            KEY_ANSWER_TOKENS,
+        )
+        .await
     })
     .map_err(|e| anyhow!(e))?;
     answer.ok_or_else(|| anyhow!("Anthropic's answer has no text"))

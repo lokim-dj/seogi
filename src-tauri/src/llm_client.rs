@@ -139,6 +139,11 @@ struct ChatMessageResponse {
     content: Option<String>,
 }
 
+/// What the error says when the answer was cut off at the provider's output
+/// limit (`finish_reason: "length"`, `stop_reason: "max_tokens"`). The minutes
+/// look for it to ask about less at a time (`seogi::llm::CUT_OFF`).
+pub const CUT_OFF: &str = "the answer was cut off at the model's output limit";
+
 /// Output budget for Anthropic Messages requests, where `max_tokens` is
 /// required. Ample for a cleaned-up dictation.
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
@@ -671,7 +676,9 @@ pub async fn send_chat_completion_with_schema(
     // it would silently drop the end of the dictation (or, for structured
     // output, paste unparseable JSON).
     if choice.finish_reason.as_deref() == Some("length") {
-        return Err("Response was truncated at the provider's output token limit".to_string());
+        return Err(format!(
+            "Response was truncated: {CUT_OFF} (the provider's output token limit)"
+        ));
     }
 
     Ok(choice.message.content)
@@ -739,8 +746,7 @@ pub(crate) async fn send_anthropic_message(
     // silently drop the end of the dictation.
     if message.stop_reason.as_deref() == Some("max_tokens") {
         return Err(format!(
-            "Response was truncated at the {} token limit",
-            max_tokens
+            "Response was truncated: {CUT_OFF} ({max_tokens} tokens)"
         ));
     }
 
