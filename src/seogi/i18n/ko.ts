@@ -409,6 +409,7 @@ const ko = {
     checkTitle: "확인 필요 {{n}}곳",
     checkLead:
       "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고 맞게 고치면 됩니다.",
+    checkPast: "그 밖에 {{n}}곳은 본문에 흐리게 '확인'으로 표시해 두었습니다.",
     listen5: "5초 듣기",
     listen5From: "{{time}}부터 5초 듣기",
     reason: {

@@ -440,10 +440,11 @@ pub(super) fn weight(template: &Template, key: &str, entry: &Entry) -> u32 {
     weight
 }
 
-/// Leaves at most `most` entries to be checked by ear, the weightiest. Of
-/// the rest, one the checker found no clear support for is dropped (it may
-/// not have been said); the others are kept, shown faintly. Returns how many
-/// were dropped.
+/// Leaves at most `most` entries to be checked by ear first, the
+/// weightiest. Of the rest, one the checker found no clear support for is
+/// dropped (it may not have been said); the others are kept, shown faintly,
+/// with their reasons: still doubted, never counted as checked. Returns how
+/// many were dropped.
 pub(super) fn keep_checks(
     template: &Template,
     entries: &mut Vec<(String, Entry)>,
@@ -475,7 +476,6 @@ pub(super) fn keep_checks(
             // Said two ways, or an amount no one says so: shown faintly it
             // would read as fact, so it stays to be heard past the limit.
         } else {
-            entry.reasons.clear();
             entry.faint = true;
         }
     }
@@ -684,7 +684,7 @@ mod tests {
         let dropped = keep_checks(&template, &mut entries, 3);
         let mut checked: Vec<&str> = entries
             .iter()
-            .filter(|(_, e)| e.needs_check())
+            .filter(|(_, e)| e.needs_check() && !e.faint)
             .map(|(_, e)| e.text.as_str())
             .collect();
         checked.sort_unstable();

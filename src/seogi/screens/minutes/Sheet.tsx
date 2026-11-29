@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, type Meeting } from "@/bindings";
+import { commands, type Entry, type Meeting } from "@/bindings";
 import { TimeKey, useLength } from "../../components/common";
 import DocumentWords from "../../components/DocumentWords";
 import { Marked } from "../../components/Found";
@@ -90,14 +90,22 @@ export function Sheet({
     ...sections.filter((s) => s.key === "open"),
   ];
   const story = minutes?.story ?? [];
+  const doubted = (entry: Entry) => (entry.reasons ?? []).length > 0;
+  // The few put first; the doubts past them stay faint where they stand,
+  // marked, and are only counted here.
   const checks = sections.flatMap((section) =>
     section.entries
-      .filter((entry) => (entry.reasons ?? []).length > 0)
+      .filter((entry) => doubted(entry) && !entry.faint)
       .map((entry, index) => ({
         section,
         entry,
         key: `${section.key}-${index}`,
       })),
+  );
+  const pastChecks = sections.reduce(
+    (n, section) =>
+      n + section.entries.filter((e) => doubted(e) && e.faint).length,
+    0,
   );
 
   // What needs a look sits folded under 자세히; a red line by 할 일 says
@@ -295,7 +303,7 @@ export function Sheet({
             {t("minutes.notRechecked")}
           </p>
         ) : null}
-        {checks.length > 0 ? (
+        {checks.length + pastChecks > 0 ? (
           <Fold
             id="check-fold"
             title={t("minutes.checkFold")}
@@ -334,6 +342,11 @@ export function Sheet({
                 ) : null}
               </div>
             ))}
+            {pastChecks > 0 ? (
+              <p className="mt-2 mb-0 text-[13.5px] t3">
+                {t("minutes.checkPast", { n: pastChecks })}
+              </p>
+            ) : null}
           </Fold>
         ) : null}
         {others.map((section) => (

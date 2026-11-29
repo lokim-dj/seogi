@@ -185,9 +185,16 @@ pub fn minutes_markdown(
         .sections
         .iter()
         .flat_map(|section| section.entries.iter().map(move |entry| (section, entry)))
-        .filter(|(_, entry)| entry.needs_check())
+        .filter(|(_, entry)| entry.needs_check() && !entry.faint)
         .collect();
-    if !flagged.is_empty() {
+    // Doubts past the few put first: marked where they stand, counted here.
+    let past = minutes
+        .sections
+        .iter()
+        .flat_map(|section| &section.entries)
+        .filter(|entry| entry.needs_check() && entry.faint)
+        .count();
+    if !flagged.is_empty() || past > 0 {
         out.push_str("## 확인 필요\n\n");
         out.push_str("들어 보고 확인할 것 (시각을 눌러 그 대목만 들으면 됩니다):\n\n");
         for (section, entry) in &flagged {
@@ -198,6 +205,11 @@ pub fn minutes_markdown(
                 entry.text,
                 reasons.join(", "),
                 times(entry)
+            ));
+        }
+        if past > 0 {
+            out.push_str(&format!(
+                "- 그 밖에 {past}개는 본문에 _(확인 필요)_로 표시해 두었습니다.\n"
             ));
         }
         out.push('\n');
@@ -1062,7 +1074,7 @@ mod tests {
         minutes.sections[2].entries.push(past);
         let markdown = minutes_markdown(&minutes, &transcript, &Header::default(), &[]);
         assert!(!markdown.contains("- [아직 안 정한 것] 줄눈 색 회색"));
-        assert!(markdown.contains("- 그 밖에 1개는 아래 본문에 _(확인 필요)_로 표시해 두었습니다."));
+        assert!(markdown.contains("- 그 밖에 1개는 본문에 _(확인 필요)_로 표시해 두었습니다."));
         assert!(markdown.contains("- 줄눈 색 회색 _(확인 필요)_ `00:03:20`"));
     }
 
