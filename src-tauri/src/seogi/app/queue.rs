@@ -367,15 +367,18 @@ impl Secretary {
     }
 
     /// Has a meeting whose minutes are ready put in the shared Drive
-    /// folder, when Google is connected: a phone's meeting always, one of
-    /// this computer's when the setting says so. Not connected, nothing
-    /// changes.
+    /// folder, when Google is connected: a phone's meeting always (it came
+    /// from that account's Drive), one of this computer's when the setting
+    /// says so and it was made after the account was connected here (older
+    /// ones go up with "지난 회의 올리기"). Not connected, nothing changes.
     fn put_in_drive(&self, meeting: &Meeting) {
         if !self.phone_status().connected {
             return;
         }
-        if meeting.origin == Origin::Phone || self.config().drive_upload_own {
+        if meeting.origin == Origin::Phone {
             self.uploads.want(&meeting.id);
+        } else if self.config().drive_upload_own {
+            self.uploads.want_if_new(&meeting.id, meeting.started_at_ms);
         }
     }
 

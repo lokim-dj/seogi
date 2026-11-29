@@ -119,9 +119,12 @@ pub struct Config {
     /// files, so it is where the minutes are looked for on the phone.
     pub minutes_beside_source: bool,
     /// With Google connected, put the meetings recorded or brought in on
-    /// this computer in the shared Drive folder too, once their minutes are
-    /// ready ("이 컴퓨터에서 녹음한 회의도 올리기"). A phone's meetings always
-    /// get their minutes there.
+    /// this computer (imported files and watched folders too) in the shared
+    /// Drive folder, once their minutes are ready ("이 컴퓨터의 회의도
+    /// 올리기 (녹음·가져온 파일)"). A phone's meetings always get their
+    /// minutes there. Off for a new install (ADR 0002, decision 3); a file
+    /// saved before this setting existed was on and stays on.
+    #[serde(default = "yes")]
     pub drive_upload_own: bool,
     /// And their recordings with them ("녹음 파일도 올리기"); the text goes
     /// either way.
@@ -156,7 +159,7 @@ impl Default for Config {
             mark_shortcut: "Ctrl+Alt+M".to_string(),
             muted_events: Vec::new(),
             minutes_beside_source: true,
-            drive_upload_own: true,
+            drive_upload_own: false,
             drive_upload_audio: true,
             polish: false,
             dictation: DictationConfig::default(),
@@ -427,6 +430,29 @@ mod tests {
             std::fs::write(dir.path().join(FILE_NAME), text).unwrap();
             assert_eq!(Config::load(dir.path()).dictation.enabled, saved);
         }
+    }
+
+    /// A new install puts only the phone's meetings in Drive (ADR 0002,
+    /// decision 3). A file from before the setting existed was on, today's
+    /// value, and stays on; a file that says either way keeps it.
+    #[test]
+    fn computer_meetings_stay_off_drive_for_a_new_install_only() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!Config::load(dir.path()).drive_upload_own);
+        assert!(!Config::default().drive_upload_own);
+
+        std::fs::write(dir.path().join(FILE_NAME), r#"{"set_up": true}"#).unwrap();
+        assert!(Config::load(dir.path()).drive_upload_own);
+
+        for saved in [false, true] {
+            let text = format!(r#"{{"set_up": true, "drive_upload_own": {saved}}}"#);
+            std::fs::write(dir.path().join(FILE_NAME), text).unwrap();
+            assert_eq!(Config::load(dir.path()).drive_upload_own, saved);
+        }
+
+        // A new install's first save writes the key, so it stays off.
+        Config::default().save(dir.path()).unwrap();
+        assert!(!Config::load(dir.path()).drive_upload_own);
     }
 
     const QWEN: &str = "handy-computer/Qwen3-ASR-1.7B-gguf/Qwen3-ASR-1.7B-Q8_0.gguf";
