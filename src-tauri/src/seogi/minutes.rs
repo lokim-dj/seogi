@@ -376,6 +376,54 @@ impl Minutes {
         given
     }
 
+    /// Ticks off the tasks that the user ticked off in `old`, minutes of the
+    /// same meeting written before. Only the same task is ticked: one with
+    /// the same words (the minutes' own, or the user's) and the same owner,
+    /// spaces, marks and letter case aside, each old tick used once. A task
+    /// told in other words stays unticked: a task that looks done but is
+    /// not is worse than a tick to give again. A source time alone is not
+    /// enough either, since one line can hold more than one task.
+    pub fn carry_done(&mut self, old: &Minutes) {
+        let key = |text: &str| -> String {
+            text.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let mut ticked: Vec<(Vec<String>, String)> = old
+            .sections
+            .iter()
+            .filter(|section| section.kind == SectionKind::Actions)
+            .flat_map(|section| &section.entries)
+            .filter(|entry| entry.done && !entry.added)
+            .map(|entry| {
+                let mut words = vec![key(&entry.text)];
+                if let Some(original) = &entry.original {
+                    words.push(key(original));
+                }
+                (words, key(&entry.owner))
+            })
+            .collect();
+        let tasks = self
+            .sections
+            .iter_mut()
+            .filter(|section| section.kind == SectionKind::Actions)
+            .flat_map(|section| section.entries.iter_mut());
+        for entry in tasks {
+            let (text, owner) = (key(&entry.text), key(&entry.owner));
+            if text.is_empty() {
+                continue;
+            }
+            if let Some(at) = ticked
+                .iter()
+                .position(|(words, by)| *by == owner && words.contains(&text))
+            {
+                ticked.remove(at);
+                entry.done = true;
+            }
+        }
+    }
+
     /// Counts again what was checked and what is to be checked, after the
     /// user took an entry out, put it back or added one. An entry the user
     /// added was not checked against the recording, so it is neither.
@@ -774,5 +822,66 @@ mod tests {
         }))
         .unwrap();
         assert!(old.id.is_empty());
+    }
+
+    #[test]
+    fn a_tick_carries_over_only_to_the_same_task_told_the_same_way() {
+        let tasks = |entries: Vec<Entry>| -> Minutes {
+            let mut minutes: Minutes = serde_json::from_value(serde_json::json!({
+                "template_id": "meeting", "template_name": "회의", "title": "", "summary": "",
+                "sections": [], "verified": 0, "to_check": 0, "dropped": 0, "written_by": ""
+            }))
+            .unwrap();
+            minutes.sections.push(MinutesSection {
+                key: "actions".into(),
+                title: "할 일".into(),
+                kind: SectionKind::Actions,
+                entries,
+                removed: Vec::new(),
+            });
+            minutes
+        };
+        let task = |text: &str, owner: &str, done: bool| Entry {
+            owner: owner.into(),
+            done,
+            added: false,
+            ..Entry::added(text)
+        };
+        let mut changed = task("견적서 고쳐 보내기", "박", true);
+        changed.rewrite("견적서를 월요일까지 고쳐 보내기");
+        let old = tasks(vec![
+            task("도면을 금요일까지 보내기.", "김", true),
+            task("현장 사진 정리", "", true),
+            changed,
+            task("자재 목록 확인", "이", false),
+            task("예산표 공유", "최", true),
+        ]);
+        let mut new = tasks(vec![
+            // The same words, but for spaces and marks: the same task.
+            task("도면을 금요일까지  보내기", "김", false),
+            // The same words, someone else: not the same task.
+            task("현장 사진 정리", "정", false),
+            // The minutes' own words of a task the user changed.
+            task("견적서 고쳐 보내기", "박", false),
+            // Never ticked: stays as it is.
+            task("자재 목록 확인", "이", false),
+            // Told otherwise: not guessed at.
+            task("예산표를 모두에게 공유", "최", false),
+            // Told twice: only one takes the one tick.
+            task("도면을 금요일까지 보내기", "김", false),
+        ]);
+        new.carry_done(&old);
+        let done: Vec<bool> = new.sections[0].entries.iter().map(|e| e.done).collect();
+        assert_eq!(done, [true, false, true, false, false, false]);
+
+        // Other sections are not tasks: nothing carries there.
+        let mut items = old.clone();
+        items.sections[0].kind = SectionKind::Items;
+        let mut new = items.clone();
+        for entry in &mut new.sections[0].entries {
+            entry.done = false;
+        }
+        new.carry_done(&items);
+        assert!(new.sections[0].entries.iter().all(|e| !e.done));
     }
 }

@@ -235,6 +235,12 @@ pub struct Meeting {
     /// the one shown by default and saved as `회의록.md`.
     #[serde(default)]
     pub minutes: Vec<Minutes>,
+    /// The user asked for the minutes to be written again. The ones there
+    /// are stay, on the screen and on disk, until the new ones are written
+    /// (#157). Not written while unset, so a record that asks for nothing
+    /// reads as it always did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewrite_minutes: bool,
     /// How long writing the minutes took, and the whole of the processing.
     #[serde(default)]
     pub minutes_ms: u64,
@@ -364,10 +370,35 @@ impl Meeting {
             transcript: None,
             stats: None,
             minutes: Vec::new(),
+            rewrite_minutes: false,
             minutes_ms: 0,
             total_ms: 0,
             polish: None,
         }
+    }
+
+    /// Whether minutes are to be written: there are none yet, or the user
+    /// asked for new ones.
+    pub fn wants_minutes(&self) -> bool {
+        self.minutes.is_empty() || self.rewrite_minutes
+    }
+
+    /// Asks for the minutes to be written again. The ones there are stay
+    /// until [`take_minutes`](Self::take_minutes) puts the new ones in
+    /// their place, so a rewrite that fails or waits leaves them be.
+    pub fn ask_for_new_minutes(&mut self) {
+        self.rewrite_minutes = true;
+    }
+
+    /// Puts newly written minutes in place of the old ones, if any. A task
+    /// the user ticked off stays ticked when the new minutes have the same
+    /// task ([`Minutes::carry_done`]).
+    pub fn take_minutes(&mut self, mut minutes: Minutes) {
+        if let Some(old) = self.minutes.first() {
+            minutes.carry_done(old);
+        }
+        self.minutes = vec![minutes];
+        self.rewrite_minutes = false;
     }
 
     pub fn summary(&self, folder: &Path) -> MeetingSummary {
@@ -1459,5 +1490,70 @@ mod tests {
         let read = meeting.transcript.as_ref().unwrap().as_read();
         assert_eq!(read.segments[0].text, "그 걸레받이는 회색으로");
         assert_eq!(read.segments[1].text, "우물천장을 내리면");
+    }
+
+    /// Minutes with one list of tasks, `(text, owner, done)` each.
+    fn minutes_with_tasks(summary: &str, tasks: &[(&str, &str, bool)]) -> Minutes {
+        let entries: Vec<serde_json::Value> = tasks
+            .iter()
+            .map(|(text, owner, done)| {
+                serde_json::json!({
+                    "text": text, "owner": owner, "due": "", "done": done,
+                    "sources": [{ "ms": 0, "quote": "" }], "reasons": []
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "template_id": "meeting", "template_name": "회의", "title": "",
+            "summary": summary,
+            "sections": [{ "key": "actions", "title": "할 일", "kind": "actions", "entries": entries }],
+            "verified": 0, "to_check": 0, "dropped": 0, "written_by": ""
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn minutes_asked_for_again_stay_until_the_new_ones_are_written() {
+        use crate::seogi::transcript::Transcript;
+        let mut meeting = meeting("m1", 0);
+        meeting.transcript = Some(Transcript::default());
+        meeting.minutes = vec![minutes_with_tasks(
+            "예전 회의록",
+            &[("도면 보내기", "김", true)],
+        )];
+        assert!(!meeting.wants_minutes());
+
+        meeting.ask_for_new_minutes();
+        assert!(meeting.wants_minutes(), "new minutes are to be written");
+        assert_eq!(meeting.minutes[0].summary, "예전 회의록");
+
+        // On disk too, through a restart: the old minutes and the request.
+        let folder = tempfile::tempdir().unwrap();
+        Library::save(&meeting, folder.path()).unwrap();
+        assert!(folder.path().join(MINUTES_NAME).exists());
+        let read = Library::read(folder.path()).unwrap();
+        assert_eq!(read.minutes[0].summary, "예전 회의록");
+        assert!(read.wants_minutes());
+
+        // The new ones are written: only now do they take the old ones' place.
+        let mut meeting = read;
+        meeting.take_minutes(minutes_with_tasks(
+            "새 회의록",
+            &[("도면 보내기", "김", false), ("견적 다시 내기", "", false)],
+        ));
+        assert!(!meeting.wants_minutes(), "the request is answered");
+        assert_eq!(meeting.minutes.len(), 1);
+        assert_eq!(meeting.minutes[0].summary, "새 회의록");
+        let done: Vec<bool> = meeting.minutes[0].sections[0]
+            .entries
+            .iter()
+            .map(|entry| entry.done)
+            .collect();
+        assert_eq!(done, [true, false], "the same task keeps its tick");
+
+        // A record without the request, as every meeting before it, reads
+        // as one that asks for nothing; and it is not written when unset.
+        let json = serde_json::to_string(&meeting).unwrap();
+        assert!(!json.contains("rewrite_minutes"));
     }
 }
