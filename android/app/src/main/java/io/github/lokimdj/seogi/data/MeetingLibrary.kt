@@ -6,8 +6,12 @@ import io.github.lokimdj.seogi.upload.DriveReader
 import io.github.lokimdj.seogi.upload.SharedRoot
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -392,15 +396,13 @@ class MeetingLibrary(
             val whole = m.audioSize ?: total
             if (whole > 0) onProgress((got.toFloat() / whole).coerceIn(0f, 1f))
         }
-        // Interruptible (#195): "멈추기" cancels the caller, which stops the
-        // network read at once; what came so far stays in the piece for next time.
         try {
-            runInterruptible { reader.download(token, fileId, part, progress) }
+            fetch(token, fileId, part, progress)
         } catch (e: DriveHttpException) {
             if (e.code != 416) throw e
             // Asked from past the end: what is here is not a piece of it.
             part.delete()
-            runInterruptible { reader.download(token, fileId, part, progress) }
+            fetch(token, fileId, part, progress)
         }
         if (m.audioSize != null && part.length() != m.audioSize) {
             if (part.length() > m.audioSize) part.delete()
@@ -408,6 +410,32 @@ class MeetingLibrary(
         }
         if (!part.renameTo(done)) throw IOException("could not keep the download")
         return done
+    }
+
+    /**
+     * One download that a cancel stops at once (#195, "멈추기"): the
+     * connection is closed, even in a stalled read, and what came so far
+     * stays in [part] for the next time. A supervisor scope, so the closed
+     * connection's error after a stop does not outlive the cancel.
+     */
+    private suspend fun fetch(token: String, fileId: String, part: File, progress: (Long, Long) -> Unit) = supervisorScope {
+        val worker = java.util.concurrent.atomic.AtomicReference<Thread?>()
+        val running = async(Dispatchers.IO) {
+            runInterruptible {
+                worker.set(Thread.currentThread())
+                try {
+                    reader.download(token, fileId, part, progress)
+                } finally {
+                    worker.set(null)
+                }
+            }
+        }
+        try {
+            running.await()
+        } catch (e: CancellationException) {
+            worker.get()?.let(reader::stopDownload)
+            throw e
+        }
     }
 
     /** Signed out while playing: the caller asks the user to sign in. */

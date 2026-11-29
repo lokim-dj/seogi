@@ -68,6 +68,8 @@ class MeetingLibraryTest {
         override fun rewriteJson(token: String, fileId: String, text: String) {
             written[fileId] = text
         }
+        @Volatile var stopped = false
+        override fun stopDownload(thread: Thread) { stopped = true }
         /** When set: the download writes half, says so, and then hangs like a slow network. */
         var hang: java.util.concurrent.CountDownLatch? = null
         override fun download(token: String, fileId: String, to: File, onProgress: (Long, Long) -> Unit) {
@@ -75,7 +77,12 @@ class MeetingLibraryTest {
             hang?.let { started ->
                 to.writeBytes(bytes.getValue(fileId).copyOf(2))
                 started.countDown()
-                Thread.sleep(30_000)
+                // Like a stalled socket read: deaf to interrupts, ended only by [stopDownload].
+                val until = System.currentTimeMillis() + 30_000
+                while (!stopped && System.currentTimeMillis() < until) {
+                    try { Thread.sleep(20) } catch (e: InterruptedException) { /* a socket read does not wake */ }
+                }
+                throw IOException("connection closed")
             }
             val b = bytes.getValue(fileId)
             to.writeBytes(b)

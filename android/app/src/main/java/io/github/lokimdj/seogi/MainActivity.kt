@@ -377,11 +377,15 @@ class MainActivity : ComponentActivity() {
                 audioState = AudioState.Downloading(0f)
                 val key = e.key
                 downloadJob = lifecycleScope.launch {
+                    val me = coroutineContext[kotlinx.coroutines.Job]
                     val file = try {
                         withContext(Dispatchers.IO) {
                             app.meetings.audio(m.id, cacheDir) { p ->
                                 lifecycleScope.launch(Dispatchers.Main) {
-                                    if (openKey == key && audioState is AudioState.Downloading) audioState = AudioState.Downloading(p)
+                                    // Not from a download already stopped (#195).
+                                    if (me?.isActive == true && openKey == key && audioState is AudioState.Downloading) {
+                                        audioState = AudioState.Downloading(p)
+                                    }
                                 }
                             }
                         }
@@ -393,7 +397,7 @@ class MainActivity : ComponentActivity() {
                     } catch (x: Exception) {
                         null
                     }
-                    if (openKey != key) return@launch
+                    if (openKey != key || me?.isActive != true) return@launch
                     if (file == null) {
                         audioState = AudioState.Failed
                     } else {

@@ -3,6 +3,7 @@ package io.github.lokimdj.seogi.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -271,20 +272,23 @@ private fun OtherLine(o: OtherEdit, doc: MeetingDoc, onTake: (OtherEdit) -> Unit
 
 @Composable
 private fun TaskLine(t: MeetingDoc.Entry, onPlayAt: (Long?) -> Unit, onTick: () -> Unit) {
-    // The whole line ticks the task, as the hint says (#195); its time keys still play.
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox, onClick = onTick).padding(vertical = 11.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
         Box(
-            Modifier.padding(top = 2.dp, end = 4.dp)
+            Modifier.toggleable(value = t.done, role = Role.Checkbox, onValueChange = { onTick() }).padding(top = 2.dp, end = 4.dp)
                 .size(16.dp).clip(RoundedCornerShape(4.dp))
                 .border(1.5.dp, if (t.done) pal.t3 else pal.t1, RoundedCornerShape(4.dp))
                 .background(if (t.done) pal.t3 else Color.Transparent),
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            T(t.text, size = 14.5.sp, color = if (t.done) pal.t3 else pal.t1, quiet = t.done)
-            val who = listOf(t.owner, t.due).filter { it.isNotBlank() }
-            if (who.isNotEmpty()) T(who.joinToString(" · "), size = 12.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 2.dp))
-            if (t.needsCheck) T(stringResource(R.string.m_needs_check), size = 12.sp, color = pal.rt, quiet = true, modifier = Modifier.padding(top = 2.dp))
+            // The task's words tick it too, as the hint says (#195); its time keys
+            // stay outside, their own keys for a tap and for a screen reader.
+            Column(Modifier.fillMaxWidth().toggleable(value = t.done, role = Role.Checkbox, onValueChange = { onTick() })) {
+                T(t.text, size = 14.5.sp, color = if (t.done) pal.t3 else pal.t1, quiet = t.done)
+                val who = listOf(t.owner, t.due).filter { it.isNotBlank() }
+                if (who.isNotEmpty()) T(who.joinToString(" · "), size = 12.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 2.dp))
+                if (t.needsCheck) T(stringResource(R.string.m_needs_check), size = 12.sp, color = pal.rt, quiet = true, modifier = Modifier.padding(top = 2.dp))
+            }
             Sources(t.sources, onPlayAt)
         }
     }
