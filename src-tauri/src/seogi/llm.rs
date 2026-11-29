@@ -254,7 +254,9 @@ pub fn cannot_use(error: &str) -> bool {
 /// model first offered for it (as `src/seogi/lib/summary.ts` has them).
 const KEY_NAMES: [&str; 3] = ["anthropic", "openai", "gemini"];
 
-fn key_way(name: &str) -> Option<Provider> {
+/// The way a saved key called `name` writes minutes, with the model first
+/// offered for it; `None` for a name the settings do not offer.
+pub fn key_way(name: &str) -> Option<Provider> {
     let compatible = |base_url: &str, model: &str| Provider::OpenAiCompatible {
         base_url: base_url.to_string(),
         model: model.to_string(),

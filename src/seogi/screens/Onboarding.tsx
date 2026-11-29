@@ -259,6 +259,8 @@ export default function Onboarding() {
         if (key.trim()) {
           const saved = await commands.seogiSetKey(owner, key.trim());
           if (saved.status === "error") setTrouble(saved.error);
+          else if (saved.data !== "works")
+            setTrouble(t(`settings.keyCheck.${saved.data}`));
         }
       }
     }
