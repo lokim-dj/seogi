@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { commands, type Entry, type Meeting } from "@/bindings";
+import { commands, type Meeting } from "@/bindings";
 import { TimeKey, useLength } from "../../components/common";
 import DocumentWords from "../../components/DocumentWords";
 import { Marked } from "../../components/Found";
@@ -14,6 +14,7 @@ import { useConfirmRedo } from "../../components/Edit";
 import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { type Player } from "../../lib/player";
+import { doubtCount, doubted } from "../../lib/doubts";
 import { titleNeeded } from "../../lib/tasks";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
@@ -90,7 +91,6 @@ export function Sheet({
     ...sections.filter((s) => s.key === "open"),
   ];
   const story = minutes?.story ?? [];
-  const doubted = (entry: Entry) => (entry.reasons ?? []).length > 0;
   // The few put first; the doubts past them stay faint where they stand,
   // marked, and are only counted here.
   const checks = sections.flatMap((section) =>
@@ -102,11 +102,10 @@ export function Sheet({
         key: `${section.key}-${index}`,
       })),
   );
-  const pastChecks = sections.reduce(
-    (n, section) =>
-      n + section.entries.filter((e) => doubted(e) && e.faint).length,
-    0,
-  );
+  // Every doubt, faint or not: the same number as the home's, the
+  // banner's and the tray's.
+  const allChecks = doubtCount(sections);
+  const pastChecks = allChecks - checks.length;
 
   // What needs a look sits folded under 자세히; a red line by 할 일 says
   // so at the top and opens it, so it is not found only by scrolling down.
@@ -123,9 +122,9 @@ export function Sheet({
     fold.querySelector("summary")?.focus({ preventScroll: true });
   };
   const checkLink =
-    checks.length > 0 ? (
+    allChecks > 0 ? (
       <button type="button" className="lnk ml-auto rt" onClick={goCheck}>
-        {t("minutes.toCheck", { n: checks.length })}
+        {t("minutes.toCheck", { n: allChecks })}
       </button>
     ) : null;
 
@@ -303,11 +302,11 @@ export function Sheet({
             {t("minutes.notRechecked")}
           </p>
         ) : null}
-        {checks.length + pastChecks > 0 ? (
+        {allChecks > 0 ? (
           <Fold
             id="check-fold"
             title={t("minutes.checkFold")}
-            count={checks.length}
+            count={allChecks}
             countRed
           >
             <p className="mt-0 mb-2 text-[13.5px] t3">
