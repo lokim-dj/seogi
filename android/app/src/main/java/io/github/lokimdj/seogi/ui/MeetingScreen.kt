@@ -77,6 +77,8 @@ fun MeetingScreen(
     onFixLine: (startMs: Long, text: String) -> Unit = { _, _ -> },
     onNameSpeaker: (id: Int, name: String) -> Unit = { _, _ -> },
     onTake: (OtherEdit) -> Unit = {},
+    /** Where "←" goes back to, by name (#197); the home when null. */
+    backTo: String? = null,
 ) {
     val zone = ZoneId.systemDefault()
     var more by rememberSaveable { mutableStateOf(false) }
@@ -84,7 +86,7 @@ fun MeetingScreen(
     var changing by rememberSaveable { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
-        BackBar(null, onBack)
+        BackBar(null, onBack, back = backTo ?: stringResource(R.string.home))
         LazyColumn(Modifier.weight(1f)) {
             item {
                 Column(Modifier.padding(top = 14.dp, bottom = 18.dp)) {
