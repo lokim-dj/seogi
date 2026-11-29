@@ -1245,6 +1245,86 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_key_says_why_in_the_users_words() {
+        // What the key providers answer, as the client reports it.
+        let failed =
+            |status: &str, body: &str| format!("API request failed with status {status}: {body}");
+
+        // A key that is wrong.
+        for error in [
+            failed(
+                "401 Unauthorized",
+                r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+            ),
+            failed(
+                "401 Unauthorized",
+                r#"{"error":{"message":"Incorrect API key provided: sk-abc***.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#,
+            ),
+            failed(
+                "400 Bad Request",
+                r#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}]"#,
+            ),
+        ] {
+            assert_eq!(trouble_code(&error), "summary_key", "{error}");
+        }
+
+        // A key with no money or quota left.
+        for error in [
+            failed(
+                "400 Bad Request",
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#,
+            ),
+            failed(
+                "429 Too Many Requests",
+                r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}}"#,
+            ),
+            failed(
+                "402 Payment Required",
+                r#"{"error":{"message":"Insufficient Balance"}}"#,
+            ),
+        ] {
+            assert_eq!(trouble_code(&error), "summary_credit", "{error}");
+        }
+
+        // Too many requests for now.
+        for error in [
+            failed(
+                "429 Too Many Requests",
+                r#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}"#,
+            ),
+            failed(
+                "429 Too Many Requests",
+                r#"{"error":{"message":"Rate limit reached on tokens per min (TPM)","type":"tokens","code":"rate_limit_exceeded"}}"#,
+            ),
+        ] {
+            assert_eq!(trouble_code(&error), "summary_rate_limit", "{error}");
+        }
+
+        // Really not connected.
+        assert_eq!(
+            trouble_code(
+                "HTTP request failed (kind: request, connect, url: https://api.anthropic.com/v1/messages): caused by: client error (Connect) -> dns error -> failed to lookup address information: nodename nor servname provided, or not known"
+            ),
+            "summary_offline"
+        );
+
+        // A model the key cannot use.
+        assert_eq!(
+            trouble_code(&failed(
+                "404 Not Found",
+                r#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-nonexistent"}}"#,
+            )),
+            "summary_model_refused"
+        );
+
+        // A plan's limit stays a plan's limit.
+        assert_eq!(
+            trouble_code("Claude Code: You've hit your 5-hour limit · resets 4pm"),
+            "summary_limit"
+        );
+    }
+
+    #[test]
     fn a_command_line_tool_falls_back_to_its_own_choice_of_model() {
         let chosen = Provider::CodexCli {
             model: "Astra".into(),
