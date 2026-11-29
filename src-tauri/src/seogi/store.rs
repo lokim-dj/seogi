@@ -611,7 +611,7 @@ fn date_in_name(name: &str) -> Option<(i64, std::ops::Range<usize>)> {
     use std::sync::LazyLock;
     static FULL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})[-_ T]+(\d{2})[-_.:시 ]?(\d{2})(?:[-_.:분 ]?(\d{2}))?",
+            r"(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})[-_ T]+(\d{2})[-_.:시 ]?(\d{2})(?:[-_.:분]?(\d{2}))?",
         )
         .expect("a valid pattern")
     });
@@ -619,8 +619,9 @@ fn date_in_name(name: &str) -> Option<(i64, std::ops::Range<usize>)> {
         Regex::new(r"(?:^|\D)(\d{2})(\d{2})(\d{2})[-_ ](\d{2})(\d{2})(\d{2})(?:\D|$)")
             .expect("a valid pattern")
     });
-    // The phone's own form first: there a title that starts with a number
-    // ("12월 계획") must not be read as the seconds.
+    // The phone's own form first. In every form a title that starts with a
+    // number ("12월 계획") must not be read as the seconds, so seconds never
+    // follow the minutes after a space: they would be cut out of the title.
     if let Some((at, rest)) = dated_prefix(name) {
         return Some((at, 0..name.len() - rest.len()));
     }
@@ -1294,6 +1295,20 @@ mod tests {
         assert_eq!(title_in_name("2025-11-24 14-00 주간 회의"), "주간 회의");
         assert_eq!(title_in_name("주간 회의 2025-11-24 1400"), "주간 회의");
         assert_eq!(title_in_name("주간_회의_20251124_140012"), "주간_회의");
+        // A title that starts with a number keeps it, whatever the form.
+        assert_eq!(title_in_name("2025-11-26 13-35 12월 계획"), "12월 계획");
+        assert_eq!(title_in_name("20251126_1335 10차 회의"), "10차 회의");
+        assert_eq!(
+            title_in_name("동네 모임 2025-11-26 1335 12월"),
+            "동네 모임 12월"
+        );
+        assert_eq!(
+            time_in_name("2025-11-26 13-35 12월 계획.m4a"),
+            Local
+                .with_ymd_and_hms(2025, 11, 26, 13, 35, 0)
+                .single()
+                .map(|time| time.timestamp_millis())
+        );
         assert_eq!(
             title_in_name("2025-13-24 1400 주간 회의"),
             "2025-13-24 1400 주간 회의"
