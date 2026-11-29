@@ -220,7 +220,9 @@ impl Secretary {
             return Ok(());
         }
 
-        if meeting.minutes.is_empty() {
+        // Minutes asked for again replace the old ones only once written.
+        let rewriting = !meeting.minutes.is_empty() && meeting.rewrite_minutes;
+        if meeting.wants_minutes() {
             let to_try = self.ways_to_write();
             if to_try.is_empty() {
                 return self.wait_for_a_way(&mut meeting, &folder);
@@ -292,6 +294,11 @@ impl Secretary {
         meeting.error_detail.clear();
         meeting.retry_at_ms = 0;
         self.save(&meeting, &folder)?;
+        if rewriting {
+            // New minutes, new tasks: changes made to the old ones, here and
+            // on the phone, are set aside now that the old ones are gone.
+            self.uploads.reset_edits(&meeting.id, now_ms());
+        }
         self.write_evidence(&meeting, &folder);
         self.leave_minutes_beside_source(&meeting, &folder);
 
@@ -652,7 +659,7 @@ impl Secretary {
                 }
                 let mut minutes = output.minutes;
                 minutes.give_ids();
-                meeting.minutes = vec![minutes];
+                meeting.take_minutes(minutes);
                 Ok(true)
             }
             Ok(None) => Ok(false),

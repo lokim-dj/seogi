@@ -3056,6 +3056,13 @@ capture_note?: string; transcript?: Transcript | null; stats?: Stats | null;
  */
 minutes?: Minutes[]; 
 /**
+ * The user asked for the minutes to be written again. The ones there
+ * are stay, on the screen and on disk, until the new ones are written
+ * (#157). Not written while unset, so a record that asks for nothing
+ * reads as it always did.
+ */
+rewrite_minutes?: boolean; 
+/**
  * How long writing the minutes took, and the whole of the processing.
  */
 minutes_ms?: number; total_ms?: number; 

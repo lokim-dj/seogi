@@ -375,6 +375,54 @@ impl Minutes {
         given
     }
 
+    /// Ticks off the tasks that the user ticked off in `old`, minutes of the
+    /// same meeting written before. Only the same task is ticked: one with
+    /// the same words (the minutes' own, or the user's) and the same owner,
+    /// spaces, marks and letter case aside, each old tick used once. A task
+    /// told in other words stays unticked: a task that looks done but is
+    /// not is worse than a tick to give again. A source time alone is not
+    /// enough either, since one line can hold more than one task.
+    pub fn carry_done(&mut self, old: &Minutes) {
+        let key = |text: &str| -> String {
+            text.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let mut ticked: Vec<(Vec<String>, String)> = old
+            .sections
+            .iter()
+            .filter(|section| section.kind == SectionKind::Actions)
+            .flat_map(|section| &section.entries)
+            .filter(|entry| entry.done && !entry.added)
+            .map(|entry| {
+                let mut words = vec![key(&entry.text)];
+                if let Some(original) = &entry.original {
+                    words.push(key(original));
+                }
+                (words, key(&entry.owner))
+            })
+            .collect();
+        let tasks = self
+            .sections
+            .iter_mut()
+            .filter(|section| section.kind == SectionKind::Actions)
+            .flat_map(|section| section.entries.iter_mut());
+        for entry in tasks {
+            let (text, owner) = (key(&entry.text), key(&entry.owner));
+            if text.is_empty() {
+                continue;
+            }
+            if let Some(at) = ticked
+                .iter()
+                .position(|(words, by)| *by == owner && words.contains(&text))
+            {
+                ticked.remove(at);
+                entry.done = true;
+            }
+        }
+    }
+
     /// Counts again what was checked and what is to be checked, after the
     /// user took an entry out, put it back or added one. An entry the user
     /// added was not checked against the recording, so it is neither.

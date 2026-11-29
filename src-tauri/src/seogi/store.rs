@@ -235,6 +235,12 @@ pub struct Meeting {
     /// the one shown by default and saved as `회의록.md`.
     #[serde(default)]
     pub minutes: Vec<Minutes>,
+    /// The user asked for the minutes to be written again. The ones there
+    /// are stay, on the screen and on disk, until the new ones are written
+    /// (#157). Not written while unset, so a record that asks for nothing
+    /// reads as it always did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewrite_minutes: bool,
     /// How long writing the minutes took, and the whole of the processing.
     #[serde(default)]
     pub minutes_ms: u64,
@@ -364,10 +370,35 @@ impl Meeting {
             transcript: None,
             stats: None,
             minutes: Vec::new(),
+            rewrite_minutes: false,
             minutes_ms: 0,
             total_ms: 0,
             polish: None,
         }
+    }
+
+    /// Whether minutes are to be written: there are none yet, or the user
+    /// asked for new ones.
+    pub fn wants_minutes(&self) -> bool {
+        self.minutes.is_empty() || self.rewrite_minutes
+    }
+
+    /// Asks for the minutes to be written again. The ones there are stay
+    /// until [`take_minutes`](Self::take_minutes) puts the new ones in
+    /// their place, so a rewrite that fails or waits leaves them be.
+    pub fn ask_for_new_minutes(&mut self) {
+        self.rewrite_minutes = true;
+    }
+
+    /// Puts newly written minutes in place of the old ones, if any. A task
+    /// the user ticked off stays ticked when the new minutes have the same
+    /// task ([`Minutes::carry_done`]).
+    pub fn take_minutes(&mut self, mut minutes: Minutes) {
+        if let Some(old) = self.minutes.first() {
+            minutes.carry_done(old);
+        }
+        self.minutes = vec![minutes];
+        self.rewrite_minutes = false;
     }
 
     pub fn summary(&self, folder: &Path) -> MeetingSummary {
