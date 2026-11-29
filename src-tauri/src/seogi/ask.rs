@@ -2,9 +2,11 @@
 //!
 //! The answer is written by the summary model from the transcript alone,
 //! and every fact in it must come with the words it rests on. Those words
-//! are then looked up in the transcript: a quote that is not there is
-//! dropped, and an answer left with none is marked as unsupported, so the
-//! screen can say so instead of presenting a guess as an answer.
+//! are then looked up in the transcript: a quote that is not there, or
+//! whose numbers, dates or negations are not the line's, is dropped, and
+//! the line found is shown in the quote's place. An answer left with no
+//! line, or with a number none of its lines says, is marked as unsupported,
+//! so the screen can say so instead of presenting a guess as an answer.
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -14,6 +16,7 @@ use specta::Type;
 use super::llm::{self, Provider, Secrets};
 use super::minutes::{self, Source};
 use super::transcript::{clock, Transcript};
+use super::{amounts, polish};
 
 /// The most transcript sent with a question. A longer recording is searched
 /// for the parts that bear on the question first. A model on this computer
@@ -30,10 +33,12 @@ pub struct Answer {
     pub text: String,
     /// Whether the recording has the answer at all.
     pub found: bool,
-    /// The words the answer rests on, and when they were said.
+    /// The lines the answer rests on, in their own words, and when they
+    /// were said.
     pub sources: Vec<Source>,
     /// The model answered but none of the words it gave are in the
-    /// transcript: not to be trusted as it stands.
+    /// transcript, or the answer gives a number none of those lines says:
+    /// not to be trusted as it stands.
     pub unsupported: bool,
 }
 
@@ -107,18 +112,22 @@ fn checked(transcript: &Transcript, reply: &Value) -> Answer {
         .iter()
         .filter_map(Value::as_str)
     {
-        if let Some((ms, score)) = minutes::locate(transcript, quote) {
-            if score >= FOUND && !sources.iter().any(|source| source.ms == ms) {
+        if let Some((ms, line, score)) = minutes::locate(transcript, quote) {
+            // Word for word it is the line's; retyped, its numbers, dates
+            // and negations must still be the line's.
+            let own = score >= 1.0 || polish::quoted_from(quote, &line);
+            if score >= FOUND && own && !sources.iter().any(|source| source.ms == ms) {
                 sources.push(Source {
                     ms,
-                    quote: quote.trim().to_string(),
+                    quote: line.trim().to_string(),
                 });
             }
         }
     }
     sources.sort_by_key(|source| source.ms);
+    let lines: Vec<&str> = sources.iter().map(|source| source.quote.as_str()).collect();
     Answer {
-        unsupported: found && sources.is_empty(),
+        unsupported: found && (sources.is_empty() || !amounts::backed(&text, &lines.join(" "))),
         text,
         found,
         sources,

@@ -337,6 +337,21 @@ pub fn keep(said: &str, polished: &str, names: &[String]) -> Option<String> {
     kept.then_some(polished)
 }
 
+/// Whether the numbers, amounts, dates and negations of `quoted`, words
+/// retyped from `line`, are the line's own: every number said in the line,
+/// no number or date word the line does not have as often, and the line's
+/// negations neither dropped nor added. The quote may be part of the line,
+/// so a negation elsewhere in the line counts against it: a retyped quote
+/// is trusted only when nothing of this kind could differ.
+pub fn quoted_from(quoted: &str, line: &str) -> bool {
+    let (q, l) = (squeezed(quoted), squeezed(line));
+    let at_most = |words: &[&str]| words.iter().all(|w| count(&q, w) <= count(&l, w));
+    super::amounts::backed(quoted, line)
+        && at_most(NUMBER_WORDS)
+        && at_most(DATE_WORDS)
+        && NEGATIONS.iter().all(|w| count(&q, w) == count(&l, w))
+}
+
 // ----- asking the model ------------------------------------------------------
 
 /// The most lines, and characters, in one request.
