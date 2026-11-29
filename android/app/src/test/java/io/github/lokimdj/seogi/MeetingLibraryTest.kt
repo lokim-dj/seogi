@@ -39,6 +39,11 @@ class MeetingLibraryTest {
 
         override fun ensureFolder(token: String): String { made++; return "ROOT" }
         override fun folderUsable(token: String, folderId: String) = usable && folderId == "ROOT"
+        override fun markedFolders(token: String): List<String> {
+            if (offline) throw IOException("offline")
+            return if (usable) listOf("ROOT") else emptyList()
+        }
+        override fun move(token: String, fileId: String, from: String, to: String) = error("not used")
         override fun folders(token: String, root: String): List<DriveFolder> {
             if (offline) throw IOException("offline")
             return if (root == "ROOT") folders.toList() else emptyList()
@@ -189,10 +194,19 @@ class MeetingLibraryTest {
         assertEquals(MeetingLibrary.Outcome.NEED_LOGIN, library(FakeReader(), signedIn = false).refresh())
     }
 
-    /** A saved folder that went to the trash: the marked one is found (or made) again. */
+    /** A saved folder that went to the trash: the marked one is found again. */
     @Test fun aTrashedFolderIsFoundAgain() = runBlocking {
         val r = FakeReader()
         r.meeting("m1", "견적 회의", 1000)
+        val folder = Folder("OLD")
+        library(r, folder).refresh()
+        assertEquals("ROOT", folder.folderId)
+        assertEquals(0, r.made)
+    }
+
+    /** No marked folder at all: one is made, as uploading does. */
+    @Test fun noMarkedFolderMakesOne() = runBlocking {
+        val r = FakeReader().apply { usable = false }
         val folder = Folder("OLD")
         library(r, folder).refresh()
         assertEquals("ROOT", folder.folderId)

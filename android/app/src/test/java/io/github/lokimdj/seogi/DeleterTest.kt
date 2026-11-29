@@ -37,6 +37,9 @@ class DeleterTest {
         override fun status(token: String, session: String, size: Long): UploadStatus = sessionStatus
         override fun ensureFolder(token: String) = error("not used")
         override fun folderUsable(token: String, folderId: String) = error("not used")
+        override fun markedFolders(token: String) = error("not used")
+        override fun filesIn(token: String, parents: List<String>) = error("not used")
+        override fun move(token: String, fileId: String, from: String, to: String) = error("not used")
         override fun uploadSmall(token: String, folderId: String, name: String, mime: String, bytes: ByteArray, recordingId: String?) = error("not used")
         override fun updateSmall(token: String, fileId: String, mime: String, bytes: ByteArray) = error("not used")
         override fun startSession(token: String, folderId: String, name: String, mime: String, size: Long, recordingId: String?) = error("not used")
