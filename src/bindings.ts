@@ -2523,9 +2523,11 @@ muted_events: string[];
 minutes_beside_source: boolean; 
 /**
  * With Google connected, put the meetings recorded or brought in on
- * this computer in the shared Drive folder too, once their minutes are
- * ready ("이 컴퓨터에서 녹음한 회의도 올리기"). A phone's meetings always
- * get their minutes there.
+ * this computer (imported files and watched folders too) in the shared
+ * Drive folder, once their minutes are ready ("이 컴퓨터의 회의도
+ * 올리기 (녹음·가져온 파일)"). A phone's meetings always get their
+ * minutes there. Off for a new install (ADR 0002, decision 3); a file
+ * saved before this setting existed was on and stays on.
  */
 drive_upload_own: boolean; 
 /**
