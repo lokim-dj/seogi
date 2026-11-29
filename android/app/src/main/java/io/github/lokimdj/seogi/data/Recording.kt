@@ -11,6 +11,8 @@ enum class UploadState { WAITING, UPLOADING, UPLOADED, FAILED }
 enum class UploadError(val retriesByItself: Boolean) {
     OFFLINE(true),
     SERVER(true),
+    /** Drive has no room left (#183): tried again later, and the user is told once. */
+    DRIVE_FULL(true),
     NEED_LOGIN(false),
     MISSING_ON_PHONE(false),
 }

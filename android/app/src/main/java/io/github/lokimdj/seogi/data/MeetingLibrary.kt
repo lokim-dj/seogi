@@ -418,9 +418,9 @@ class MeetingLibrary(
         /** Text files the computer writes; anything else in a meeting's folder is its recording. */
         private val TEXT_ENDINGS = listOf(".json", ".txt", ".md")
 
-        /** Signed out or the permission taken back; a 403 for going too fast is not. */
+        /** Signed out or the permission taken back; a 403 for going too fast, or for a full Drive (#183), is not. */
         internal fun needsLogin(e: DriveHttpException) =
-            e.code == 401 || (e.code == 403 && !e.message.orEmpty().contains("ateLimit", ignoreCase = true))
+            e.code == 401 || (e.code == 403 && !e.driveFull && !e.message.orEmpty().contains("ateLimit", ignoreCase = true))
 
         /** A name safe as a file name here. */
         internal fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9._-]"), "_")

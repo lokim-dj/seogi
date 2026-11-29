@@ -150,6 +150,8 @@ class Uploader(
                 } catch (e: DriveHttpException) {
                     when {
                         e.code == 401 && !authRetried -> authRetried = true
+                        // No room left in Drive: said so, and tried again later (#183).
+                        e.driveFull -> return failRetry(id, UploadError.DRIVE_FULL)
                         e.code == 401 || (e.code == 403 && e.message.orEmpty().contains("insufficient", true)) -> {
                             fail(id, UploadError.NEED_LOGIN)
                             return Outcome.NEED_LOGIN

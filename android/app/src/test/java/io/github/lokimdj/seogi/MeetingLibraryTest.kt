@@ -259,6 +259,8 @@ class MeetingLibraryTest {
         assertTrue(MeetingLibrary.needsLogin(io.github.lokimdj.seogi.upload.DriveHttpException(401, "")))
         assertTrue(MeetingLibrary.needsLogin(io.github.lokimdj.seogi.upload.DriveHttpException(403, "insufficientPermissions")))
         assertFalse(MeetingLibrary.needsLogin(io.github.lokimdj.seogi.upload.DriveHttpException(403, "userRateLimitExceeded")))
+        // #183: a full Drive is not a lost login either.
+        assertFalse(MeetingLibrary.needsLogin(io.github.lokimdj.seogi.upload.DriveHttpException(403, "storageQuotaExceeded")))
     }
 
     @Test fun aMeetingWithoutItsRecordingInDriveHasNothingToDownload() = runBlocking {

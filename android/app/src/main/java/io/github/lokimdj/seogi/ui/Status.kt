@@ -20,6 +20,7 @@ private fun reason(e: UploadError?) = stringResource(
         UploadError.OFFLINE -> R.string.err_offline
         UploadError.NEED_LOGIN -> R.string.err_need_login
         UploadError.MISSING_ON_PHONE -> R.string.err_missing
+        UploadError.DRIVE_FULL -> R.string.err_drive_full
         UploadError.SERVER, null -> R.string.err_server
     },
 )
@@ -49,7 +50,11 @@ fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, d
             val why = reason(r.error)
             val auto = r.error?.retriesByItself ?: true
             if (detailed) {
-                val sub = stringResource(if (auto) R.string.sub_failed_auto else R.string.sub_failed, why)
+                val sub = when {
+                    // Not "when connected": it goes on once Drive has room (#183).
+                    r.error == UploadError.DRIVE_FULL -> stringResource(R.string.sub_failed_full)
+                    else -> stringResource(if (auto) R.string.sub_failed_auto else R.string.sub_failed, why)
+                }
                 LineText(stringResource(R.string.st_retry_now), p.rt, false, "$base · $sub", null)
             } else {
                 LineText(stringResource(R.string.st_failed_retry), p.rt, false, "$base · $why", null)

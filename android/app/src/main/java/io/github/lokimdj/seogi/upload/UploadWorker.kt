@@ -22,6 +22,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val app = applicationContext as SeogiApp
         val settings = app.settings
         val before = app.store.all.value.count { it.error == UploadError.MISSING_ON_PHONE }
+        val fullBefore = app.store.all.value.count { it.error == UploadError.DRIVE_FULL }
         val uploader = Uploader(
             store = app.store,
             drive = DriveApi(),
@@ -43,6 +44,10 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val outcome = uploader.runAll()
         if (app.store.all.value.count { it.error == UploadError.MISSING_ON_PHONE } > before) {
             Notifications.uploadNeedsLook(app, app.getString(R.string.notice_missing))
+        }
+        // Once, when a recording first finds Drive full; the tries after it stay quiet (#183).
+        if (app.store.all.value.count { it.error == UploadError.DRIVE_FULL } > fullBefore) {
+            Notifications.uploadNeedsLook(app, app.getString(R.string.notice_drive_full))
         }
         return when (outcome) {
             Uploader.Outcome.DONE -> Result.success()

@@ -14,7 +14,13 @@ import java.net.URLEncoder
 import java.time.Instant
 
 /** A status Drive answered with that is not what the call expects. */
-class DriveHttpException(val code: Int, message: String) : Exception("Drive $code: $message")
+class DriveHttpException(val code: Int, message: String) : Exception("Drive $code: $message") {
+    /** Drive's answer when the account has no storage left: 403 `storageQuotaExceeded` (#183). */
+    val driveFull: Boolean
+        get() = code == 403 && message.orEmpty().let {
+            it.contains("storageQuota", ignoreCase = true) || it.contains("storage quota", ignoreCase = true)
+        }
+}
 
 /** Where a resumable upload stands. */
 sealed interface UploadStatus {

@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -207,6 +209,28 @@ class UploaderTest {
         val d = FakeDrive().apply { failAfterChunks = 0; chunkError = DriveHttpException(503, "busy") }
         assertEquals(Uploader.Outcome.RETRY, uploader(s, d).runAll())
         assertEquals(UploadError.SERVER, s.get("a")!!.error)
+    }
+
+    /** #183: a full Drive says so, and the queue still comes back once there is room. */
+    @Test fun aFullDriveSaysSoAndWaits() = runTest {
+        val s = store().apply { upsert(recording("a")) }
+        val full = """{ "error": { "code": 403, "message": "The user's Drive storage quota has been exceeded.", "errors": [ { "reason": "storageQuotaExceeded" } ] } }"""
+        val d = FakeDrive().apply { failAfterChunks = 0; chunkError = DriveHttpException(403, full.take(200)) }
+        assertEquals(Uploader.Outcome.RETRY, uploader(s, d).runAll())
+        assertEquals(UploadError.DRIVE_FULL, s.get("a")!!.error)
+        assertTrue(UploadError.DRIVE_FULL.retriesByItself)
+        d.failAfterChunks = Int.MAX_VALUE
+        assertEquals(Uploader.Outcome.DONE, uploader(s, d).runAll())
+        assertEquals(UploadState.UPLOADED, s.get("a")!!.upload)
+    }
+
+    /** #183: only Drive's "storage quota" answer counts as full; a rate limit or a lost permission does not. */
+    @Test fun whatAFullDriveLooksLike() {
+        assertTrue(DriveHttpException(403, "{\"error\":{\"code\":403,\"message\":\"The user's Drive storage quota has been exceeded.\"").driveFull)
+        assertTrue(DriveHttpException(403, "storageQuotaExceeded").driveFull)
+        assertFalse(DriveHttpException(403, "userRateLimitExceeded").driveFull)
+        assertFalse(DriveHttpException(403, "insufficientPermissions").driveFull)
+        assertFalse(DriveHttpException(500, "storage quota").driveFull)
     }
 
     @Test fun oldestFirst() = runTest {
