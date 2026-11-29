@@ -144,6 +144,39 @@ impl Provider {
     }
 }
 
+/// Whether Ollama's `names` hold `model` (`gemma3` is `gemma3:latest`).
+fn listed_as(names: &[String], model: &str) -> bool {
+    names
+        .iter()
+        .any(|name| name == model || name.strip_suffix(":latest") == Some(model))
+}
+
+/// Refuses a model that would answer from a server although it is asked
+/// through this computer: a cloud model by its name, and, for Ollama, a
+/// model whose entry in Ollama's list names a remote host. Called just
+/// before anything is sent (ADR 0002, decision 2).
+pub fn refuse_off_computer(provider: &Provider) -> Result<()> {
+    match provider {
+        Provider::Ollama { model, .. } if is_cloud_model(model) => {
+            bail!("{model} {NOT_ON_THIS_COMPUTER}")
+        }
+        // Ollama's OpenAI-compatible address on this computer
+        // (`localhost:11434/v1`) passes cloud models on too.
+        Provider::OpenAiCompatible {
+            base_url, model, ..
+        } if is_this_computer(base_url) && is_cloud_model(model) => {
+            bail!("{model} {NOT_ON_THIS_COMPUTER}")
+        }
+        Provider::Ollama { base_url, model } => {
+            if listed_as(&ollama_list(base_url).1, model) {
+                bail!("{model} {NOT_ON_THIS_COMPUTER}")
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// What an Ollama cloud model's error says: it is not sent.
 pub const NOT_ON_THIS_COMPUTER: &str = "runs on a server, not on this computer";
 
@@ -318,9 +351,15 @@ pub struct Ways {
     pub codex: bool,
     /// The names of the keys saved in the keychain.
     pub keys: Vec<String>,
-    /// The models Ollama has, the largest first; empty when it is not
-    /// running.
+    /// The models Ollama has that run on the computer it is on, the largest
+    /// first; empty when it is not running.
     pub ollama: Vec<String>,
+    /// Whether that Ollama is on this computer (and not on another one of
+    /// the network).
+    pub ollama_here: bool,
+    /// The models that Ollama lists but answers from a server: cloud models
+    /// and any whose entry names a remote host.
+    pub ollama_remote: Vec<String>,
 }
 
 impl Ways {
@@ -343,12 +382,22 @@ impl Ways {
             Provider::Ollama { base_url, .. } => base_url.clone(),
             _ => "http://localhost:11434".to_string(),
         };
+        let (ollama, ollama_remote) = ollama_list(&ollama_url);
         Self {
             claude: signed_in.claude == SignIn::SignedIn,
             codex: signed_in.codex == SignIn::SignedIn,
             keys,
-            ollama: ollama_models(&ollama_url),
+            ollama,
+            ollama_here: is_this_computer(&ollama_url),
+            ollama_remote,
         }
+    }
+
+    /// Whether `provider` keeps the text on this computer, by its address
+    /// and name and by what Ollama says about the model.
+    pub fn runs_here(&self, provider: &Provider) -> bool {
+        provider.is_local()
+            && !matches!(provider, Provider::Ollama { model, .. } if listed_as(&self.ollama_remote, model))
     }
 
     /// Whether `provider` can be used as things stand. Whether its key or
@@ -360,10 +409,7 @@ impl Ways {
             Provider::Anthropic { key, .. } => self.keys.contains(key),
             Provider::OpenAiCompatible { key, .. } => key.is_empty() || self.keys.contains(key),
             Provider::Ollama { model, .. } if is_cloud_model(model) => false,
-            Provider::Ollama { model, .. } => self
-                .ollama
-                .iter()
-                .any(|name| name == model || name.strip_suffix(":latest") == Some(model.as_str())),
+            Provider::Ollama { model, .. } => listed_as(&self.ollama, model),
         }
     }
 
@@ -373,11 +419,20 @@ impl Ways {
     /// can. The setting itself is never changed.
     ///
     /// A way that keeps the text on this computer is never left for one
-    /// that sends it away: the user chose to keep it here.
+    /// that sends it away: the user chose to keep it here. Choosing Ollama
+    /// is choosing that, whatever its model or address (ADR 0002, decision
+    /// 2): a model it answers from a server, or an Ollama on another
+    /// computer of the network, gives way only to a model on this computer.
     pub fn to_try(&self, chosen: &Provider) -> Vec<Provider> {
         let mut list = Vec::new();
         if self.can_use(chosen) {
             list.push(chosen.clone());
+        }
+        if let Provider::Ollama { base_url, .. } = chosen {
+            if list.is_empty() && !self.runs_here(chosen) && is_this_computer(base_url) {
+                list.extend(self.local_model());
+            }
+            return list;
         }
         if chosen.is_local() {
             return list;
@@ -413,22 +468,27 @@ impl Ways {
                 list.extend(key_way(name));
             }
         }
-        // A cloud model chosen in Ollama is not a model on this computer:
-        // the one that is comes after the rest, as for any other way.
-        if !matches!(chosen, Provider::Ollama { model, .. } if !is_cloud_model(model)) {
-            if let Some(largest) = self.ollama.first() {
-                let local = Provider::default_ollama();
-                list.push(if self.can_use(&local) {
-                    local
-                } else {
-                    Provider::Ollama {
-                        base_url: "http://localhost:11434".to_string(),
-                        model: largest.clone(),
-                    }
-                });
-            }
-        }
+        list.extend(self.local_model());
         list
+    }
+
+    /// The model on this computer to fall back to: the default one if
+    /// Ollama has it, otherwise the largest it has. `None` when Ollama is
+    /// not running here or has none.
+    fn local_model(&self) -> Option<Provider> {
+        if !self.ollama_here {
+            return None;
+        }
+        let largest = self.ollama.first()?;
+        let local = Provider::default_ollama();
+        Some(if self.can_use(&local) {
+            local
+        } else {
+            Provider::Ollama {
+                base_url: "http://localhost:11434".to_string(),
+                model: largest.clone(),
+            }
+        })
     }
 }
 
@@ -525,6 +585,9 @@ fn complete_with(
     secrets: Secrets<'_>,
 ) -> Result<Value> {
     let started = Instant::now();
+    // A model saved before ADR 0002 that answers from a server is not sent
+    // (decision 2).
+    refuse_off_computer(provider)?;
     let text = match provider {
         Provider::Ollama { base_url, model } => ollama(base_url, model, request)?,
         Provider::ClaudeCli { model } => claude_cli(model, request, &[])?,
@@ -616,10 +679,6 @@ fn context_tokens(request: &Request<'_>) -> u32 {
 }
 
 fn ollama(base_url: &str, model: &str, request: &Request<'_>) -> Result<String> {
-    // A cloud model saved before ADR 0002 is not sent (decision 2).
-    if is_cloud_model(model) {
-        bail!("{model} {NOT_ON_THIS_COMPUTER}");
-    }
     let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
     let body = json!({
         "model": model,
@@ -1232,6 +1291,13 @@ pub fn ollama_pull(base_url: &str, model: &str) -> Result<()> {
 /// The models an Ollama server has, the largest first, for the settings
 /// screen. Empty when it is not running.
 pub fn ollama_models(base_url: &str) -> Vec<String> {
+    ollama_list(base_url).0
+}
+
+/// Ollama's list at `base_url`: the models that run on that computer, the
+/// largest first, and those it answers from a server. Both empty when it is
+/// not running.
+pub fn ollama_list(base_url: &str) -> (Vec<String>, Vec<String>) {
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let listed: Result<Value> = tauri::async_runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1240,7 +1306,31 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
             .build()?;
         Ok(client.get(&url).send().await?.json::<Value>().await?)
     });
-    listed.map(|tags| local_models(&tags)).unwrap_or_default()
+    listed
+        .map(|tags| (local_models(&tags), remote_models(&tags)))
+        .unwrap_or_default()
+}
+
+/// The models in Ollama's list (`/api/tags`) that answer from a server.
+fn remote_models(tags: &Value) -> Vec<String> {
+    tags.get("models")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|model| {
+            model
+                .get("name")
+                .and_then(Value::as_str)
+                .map(|name| (model, name))
+        })
+        .filter(|(model, name)| {
+            model.get("remote_host").is_some()
+                || model.get("remote_model").is_some()
+                || is_cloud_model(name)
+        })
+        .map(|(_, name)| name.to_string())
+        .collect()
 }
 
 /// The models in Ollama's list (`/api/tags`) that run on this computer, the
@@ -1741,10 +1831,11 @@ mod tests {
         let listed = ways(false, false, &[], &["gemma4:cloud", "gemma3:12b"]);
         assert!(!listed.can_use(&cloud));
         assert!(!listed.to_try(&cloud).contains(&cloud));
-        // The local model is still there to fall back to.
-        assert!(listed
-            .to_try(&cloud)
-            .contains(&ollama_at("http://localhost:11434", "gemma3:12b")));
+        // The local model is still there to fall back to, and only it.
+        assert_eq!(
+            listed.to_try(&cloud),
+            [ollama_at("http://localhost:11434", "gemma3:12b")]
+        );
     }
 
     #[test]
@@ -1773,7 +1864,88 @@ mod tests {
             codex,
             keys: keys.iter().map(|key| key.to_string()).collect(),
             ollama: ollama.iter().map(|model| model.to_string()).collect(),
+            ollama_here: true,
+            ollama_remote: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_chosen_ollama_never_leaves_for_another_company() {
+        let everything = |ollama: &[&str]| ways(true, true, &["anthropic", "openai"], ollama);
+        let local = ollama_at("http://localhost:11434", "gemma3:12b");
+        // A cloud model saved under Ollama: only a model on this computer.
+        let cloud = ollama_at("http://localhost:11434", "gemma4:cloud");
+        assert_eq!(
+            everything(&["gemma3:12b"]).to_try(&cloud),
+            vec![local.clone()]
+        );
+        assert_eq!(
+            everything(&["qwen3:32b", "gemma3:4b"]).to_try(&cloud),
+            [ollama_at("http://localhost:11434", "qwen3:32b")]
+        );
+        assert!(everything(&[]).to_try(&cloud).is_empty());
+
+        // A model Ollama lists as answered from a server, under any name.
+        let mut remote = everything(&["gemma3:12b"]);
+        remote.ollama_remote = vec!["mine:latest".into()];
+        let mine = ollama_at("http://localhost:11434", "mine");
+        assert!(!remote.runs_here(&mine));
+        assert!(remote.runs_here(&local));
+        assert_eq!(remote.to_try(&mine), vec![local.clone()]);
+
+        // An Ollama on another computer of the network: used when it has the
+        // model, and never left for another company or for this computer.
+        let lan = ollama_at("http://192.168.0.5:11434", "gemma3:12b");
+        let mut there = everything(&["gemma3:12b"]);
+        there.ollama_here = false;
+        assert_eq!(there.to_try(&lan), vec![lan.clone()]);
+        there.ollama = Vec::new();
+        assert!(there.to_try(&lan).is_empty());
+        assert!(!there.runs_here(&lan));
+    }
+
+    #[test]
+    fn a_model_ollama_answers_from_a_server_is_caught_before_sending() {
+        let (url, asked) = answer_each(vec![(
+            "200 OK",
+            r#"{"models":[{"name":"mine:latest","size":1,"remote_model":"big","remote_host":"https://ollama.com:443"}]}"#,
+        )]);
+        let schema = json!({ "type": "object", "properties": {} });
+        let request = Request {
+            system: "s",
+            user: "회의 내용",
+            schema: &schema,
+        };
+        let error = complete(&ollama_at(&url, "mine"), &request, &|_| None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(NOT_ON_THIS_COMPUTER), "{error}");
+        // Only the list was asked for; nothing of the meeting was sent.
+        let bodies = asked.join().unwrap();
+        assert_eq!(bodies.len(), 1);
+        assert!(!bodies[0].contains("회의 내용"));
+    }
+
+    #[test]
+    fn a_cloud_model_through_ollamas_openai_address_is_not_sent() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let provider = Provider::OpenAiCompatible {
+            base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+            model: "gpt-oss:120b-cloud".into(),
+            key: String::new(),
+        };
+        let schema = json!({ "type": "object", "properties": {} });
+        let request = Request {
+            system: "s",
+            user: "회의 내용",
+            schema: &schema,
+        };
+        let error = complete(&provider, &request, &|_| None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(NOT_ON_THIS_COMPUTER), "{error}");
+        assert!(listener.accept().is_err(), "nothing may be sent");
     }
 
     fn anthropic_key() -> Provider {

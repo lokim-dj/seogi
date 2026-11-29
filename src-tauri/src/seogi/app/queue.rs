@@ -507,8 +507,9 @@ impl Secretary {
     /// before, and its own error says why.
     fn ways_to_write(&self) -> Vec<Provider> {
         let chosen = self.config().summary;
-        let mut to_try = Ways::look(&chosen, &|name| super::secrets::has(name)).to_try(&chosen);
-        if to_try.is_empty() && chosen.is_local() {
+        let ways = Ways::look(&chosen, &|name| super::secrets::has(name));
+        let mut to_try = ways.to_try(&chosen);
+        if to_try.is_empty() && ways.runs_here(&chosen) {
             to_try.push(chosen);
         }
         to_try
