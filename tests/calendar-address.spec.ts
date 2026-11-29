@@ -23,6 +23,14 @@ test("Windows shows the address field without opening 더 보기", async ({
   await openKeep(page, "&os=windows");
   await expect(page.getByLabel(field)).toBeVisible();
   await expect(page.getByText("구글 캘린더 주소로 연결").first()).toBeVisible();
+  // The address row comes right after the calendar row, not anywhere else.
+  const calendarRow = page.locator(".srow", {
+    has: page.locator(".l", { hasText: /^캘린더$/ }),
+  });
+  await expect(calendarRow).toHaveCount(1);
+  const next = calendarRow.locator("xpath=following-sibling::*[1]");
+  await expect(next.locator(".l")).toHaveText("구글 캘린더 주소로 연결");
+  await expect(next.getByLabel(field)).toBeVisible();
   await expect(page.getByText("다른 방법")).toHaveCount(0);
   await expect(page.getByText("iCal 주소")).toHaveCount(0);
 });
