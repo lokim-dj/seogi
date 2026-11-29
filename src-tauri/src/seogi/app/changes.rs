@@ -16,8 +16,11 @@ impl Secretary {
             .map(super::transcript::Transcript::as_read)
             .ok_or(Refusal::NotTranscribed)?;
         let keychain = |name: &str| super::secrets::get(name);
-        // The same ways, in the same order, as the minutes are written with.
-        super::ask::answer_with_first(&transcript, question, &self.ways_to_write(), &keychain)
+        // The chosen way, then a model on this computer; never another
+        // company's plan or a paid key in its place (ADR 0002).
+        let chosen = self.config().summary;
+        let ways = Ways::look(&chosen, &|name| super::secrets::has(name)).to_ask(&chosen);
+        super::ask::answer_with_first(&transcript, question, &ways, &keychain)
     }
 
     // ----- what the user tells the app --------------------------------------

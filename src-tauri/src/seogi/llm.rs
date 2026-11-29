@@ -391,6 +391,49 @@ impl Ways {
         }
         list
     }
+
+    /// The ways to answer a question about a meeting with, in the order they
+    /// are tried: the one chosen, then a model on this computer if Ollama is
+    /// running with one. Never another company's plan or key, nor another
+    /// key of the same company: a limit or a failure is not the user's
+    /// consent to send the question elsewhere (ADR 0002, decision 4).
+    /// Empty when neither can be used.
+    pub fn to_ask(&self, chosen: &Provider) -> Vec<Provider> {
+        let mut list = Vec::new();
+        if self.can_use(chosen) {
+            list.push(chosen.clone());
+        }
+        if let Some(local) = self.local_way(chosen) {
+            if !list.contains(&local) {
+                list.push(local);
+            }
+        }
+        list
+    }
+
+    /// A model Ollama runs on this computer, the recommended one when it is
+    /// there, otherwise the largest. None when Ollama is not running here,
+    /// has no model, or was looked at on another address (`chosen` is an
+    /// Ollama elsewhere): its list then says nothing of this computer. A
+    /// model Ollama answers from its cloud is not one of this computer.
+    fn local_way(&self, chosen: &Provider) -> Option<Provider> {
+        if matches!(chosen, Provider::Ollama { .. }) && !chosen.is_local() {
+            return None;
+        }
+        let base_url = match chosen {
+            Provider::Ollama { base_url, .. } => base_url.clone(),
+            _ => "http://localhost:11434".to_string(),
+        };
+        let here = |name: &&String| !name.ends_with("-cloud") && !name.ends_with(":cloud");
+        let recommended = Provider::default_ollama();
+        if self.can_use(&recommended) && base_url == "http://localhost:11434" {
+            return Some(recommended);
+        }
+        self.ollama.iter().find(here).map(|model| Provider::Ollama {
+            base_url,
+            model: model.clone(),
+        })
+    }
 }
 
 /// The code a failed minutes run is shown with: why, in the user's words.
@@ -1242,6 +1285,79 @@ mod tests {
             "summary_model"
         );
         assert_eq!(trouble_code(CUT_OFF), "summary_model");
+    }
+
+    #[test]
+    fn a_question_goes_to_the_chosen_way_then_only_to_this_computer() {
+        let claude = Provider::ClaudeCli {
+            model: "claude-opus-5-5".into(),
+        };
+        let everything = Ways {
+            claude: true,
+            codex: true,
+            keys: vec!["anthropic".into(), "openai".into()],
+            ollama: vec!["gemma3:12b".into()],
+        };
+        // A plan chosen: that plan, then the model here; never the other
+        // plan or a key, not even the same company's.
+        assert_eq!(
+            everything.to_ask(&claude),
+            vec![claude.clone(), Provider::default_ollama()]
+        );
+        // The chosen way cannot be used: only the model here.
+        let signed_out = Ways {
+            claude: false,
+            ..everything.clone()
+        };
+        assert_eq!(signed_out.to_ask(&claude), vec![Provider::default_ollama()]);
+        // No model here either: nothing, so the screen says so.
+        let nothing_here = Ways {
+            claude: false,
+            ollama: Vec::new(),
+            ..everything.clone()
+        };
+        assert!(nothing_here.to_ask(&claude).is_empty());
+        // The model here chosen: asked once, not twice.
+        assert_eq!(
+            everything.to_ask(&Provider::default_ollama()),
+            vec![Provider::default_ollama()]
+        );
+    }
+
+    #[test]
+    fn the_model_standing_in_for_a_question_is_one_of_this_computer() {
+        let key = Provider::Anthropic {
+            model: "claude-opus-5-5".into(),
+            key: "anthropic".into(),
+        };
+        // Without the recommended model, the first that runs here, not one
+        // Ollama answers from its cloud.
+        let ways = Ways {
+            keys: vec!["anthropic".into()],
+            ollama: vec!["gpt-oss:120b-cloud".into(), "qwen3:8b".into()],
+            ..Ways::default()
+        };
+        assert_eq!(
+            ways.to_ask(&key),
+            vec![
+                key.clone(),
+                Provider::Ollama {
+                    base_url: "http://localhost:11434".into(),
+                    model: "qwen3:8b".into(),
+                }
+            ]
+        );
+        // An Ollama chosen on another computer: its models are not this
+        // computer's.
+        let elsewhere = Provider::Ollama {
+            base_url: "http://192.168.0.20:11434".into(),
+            model: "missing".into(),
+        };
+        let looked_there = Ways {
+            ollama: vec!["qwen3:8b".into()],
+            ..Ways::default()
+        };
+        assert!(looked_there.to_ask(&elsewhere).is_empty());
     }
 
     #[test]

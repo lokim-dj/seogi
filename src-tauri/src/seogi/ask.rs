@@ -39,8 +39,8 @@ pub struct Answer {
 }
 
 /// Answers `question` from `transcript` with the first of `ways` that
-/// works, in the order minutes are written with: the chosen way first, then
-/// the ones that stand in for it when it cannot be used now.
+/// works, in their order: the chosen way first, then a model on this
+/// computer ([`llm::Ways::to_ask`]).
 pub fn answer_with_first(
     transcript: &Transcript,
     question: &str,

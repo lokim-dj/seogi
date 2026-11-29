@@ -15,7 +15,8 @@ const en: Strings = {
     korean: "That did not work: {{reason}}",
     no_way:
       "No way to write minutes can be used right now. Check Settings › Minutes.",
-    no_answer: "The way that writes minutes is not answering. Try again soon.",
+    no_answer:
+      "The way you chose for minutes is not answering. The question was not sent anywhere else. Try again soon.",
     busy: "It is being transcribed or written right now. Try again when it is done.",
     changed:
       "The meeting changed in the meantime, so nothing was done. Try again.",
