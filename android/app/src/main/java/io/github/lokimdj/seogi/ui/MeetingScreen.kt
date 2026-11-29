@@ -113,15 +113,30 @@ fun MeetingScreen(
                 item { Spacer(Modifier.height(18.dp)) }
             }
             item { Label(stringResource(R.string.m_tasks)); Hairline() }
-            if (doc.tasks.isEmpty()) {
+            val groups = doc.taskGroups
+            if (groups.all { it.entries.isEmpty() }) {
                 item {
                     T(stringResource(R.string.m_no_tasks), size = 13.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(vertical = 12.dp))
                     Hairline()
                 }
-            }
-            items(doc.tasks) { t ->
-                TaskLine(t, onPlayAt) { if (t.id.isNotEmpty()) onTick(t.id, !t.done) }
-                Hairline()
+            } else {
+                // Each group under its title, as the minutes wrote them: "우리 할 일", then "상대 할 일".
+                groups.forEach { group ->
+                    val groupTitle = group.title
+                    if (groupTitle != null) {
+                        item { T(groupTitle, size = 13.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)) }
+                    }
+                    if (group.entries.isEmpty()) {
+                        item {
+                            T(stringResource(R.string.m_group_empty), size = 13.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(vertical = 12.dp))
+                            Hairline()
+                        }
+                    }
+                    items(group.entries) { t ->
+                        TaskLine(t, onPlayAt) { if (t.id.isNotEmpty()) onTick(t.id, !t.done) }
+                        Hairline()
+                    }
+                }
             }
             if (doc.story.isNotEmpty()) {
                 item { Spacer(Modifier.height(22.dp)); Label(stringResource(R.string.m_story)); Hairline() }

@@ -67,6 +67,26 @@ data class MeetingDoc(
     @Serializable
     data class Line(@SerialName("start_ms") val startMs: Long = 0, @SerialName("end_ms") val endMs: Long = 0, val speaker: Int? = null, val text: String = "")
 
+    /** A group of tasks as shown: its title, or null when the heading "할 일" says it all. */
+    data class TaskGroup(val title: String?, val entries: List<Entry>)
+
+    /**
+     * The tasks in the groups the minutes wrote them in, in their order
+     * ("우리 할 일", then "상대 할 일"), as the computer shows them (issue
+     * #170). A group's title is shown when there is more than one, or when
+     * the only one is called something else than "할 일". Without sections
+     * (an older `회의.json`), all tasks in one group.
+     */
+    val taskGroups: List<TaskGroup>
+        get() {
+            val groups = sections.filter { it.kind == "tasks" }
+            if (groups.isEmpty()) return listOf(TaskGroup(null, tasks))
+            return groups.map { s ->
+                val plain = s.title.isBlank() || s.title.replace(" ", "") == "할일"
+                TaskGroup(if (groups.size > 1 || !plain) s.title.ifBlank { null } else null, s.entries)
+            }
+        }
+
     /** The sections that are not tasks: they go under "자세히". */
     val otherSections: List<Section> get() = sections.filter { it.kind != "tasks" && it.entries.isNotEmpty() }
 
