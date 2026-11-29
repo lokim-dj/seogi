@@ -1329,6 +1329,33 @@ mod tests {
         assert!(!json.contains("missed"));
     }
 
+    /// #119: one speaker talks through a lid close. The recording holds no
+    /// silence for the gap, so the line after it starts right where the one
+    /// before ended; the gap line goes between them, not after both.
+    #[test]
+    fn the_gap_line_sits_between_the_words_on_either_side_of_it() {
+        use super::super::store::Gap;
+        let transcript = Transcript {
+            segments: vec![
+                segment(0, 5_000, 1, "계약은 그대로 하고"),
+                segment(5_200, 9_000, 1, "다음 주에 취소합니다."),
+            ],
+            speakers: vec![Speaker {
+                id: 1,
+                name: "화자 1".into(),
+            }],
+            ..Default::default()
+        };
+        let gaps = [Gap {
+            at_ms: 5_100,
+            gap_ms: 40_000,
+        }];
+        assert_eq!(
+            transcript.to_text_with_gaps(&gaps),
+            "[00:00:00] 계약은 그대로 하고\n[00:00:05] (40초 끊김)\n[00:00:05] 다음 주에 취소합니다.\n"
+        );
+    }
+
     #[test]
     fn where_the_microphone_was_away_is_a_line_of_the_transcript() {
         use super::super::store::Gap;
