@@ -6,6 +6,7 @@ import io.github.lokimdj.seogi.upload.DriveReader
 import io.github.lokimdj.seogi.upload.SharedRoot
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -107,7 +108,8 @@ class MeetingLibrary(
     private fun computerFile(id: String) = File(dir, "${safe(id)}.computer-edits.json")
     private fun phoneFile(id: String) = File(dir, "${safe(id)}.phone-edits.json")
 
-    private val unsentState = MutableStateFlow<Set<String>>(emptySet())
+    // Changes still here from an earlier run of the app were not sent either.
+    private val unsentState = MutableStateFlow(state.value.filter { phoneEdits(it.id).pending }.map { it.id }.toSet())
 
     /**
      * Meetings with changes made here that the last try could not send to
@@ -192,7 +194,7 @@ class MeetingLibrary(
     suspend fun pushEdits(): Outcome = lock.withLock {
         val waiting = state.value.filter { phoneEdits(it.id).pending }
         // Meetings whose changes stay here after this try: every waiting one is
-        // sent, or failed, or (after a stop) counted as failed, so this is the mark.
+        // sent, or failed, or (after a stop or a cancel) counted as failed, so this is the mark.
         val failed = mutableSetOf<String>()
         fun done(outcome: Outcome): Outcome {
             unsentState.value = failed.toSet()
@@ -211,6 +213,10 @@ class MeetingLibrary(
         for ((i, m) in waiting.withIndex()) {
             try {
                 push(token, m)
+            } catch (e: CancellationException) {
+                failed += waiting.drop(i).map { it.id }
+                done(Outcome.FAILED)
+                throw e
             } catch (e: IOException) {
                 failed += waiting.drop(i).map { it.id }
                 return@withLock done(Outcome.OFFLINE)
@@ -219,6 +225,10 @@ class MeetingLibrary(
                     failed += waiting.drop(i).map { it.id }
                     return@withLock done(Outcome.NEED_LOGIN)
                 }
+                failed += m.id
+                outcome = Outcome.FAILED
+            } catch (e: Exception) {
+                // An answer not expected: this meeting's changes wait, as "never throws" says.
                 failed += m.id
                 outcome = Outcome.FAILED
             }

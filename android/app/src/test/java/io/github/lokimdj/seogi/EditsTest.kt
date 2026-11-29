@@ -271,4 +271,15 @@ class EditsTest {
         assertEquals(MeetingLibrary.Outcome.NEED_LOGIN, lib.pushEdits())
         assertTrue("m" in lib.unsent.value)
     }
+
+    /** #186 review: a change left unsent when the app ended is marked on the next start, before any send. */
+    @Test fun aChangeLeftFromAnEarlierRunIsMarked() = runBlocking {
+        val r = Reader()
+        r.text["J"] = """{"id":"m","tasks":[{"id":"t1","text":"보내기"}]}"""
+        r.files += DriveItem("J", "회의.json", "F", 1, null, 1, null)
+        val lib = library(r)
+        lib.refresh()
+        lib.edit("m", "done:t1", JsonPrimitive(true), nowMs = 100)
+        assertTrue("m" in library(r).unsent.value)
+    }
 }

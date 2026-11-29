@@ -110,7 +110,8 @@ fun HomeScreen(
                 )
                 Hairline()
             }
-            if (listProblem != null) {
+            // Signed out, the line below already asks for a login.
+            if (listProblem != null && signedIn) {
                 T(
                     listProblem, size = 13.sp, color = pal.rt, quiet = true,
                     modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onRefresh).padding(vertical = 11.dp),
