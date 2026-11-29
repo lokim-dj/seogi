@@ -342,7 +342,7 @@ const en: Strings = {
     waitingModelLong:
       "The speech model is being downloaded. It starts on its own after that.",
     transcribedLong:
-      "The transcript is done. The AI that writes minutes could not be reached and will be tried again. The transcript can be read now.",
+      "The transcript is done. No minutes came back from the AI that writes them; it will be tried again. The transcript can be read now.",
     transcribedWhy:
       "The transcript is done. {{why}} The transcript can be read now.",
     noSpeechLong: "No speech was found in this recording.",
@@ -354,7 +354,7 @@ const en: Strings = {
     cannot_decode: "This file cannot be read.",
     speech_model: "The speech model could not be used. It will be tried again.",
     speech_model_missing: "The speech model is not here yet.",
-    summary_model: "The AI that writes minutes cannot be reached.",
+    summary_model: "No minutes came back from the AI that writes them.",
     summary_cut_off: "The AI's answer was too long and was cut off.",
     summary_model_refused:
       "The chosen AI model cannot be used with this account. Pick another in Settings.",
@@ -900,6 +900,22 @@ const en: Strings = {
     },
     removeKey: "Remove key",
     saveKey: "Save key",
+    keyCheck: {
+      works: "The key works. Saved.",
+      wrong:
+        "The API key is not right, so it was not saved. Copy it again and paste it here.",
+      no_credit:
+        "Saved. This key has no balance or quota left, though. Top it up or raise its limit.",
+      unchecked:
+        "Saved. Whether the key is right could not be checked just now. Check the internet and press Try it.",
+    },
+    keyState: {
+      wrong: "The API key is not right. Paste it again.",
+      no_credit:
+        "This API key has no balance or quota left. Top it up or raise its limit, then press Try it.",
+      unchecked:
+        "Whether the key is right is not checked yet. Minutes are tried with it first. Press Try it to check.",
+    },
     speech: "Recording",
     speechModel: "Meeting speech model",
     speechAbout: {

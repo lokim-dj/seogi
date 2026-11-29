@@ -273,11 +273,13 @@ export default function Settings() {
       setNote(t("failed", { reason: result.error }));
       return;
     }
+    // A key its company refused is not saved: it stays in the field to fix.
+    setNote(t(`settings.keyCheck.${result.data}`));
+    if (result.data === "wrong") return;
     setKey("");
     setHasKey(true);
     setKeySaves((n) => n + 1);
     void refreshSetup();
-    setNote(t("settings.saved"));
   };
 
   // Saved and applied to the system's login items at once, so a login item
@@ -413,6 +415,12 @@ export default function Settings() {
   // whatever the last reading said.
   const needsKey = mode === "key" && !hasKey;
   const summaryReady = !needsKey && !!readiness?.summary_ready;
+  // What checking the saved key said, when it was not taken as it is.
+  const keyCheck = readiness?.summary_key_check ?? null;
+  const keyTrouble =
+    mode === "key" && hasKey && keyCheck && keyCheck !== "works"
+      ? keyCheck
+      : null;
   // When the chosen way cannot write, the one that will instead.
   const fallback = readiness?.summary_fallback ?? null;
   const fallbackWay = !fallback
@@ -428,15 +436,18 @@ export default function Settings() {
                 KEY_OWNERS.find((item) => item.id === keyOwnerOf(fallback))
                   ?.label ?? "",
             });
-  const fallbackNote = summaryReady
-    ? null
-    : fallback
-      ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
-          way: fallbackWay,
-        })
-      : mode !== "local" && readiness
-        ? t("settings.noWay")
-        : null;
+  // A key not known to be wrong is still tried first: its own line says
+  // what is unknown about it, and no other way is named.
+  const fallbackNote =
+    summaryReady || (keyTrouble && keyTrouble !== "wrong")
+      ? null
+      : fallback
+        ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
+            way: fallbackWay,
+          })
+        : mode !== "local" && readiness
+          ? t("settings.noWay")
+          : null;
 
   const speechPercent = readiness
     ? Math.round(downloads[readiness.speech_model] ?? -1)
@@ -792,6 +803,11 @@ export default function Settings() {
                           model: inUse?.label ?? config.summary.model,
                         })}
                       </span>
+                      {keyTrouble ? (
+                        <span className="block rt">
+                          {t(`settings.keyState.${keyTrouble}`)}
+                        </span>
+                      ) : null}
                       {fallbackNote ? (
                         <span className={`block ${fallback ? "t2" : "rt"}`}>
                           {fallbackNote}

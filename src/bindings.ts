@@ -1561,9 +1561,12 @@ async seogiPullSummaryModel() : Promise<Result<null, string>> {
 },
 /**
  * Saves the user's own API key under `name` (`openai`, `anthropic`,
- * `gemini`) in the operating system's keychain.
+ * `gemini`) in the operating system's keychain, after asking its company
+ * one tiny question with it. A key the company refuses is not saved; one
+ * with no balance left, or one that could not be checked (no internet), is
+ * saved and said so. Returns what the check said.
  */
-async seogiSetKey(name: string, value: string) : Promise<Result<null, string>> {
+async seogiSetKey(name: string, value: string) : Promise<Result<KeyCheck, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("seogi_set_key", { name, value }) };
 } catch (e) {
@@ -2866,6 +2869,27 @@ export type KeptTask = { text: string;
  * The first moment the task rests on, when it has one.
  */
 at_ms: number | null; owner: string }
+/**
+ * What checking a key said.
+ */
+export type KeyCheck = 
+/**
+ * The company took the key and answered.
+ */
+"works" | 
+/**
+ * The company refused the key itself.
+ */
+"wrong" | 
+/**
+ * The key is right but has no balance or quota left.
+ */
+"no_credit" | 
+/**
+ * The check could not tell: no internet, or an answer that says
+ * nothing about the key.
+ */
+"unchecked"
 export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_pid: number | null; culprit_name: string | null; 
 /**
  * Counts only — key identity is deliberately never captured.
@@ -3582,6 +3606,11 @@ ffmpeg: boolean; ollama_running: boolean; ollama_models: string[]; claude_cli: b
  * The model that writes minutes, and whether it can be reached.
  */
 summary: string; summary_ready: boolean; 
+/**
+ * What checking the chosen way's key said; `None` when the way uses no
+ * key, or its key was saved before keys were checked.
+ */
+summary_key_check: KeyCheck | null; 
 /**
  * The chosen model was refused, so the tool's own choice writes the
  * minutes until another is picked.
