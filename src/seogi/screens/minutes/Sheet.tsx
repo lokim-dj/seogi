@@ -1,6 +1,6 @@
 // The minutes laid out in one column: tasks, the story, then "자세히".
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type Meeting } from "@/bindings";
 import { TimeKey, useLength } from "../../components/common";
@@ -15,6 +15,12 @@ import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { type Player } from "../../lib/player";
 import { titleNeeded } from "../../lib/tasks";
+import {
+  againNote,
+  type AgainNote,
+  noMinutesWord,
+  whatAgain,
+} from "../../lib/again";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
 import { useSeogi, type Jump } from "../../store";
@@ -74,6 +80,15 @@ export function Sheet({
   const length = useLength();
   const refreshDetail = useSeogi((s) => s.refreshDetail);
   const redoSpeech = useConfirmRedo(meeting);
+  // What pressing a key under "no minutes" did, shown only while the meeting
+  // is still in the state it describes.
+  const [again, setAgain] = useState<AgainNote>({
+    id: "",
+    note: "",
+    queuedAt: 0,
+    failed: false,
+  });
+  const shownAgainNote = againNote(again, meeting);
   const sheet = useRef<HTMLElement | null>(null);
   const talk = useTalk(meeting);
   useGoToSpot(sheet, jump);
@@ -187,12 +202,31 @@ export function Sheet({
       <NameSpeakers meeting={meeting} player={player} talk={talk} />
 
       {!minutes ? (
-        <p className="mt-8 mb-0 max-w-[60ch] text-[15px] leading-[1.7] t2">
-          {working ? t("minutes.rewriting") : t("minutes.notReady")}{" "}
-          {meeting.error
-            ? t(`trouble.${meeting.error}`, { defaultValue: "" })
-            : null}
-        </p>
+        <NoMinutes
+          meeting={meeting}
+          onAgain={(fromSpeech) =>
+            redoSpeech.ask(fromSpeech ? "speech" : "minutes", () => {
+              const queuedAt = meeting.queued_at_ms ?? 0;
+              void (
+                fromSpeech
+                  ? commands.seogiRetranscribe(meeting.id)
+                  : commands.seogiRetry(meeting.id, true)
+              ).then((result) => {
+                const failed = result.status === "error";
+                setAgain({
+                  id: meeting.id,
+                  note: failed
+                    ? t("failed", { reason: result.error })
+                    : t("context.queued"),
+                  queuedAt,
+                  failed,
+                });
+                return refreshDetail();
+              });
+            })
+          }
+          note={shownAgainNote}
+        />
       ) : (
         <>
           <OtherEdits meeting={meeting} onChanged={refreshDetail} />
@@ -495,5 +529,74 @@ export function Sheet({
       </section>
       {redoSpeech.dialog}
     </article>
+  );
+}
+
+/** Where the minutes would be when there are none: why, and the way to try
+ *  again right under it (issue #139). */
+function NoMinutes({
+  meeting,
+  onAgain,
+  note,
+}: {
+  meeting: Meeting;
+  onAgain: (fromSpeech: boolean) => void;
+  note: string;
+}) {
+  const { t } = useTranslation(NS);
+  const offer = whatAgain(meeting);
+  const said = t(`minutes.${noMinutesWord(meeting)}`);
+  const seeTranscript = () => {
+    const fold = document.getElementById("transcript-fold");
+    if (!(fold instanceof HTMLDetailsElement)) return;
+    fold.open = true;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    fold.scrollIntoView({
+      block: "start",
+      behavior: still.matches ? "auto" : "smooth",
+    });
+    fold.querySelector("summary")?.focus({ preventScroll: true });
+  };
+  return (
+    <div className="mt-8">
+      <p className="m-0 max-w-[60ch] text-[15px] leading-[1.7] t2">
+        {said}{" "}
+        {meeting.error
+          ? t(`trouble.${meeting.error}`, { defaultValue: "" })
+          : null}
+      </p>
+      {offer.speech || offer.minutes ? (
+        <div className="flex flex-wrap items-center gap-2.5 mt-3">
+          {offer.speech ? (
+            <button
+              type="button"
+              className="key key-small"
+              onClick={() => onAgain(true)}
+            >
+              {t("minutes.retranscribe")}
+            </button>
+          ) : null}
+          {offer.minutes ? (
+            <>
+              <button
+                type="button"
+                className="key key-small"
+                onClick={() => onAgain(false)}
+              >
+                {t("minutes.rewrite")}
+              </button>
+              <button type="button" className="lnk" onClick={seeTranscript}>
+                {t("minutes.seeTranscript")}
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {note ? (
+        <p role="status" className="mt-2 mb-0 text-[14px] text-dim">
+          {note}
+        </p>
+      ) : null}
+    </div>
   );
 }
