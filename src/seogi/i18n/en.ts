@@ -972,7 +972,10 @@ const en: Strings = {
     remove: "Remove",
     none: "None",
     calendar: "Calendar",
-    calendarAddress: "Another way: iCal address",
+    calendarAddress: "Connect by Google Calendar address",
+    calendarAddressOther: "Another way: connect by Google Calendar address",
+    calendarAddressInMore:
+      "To connect by a Google Calendar address, open 'More' below.",
     calendarAdd: "Add address",
     calendarSaved: "Saved address {{n}}",
     macCalendar: "Mac Calendar app",

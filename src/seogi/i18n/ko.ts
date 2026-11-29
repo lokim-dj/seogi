@@ -956,7 +956,10 @@ const ko = {
     remove: "빼기",
     none: "없음",
     calendar: "캘린더",
-    calendarAddress: "다른 방법: iCal 주소",
+    calendarAddress: "구글 캘린더 주소로 연결",
+    calendarAddressOther: "다른 방법: 구글 캘린더 주소로 연결",
+    calendarAddressInMore:
+      "구글 캘린더 주소로 연결하려면 아래 '더 보기'를 펼치세요.",
     macCalendar: "맥 캘린더 앱",
     macHint:
       "맥의 '캘린더' 앱에 넣어 둔 계정(회사 구글 계정 등)의 일정을 읽어 회의 이름을 붙입니다. 캘린더는 고치지 않습니다.",
