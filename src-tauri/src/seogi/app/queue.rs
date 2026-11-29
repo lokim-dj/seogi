@@ -515,7 +515,7 @@ impl Secretary {
     /// tried ([`Ways::to_try`]): the one chosen first when it can be used.
     /// A model on this computer that is not ready yet is still tried, as
     /// before, and its own error says why.
-    fn ways_to_write(&self) -> Vec<Provider> {
+    pub(super) fn ways_to_write(&self) -> Vec<Provider> {
         let chosen = self.config().summary;
         let mut to_try = Ways::look(&chosen, &|name| super::secrets::has(name)).to_try(&chosen);
         if to_try.is_empty() && chosen.is_local() {

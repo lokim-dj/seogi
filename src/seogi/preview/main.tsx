@@ -1039,6 +1039,25 @@ mockIPC(
         window.setTimeout(() => (signIns[tool] = "signed_out"), 4000);
         return null;
       }
+      case "seogi_ask": {
+        // Asking can fail: with a code the screen knows, or with English it
+        // must not show.
+        const question = String(args.question);
+        if (question.includes("방법"))
+          return Promise.reject(
+            "[seogi:no_way] the chosen way cannot be used and no model runs here",
+          );
+        if (question.includes("오류"))
+          return Promise.reject(
+            "Ollama is not running at http://localhost:11434",
+          );
+        return {
+          text: "다음 주 화요일 오전 10시에 다시 보기로 했습니다.",
+          found: true,
+          sources: [],
+          unsupported: true,
+        };
+      }
       case "seogi_try_summary":
         return { ok: true, ms: 2100, model: "claude sonnet", trouble: "" };
       case "seogi_dictation":

@@ -13,7 +13,7 @@ impl Secretary {
     ) -> Result<String> {
         let mut recording = lock(&self.recording);
         if recording.is_some() {
-            bail!("a recording is already in progress");
+            bail!(crate::seogi::refusal::Refusal::Recording);
         }
         self.refuse_while_restarting()?;
         let config = self.config();

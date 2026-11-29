@@ -19,6 +19,7 @@ use specta::Type;
 
 use super::llm::{self, Provider, Secrets};
 use super::minutes::{self, Source};
+use super::refusal::Refusal;
 use super::transcript::{clock, Transcript};
 use super::{amounts, polish};
 
@@ -47,6 +48,59 @@ pub struct Answer {
     pub unsupported: bool,
 }
 
+/// Answers `question` from `transcript` with the chosen way, then with
+/// the model on this computer ([`llm::Ways::to_ask`]).
+pub fn answer_with_first(
+    transcript: &Transcript,
+    gaps_ms: &[u64],
+    question: &str,
+    asking: &llm::Asking,
+    secrets: Secrets<'_>,
+) -> Result<Answer> {
+    ready_to_ask(transcript, question)?;
+    first_that_works(asking, |provider| {
+        answer(transcript, gaps_ms, question, provider, secrets)
+    })
+}
+
+/// What `try_one` gives with the first way of `asking` that works, with
+/// what each failed one said in the log. Otherwise why, for the screen:
+/// nothing to try is [`Refusal::NoWay`]; the chosen way tried and failing
+/// is [`Refusal::NoAnswer`]; only the model here tried and failing is
+/// [`Refusal::HereNoAnswer`].
+fn first_that_works<T>(
+    asking: &llm::Asking,
+    mut try_one: impl FnMut(&Provider) -> Result<T>,
+) -> Result<T> {
+    let ways = asking.ways();
+    if ways.is_empty() {
+        return Err(Refusal::NoWay.into());
+    }
+    for provider in &ways {
+        match try_one(provider) {
+            Ok(found) => return Ok(found),
+            Err(e) => log::warn!("Asking with {} did not work: {e:#}", provider.label()),
+        }
+    }
+    Err(if asking.chosen.is_some() {
+        Refusal::NoAnswer
+    } else {
+        Refusal::HereNoAnswer
+    }
+    .into())
+}
+
+/// Whether there is a question and a transcript to ask it of.
+fn ready_to_ask(transcript: &Transcript, question: &str) -> Result<()> {
+    if question.trim().is_empty() {
+        return Err(anyhow!("the question is empty"));
+    }
+    if transcript.segments.is_empty() {
+        return Err(Refusal::NotTranscribed.into());
+    }
+    Ok(())
+}
+
 /// Answers `question` from `transcript`. `gaps_ms`: where the microphone
 /// was away, which no line the model reads and no quote runs across.
 pub fn answer(
@@ -56,13 +110,8 @@ pub fn answer(
     provider: &Provider,
     secrets: Secrets<'_>,
 ) -> Result<Answer> {
+    ready_to_ask(transcript, question)?;
     let question = question.trim();
-    if question.is_empty() {
-        return Err(anyhow!("the question is empty"));
-    }
-    if transcript.segments.is_empty() {
-        return Err(anyhow!("the recording has no transcript to ask"));
-    }
     let system = "당신은 녹음을 받아 적은 글만 보고 질문에 답하는 서기입니다.\n\
         - 받아쓴 글에 있는 내용만으로 답합니다. 글에 없으면 found를 false로 하고 answer에 \"녹음에서 찾지 못했습니다.\"라고 씁니다.\n\
         - 답은 두세 문장으로 짧게 씁니다. 짐작이나 일반 상식을 보태지 않습니다.\n\
@@ -557,5 +606,61 @@ mod tests {
             BUDGET_CHARS,
         );
         assert_eq!(whole, "[00:00:00] 김서윤 실장: 짧은 녹음입니다.");
+    }
+
+    fn claude() -> Provider {
+        Provider::ClaudeCli {
+            model: "claude-opus-5-5".into(),
+        }
+    }
+
+    #[test]
+    fn asks_the_model_here_when_the_chosen_way_fails() {
+        let asking = llm::Asking {
+            chosen: Some(claude()),
+            here: Some(Provider::default_ollama()),
+        };
+        let mut tried = Vec::new();
+        let answer = first_that_works(&asking, |provider| {
+            tried.push(provider.clone());
+            match provider {
+                Provider::ClaudeCli { .. } => Err(anyhow!("You've hit your limit")),
+                _ => Ok("답"),
+            }
+        })
+        .unwrap();
+        assert_eq!(answer, "답");
+        assert_eq!(tried, asking.ways());
+    }
+
+    #[test]
+    fn says_why_in_a_code_when_nothing_answers() {
+        let none = first_that_works::<()>(&llm::Asking::default(), |_| Ok(())).unwrap_err();
+        assert!(none.to_string().starts_with("[seogi:no_way]"));
+
+        let chosen_failed = llm::Asking {
+            chosen: Some(claude()),
+            here: Some(Provider::default_ollama()),
+        };
+        let failed = first_that_works::<()>(&chosen_failed, |_| Err(anyhow!("down"))).unwrap_err();
+        assert!(failed.to_string().starts_with("[seogi:no_answer]"));
+
+        let only_here = llm::Asking {
+            chosen: None,
+            here: Some(Provider::default_ollama()),
+        };
+        let failed = first_that_works::<()>(&only_here, |_| Err(anyhow!("down"))).unwrap_err();
+        assert!(failed.to_string().starts_with("[seogi:here_no_answer]"));
+    }
+
+    #[test]
+    fn an_empty_question_is_not_sent_to_any_way() {
+        let lines = transcript(&[(0, "짧은 녹음입니다.")]);
+        let asking = llm::Asking {
+            chosen: Some(claude()),
+            here: None,
+        };
+        let error = answer_with_first(&lines, &[], "  ", &asking, &|_| None).unwrap_err();
+        assert!(error.to_string().contains("empty"));
     }
 }
