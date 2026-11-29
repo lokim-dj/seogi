@@ -592,13 +592,16 @@ class DictationService : Service() {
         ui.launch {
             val text = try {
                 withContext(engineContext) {
-                    engine.use { e -> Speech.written(Speech.pieces(pcm).map { e.transcribe(it) }) }
+                    // The engine went while the key held it (#120): the same sound goes to a new one.
+                    engine.use(again = { EngineGone.worthAnotherTry(it) }) { e ->
+                        Speech.written(Speech.pieces(pcm).map { e.transcribe(it) })
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e // the key was turned off meanwhile: nothing failed, nothing to say
             } catch (e: Throwable) {
                 Log.w(TAG, "transcription failed", e)
-                // The engine's process ended: let it go, so the next sentence starts it again.
+                // The engine's process ended under the sound: let it go, so the next sentence starts it again.
                 if (e is EngineGone) engineScope.launch { engine.close() }
                 null
             }

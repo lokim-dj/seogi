@@ -14,8 +14,9 @@ import android.os.SharedMemory
 import android.system.OsConstants
 import android.util.Log
 import java.nio.ByteOrder
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * The speech engine in a process of its own (`:engine`), apart from the key
@@ -103,35 +104,63 @@ class EngineService : Service() {
     }
 }
 
-/** The engine's process ended under a call: the next use binds again. */
-class EngineGone(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+/**
+ * The engine could not be reached. [sentNothing]: the sound never got to it
+ * (it was down, and Android did not connect it again in time), so the same
+ * sound may be given to a newly opened engine; false when the process ended
+ * under the call, which the sound itself may have caused.
+ */
+class EngineGone(
+    message: String,
+    cause: Throwable? = null,
+    val sentNothing: Boolean = false,
+) : IllegalStateException(message, cause) {
+    companion object {
+        /** Whether the sound [t] was lost with may be given to a newly opened engine ([sentNothing]). */
+        fun worthAnotherTry(t: Throwable): Boolean = t is EngineGone && t.sentNothing
+    }
+}
 
 /**
  * The key's side of [EngineService]: bound for as long as it is open. Not
  * thread-safe, like [SpeechEngine]: used from the key's engine thread only,
  * never the main thread (opening waits for Android to bind).
+ *
+ * When the engine's process ends (a crash, or Android needed the memory)
+ * while the key holds this, the binding stays: Android starts the service
+ * again and connects it anew, and the next call waits for that and goes to
+ * the new process (#120).
  */
-class RemoteEngine private constructor(private val context: Context) : AutoCloseable {
-    @Volatile private var binder: IBinder? = null
-    @Volatile private var gone = false
-    private val connected = CountDownLatch(1)
+class RemoteEngine internal constructor(private val context: Context) : AutoCloseable {
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+
+    /** The engine as now connected; null while its process is down. */
+    private var binder: IBinder? = null
+
+    /** Android will not connect it again (the binding died), or it was closed: open a new one. */
+    private var dead = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            binder = service
-            connected.countDown()
+            lock.withLock {
+                binder = service
+                changed.signalAll()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            // The engine's process ended (a crash, or Android needed the memory).
-            gone = true
-            binder = null
+            // The engine's process ended. The binding stays, so Android starts the
+            // service again and calls onServiceConnected with its new binder.
+            lock.withLock { binder = null }
         }
 
         override fun onBindingDied(name: ComponentName?) {
-            gone = true
-            binder = null
-            connected.countDown()
+            lock.withLock {
+                dead = true
+                binder = null
+                changed.signalAll()
+            }
         }
     }
 
@@ -159,9 +188,18 @@ class RemoteEngine private constructor(private val context: Context) : AutoClose
         call(EngineService.WARM) {}
     }
 
+    /**
+     * The engine as connected now, waiting up to [CONNECT_MS] for Android to
+     * connect it (the first time, or again after its process ended).
+     */
+    private fun live(): IBinder = lock.withLock {
+        var left = TimeUnit.MILLISECONDS.toNanos(CONNECT_MS)
+        while (binder == null && !dead && left > 0) left = changed.awaitNanos(left)
+        binder ?: throw EngineGone("the engine is not running", sentNothing = true)
+    }
+
     private fun call(code: Int, write: (Parcel) -> Unit): String {
-        val b = binder
-        if (gone || b == null) throw EngineGone("the engine is not running")
+        val b = live()
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
@@ -173,7 +211,8 @@ class RemoteEngine private constructor(private val context: Context) : AutoClose
             if (!ok) throw IllegalStateException(text)
             return text
         } catch (e: RemoteException) {
-            gone = true
+            // Its process ended under the call: the next one waits for Android to connect it again.
+            lock.withLock { if (binder === b) binder = null }
             throw EngineGone("the engine ended", e)
         } finally {
             data.recycle()
@@ -182,8 +221,12 @@ class RemoteEngine private constructor(private val context: Context) : AutoClose
     }
 
     override fun close() {
+        lock.withLock {
+            dead = true
+            binder = null
+            changed.signalAll()
+        }
         try { context.unbindService(connection) } catch (_: Exception) {}
-        binder = null
     }
 
     companion object {
@@ -201,11 +244,7 @@ class RemoteEngine private constructor(private val context: Context) : AutoClose
             }
             if (!ok) {
                 r.close()
-                throw EngineGone("could not bind the engine")
-            }
-            if (!r.connected.await(CONNECT_MS, TimeUnit.MILLISECONDS) || r.binder == null) {
-                r.close()
-                throw EngineGone("the engine did not start")
+                throw EngineGone("could not bind the engine", sentNothing = true)
             }
             try {
                 r.warm()
