@@ -11,11 +11,15 @@ use std::fmt;
 /// A refusal the user is told about in their own words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// No way to write minutes can be used right now (the chosen one is not
-    /// ready and no other one is).
+    /// A question was not asked: the chosen way to write minutes cannot be
+    /// used now and no model runs on this computer.
     NoWay,
-    /// Every way that could be used was tried and none gave an answer.
+    /// The chosen way was asked and did not answer (nor did the model on
+    /// this computer, when there is one).
     NoAnswer,
+    /// The chosen way cannot be used now, and the model on this computer
+    /// that was asked instead did not answer.
+    HereNoAnswer,
     /// The meeting is being transcribed or written right now.
     Busy,
     /// The meeting changed in the meantime, so the change was not made.
@@ -32,6 +36,7 @@ impl Refusal {
         match self {
             Refusal::NoWay => "no_way",
             Refusal::NoAnswer => "no_answer",
+            Refusal::HereNoAnswer => "here_no_answer",
             Refusal::Busy => "busy",
             Refusal::Changed => "changed",
             Refusal::NotTranscribed => "not_transcribed",
@@ -41,8 +46,11 @@ impl Refusal {
 
     fn log_words(self) -> &'static str {
         match self {
-            Refusal::NoWay => "no way to write minutes can be used now",
-            Refusal::NoAnswer => "no way that was tried gave an answer",
+            Refusal::NoWay => "the chosen way cannot be used and no model runs here",
+            Refusal::NoAnswer => "the chosen way did not answer",
+            Refusal::HereNoAnswer => {
+                "the chosen way cannot be used and the model here did not answer"
+            }
             Refusal::Busy => "it is being worked on right now",
             Refusal::Changed => "it has changed since",
             Refusal::NotTranscribed => "it has not been transcribed yet",

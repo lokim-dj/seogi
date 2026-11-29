@@ -971,7 +971,7 @@ mockIPC(
         const question = String(args.question);
         if (question.includes("방법"))
           return Promise.reject(
-            "[seogi:no_way] no way to write minutes can be used now",
+            "[seogi:no_way] the chosen way cannot be used and no model runs here",
           );
         if (question.includes("오류"))
           return Promise.reject(

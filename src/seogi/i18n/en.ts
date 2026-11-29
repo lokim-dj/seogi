@@ -14,9 +14,11 @@ const en: Strings = {
     unknown: "That did not work. Try again.",
     korean: "That did not work: {{reason}}",
     no_way:
-      "No way to write minutes can be used right now. Check Settings › Minutes.",
+      "The way you chose for minutes cannot be used now and no model runs on this computer, so nothing was asked. Check Settings › Minutes.",
     no_answer:
-      "The way you chose for minutes is not answering. The question was not sent anywhere else. Try again soon.",
+      "The way you chose for minutes is not answering. The question was not sent anywhere off this computer. Try again soon.",
+    here_no_answer:
+      "The way you chose for minutes cannot be used now, and the model on this computer did not answer. Check Settings › Minutes.",
     busy: "It is being transcribed or written right now. Try again when it is done.",
     changed:
       "The meeting changed in the meantime, so nothing was done. Try again.",

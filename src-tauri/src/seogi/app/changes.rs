@@ -19,8 +19,15 @@ impl Secretary {
         // The chosen way, then a model on this computer; never another
         // company's plan or a paid key in its place (ADR 0002).
         let chosen = self.config().summary;
-        let ways = Ways::look(&chosen, &|name| super::secrets::has(name)).to_ask(&chosen);
-        super::ask::answer_with_first(&transcript, question, &ways, &keychain)
+        let ways = Ways::look(&chosen, &|name| super::secrets::has(name));
+        let asking = match ways.models_here(&chosen) {
+            Some((here, url)) => ways.to_ask(&chosen, here, &url),
+            None => {
+                let here = llm::ollama_models(llm::LOCAL_OLLAMA);
+                ways.to_ask(&chosen, &here, llm::LOCAL_OLLAMA)
+            }
+        };
+        super::ask::answer_with_first(&transcript, question, &asking, &keychain)
     }
 
     // ----- what the user tells the app --------------------------------------

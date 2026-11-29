@@ -38,38 +38,45 @@ pub struct Answer {
     pub unsupported: bool,
 }
 
-/// Answers `question` from `transcript` with the first of `ways` that
-/// works, in their order: the chosen way first, then a model on this
-/// computer ([`llm::Ways::to_ask`]).
+/// Answers `question` from `transcript` with the chosen way, then with
+/// the model on this computer ([`llm::Ways::to_ask`]).
 pub fn answer_with_first(
     transcript: &Transcript,
     question: &str,
-    ways: &[Provider],
+    asking: &llm::Asking,
     secrets: Secrets<'_>,
 ) -> Result<Answer> {
     ready_to_ask(transcript, question)?;
-    first_that_works(ways, |provider| {
+    first_that_works(asking, |provider| {
         answer(transcript, question, provider, secrets)
     })
 }
 
-/// What `try_one` gives with the first of `ways` that works. Nothing to
-/// try is [`Refusal::NoWay`]; every way failing is [`Refusal::NoAnswer`],
-/// with what each said in the log.
+/// What `try_one` gives with the first way of `asking` that works, with
+/// what each failed one said in the log. Otherwise why, for the screen:
+/// nothing to try is [`Refusal::NoWay`]; the chosen way tried and failing
+/// is [`Refusal::NoAnswer`]; only the model here tried and failing is
+/// [`Refusal::HereNoAnswer`].
 fn first_that_works<T>(
-    ways: &[Provider],
+    asking: &llm::Asking,
     mut try_one: impl FnMut(&Provider) -> Result<T>,
 ) -> Result<T> {
+    let ways = asking.ways();
     if ways.is_empty() {
         return Err(Refusal::NoWay.into());
     }
-    for provider in ways {
+    for provider in &ways {
         match try_one(provider) {
             Ok(found) => return Ok(found),
             Err(e) => log::warn!("Asking with {} did not work: {e:#}", provider.label()),
         }
     }
-    Err(Refusal::NoAnswer.into())
+    Err(if asking.chosen.is_some() {
+        Refusal::NoAnswer
+    } else {
+        Refusal::HereNoAnswer
+    }
+    .into())
 }
 
 /// Whether there is a question and a transcript to ask it of.
@@ -354,37 +361,52 @@ mod tests {
     }
 
     #[test]
-    fn asks_the_next_way_when_one_cannot_be_used() {
-        let ways = [Provider::default_ollama(), claude()];
+    fn asks_the_model_here_when_the_chosen_way_fails() {
+        let asking = llm::Asking {
+            chosen: Some(claude()),
+            here: Some(Provider::default_ollama()),
+        };
         let mut tried = Vec::new();
-        let answer = first_that_works(&ways, |provider| {
+        let answer = first_that_works(&asking, |provider| {
             tried.push(provider.clone());
             match provider {
-                Provider::Ollama { .. } => Err(anyhow!("Ollama is not running")),
+                Provider::ClaudeCli { .. } => Err(anyhow!("You've hit your limit")),
                 _ => Ok("답"),
             }
         })
         .unwrap();
         assert_eq!(answer, "답");
-        assert_eq!(tried, ways);
+        assert_eq!(tried, asking.ways());
     }
 
     #[test]
     fn says_why_in_a_code_when_nothing_answers() {
-        let none = first_that_works::<()>(&[], |_| Ok(())).unwrap_err();
+        let none = first_that_works::<()>(&llm::Asking::default(), |_| Ok(())).unwrap_err();
         assert!(none.to_string().starts_with("[seogi:no_way]"));
 
-        let failed = first_that_works::<()>(&[claude()], |_| {
-            Err(anyhow!("Claude Code is not installed"))
-        })
-        .unwrap_err();
+        let chosen_failed = llm::Asking {
+            chosen: Some(claude()),
+            here: Some(Provider::default_ollama()),
+        };
+        let failed = first_that_works::<()>(&chosen_failed, |_| Err(anyhow!("down"))).unwrap_err();
         assert!(failed.to_string().starts_with("[seogi:no_answer]"));
+
+        let only_here = llm::Asking {
+            chosen: None,
+            here: Some(Provider::default_ollama()),
+        };
+        let failed = first_that_works::<()>(&only_here, |_| Err(anyhow!("down"))).unwrap_err();
+        assert!(failed.to_string().starts_with("[seogi:here_no_answer]"));
     }
 
     #[test]
     fn an_empty_question_is_not_sent_to_any_way() {
         let lines = transcript(&[(0, "짧은 녹음입니다.")]);
-        let error = answer_with_first(&lines, "  ", &[claude()], &|_| None).unwrap_err();
+        let asking = llm::Asking {
+            chosen: Some(claude()),
+            here: None,
+        };
+        let error = answer_with_first(&lines, "  ", &asking, &|_| None).unwrap_err();
         assert!(error.to_string().contains("empty"));
     }
 }
