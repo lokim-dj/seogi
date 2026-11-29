@@ -15,6 +15,7 @@ import Recording from "./screens/Recording";
 import Settings from "./screens/Settings";
 import { isDocument } from "./components/DocumentWords";
 import { TrashedNote } from "./components/DeleteMeeting";
+import { useUpdates } from "./components/UpdateNotice";
 import { useSeogi } from "./store";
 import { downloadEnded, downloadProgressed } from "./lib/speech";
 import "./seogi.css";
@@ -91,6 +92,9 @@ export default function SeogiApp() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  // A new version is looked for and put in place whatever screen shows.
+  useUpdates();
 
   // The clock and the level meter, while recording.
   useEffect(() => {

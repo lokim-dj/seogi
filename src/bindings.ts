@@ -1142,6 +1142,30 @@ async seogiStopRecording() : Promise<Result<string, string>> {
 }
 },
 /**
+ * Agrees to restart for a new version that is downloaded: true when nothing
+ * is being recorded or written up, and then no recording starts until the
+ * app goes. False means ask again when the recording or minutes end.
+ */
+async seogiBeginRestartForUpdate() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_begin_restart_for_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The new version could not be put in place: recordings may start again.
+ */
+async seogiCancelRestartForUpdate() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_cancel_restart_for_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Marks this moment of the recording as important.
  */
 async seogiMark() : Promise<Result<number, string>> {
@@ -1175,9 +1199,9 @@ async seogiMicrophones() : Promise<Result<Microphone[], string>> {
 async seogiConfig() : Promise<Config> {
     return await TAURI_INVOKE("seogi_config");
 },
-async seogiSetConfig(config: Config) : Promise<Result<null, string>> {
+async seogiSetConfig(before: Config, after: Config) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("seogi_set_config", { config }) };
+    return { status: "ok", data: await TAURI_INVOKE("seogi_set_config", { before, after }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2982,7 +3006,7 @@ stage?: string; percent?: number;
 /**
  * Why it is not done, as a short code the screen has words for:
  * `cannot_decode`, `speech_model`, `speech_model_missing`,
- * `summary_model`, `summary_model_refused`, `summary_limit`,
+ * `summary_model`, `summary_model_refused`, `summary_limit`, `summary_cut_off`,
  * `summary_unavailable`, `no_speech`, `too_short`.
  */
 error?: string; 

@@ -10,7 +10,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { platform } from "@tauri-apps/plugin-os";
 import { commands, type CalendarCheck, type SignIns } from "@/bindings";
 import { NS } from "../i18n";
-import { friendlyPath, keysLabel, keysShort, shortModel } from "../lib/format";
+import { friendlyPath, keysLabel, shortModel } from "../lib/format";
 import { downloading, startDownload } from "../lib/downloads";
 import { gigabytes, gigabytesShort, minutesToDownload } from "../lib/speech";
 import {
@@ -102,10 +102,12 @@ export default function Onboarding() {
     void commands.seogiDictation().then((dictation) => {
       if (!dictation.enabled || !dictation.shortcut) return;
       const mac = platform() === "macos";
-      const keys = mac
-        ? keysShort(dictation.shortcut, true)
-        : keysLabel(dictation.shortcut, false);
-      setDictationKeys(keys.replace(/space/i, "Space"));
+      setDictationKeys(
+        keysLabel(dictation.shortcut, mac, {
+          left: t("keySides.left"),
+          right: t("keySides.right"),
+        }),
+      );
     });
     // Whether the key could be registered: dictation starts listening a
     // moment after the app starts, so this looks once that has happened.
@@ -203,7 +205,7 @@ export default function Onboarding() {
   // it under way rather than offer a second one.
   const pull = async () => {
     setPulling(true);
-    await saveConfig({ ...config, summary: LOCAL });
+    await saveConfig(config, { ...config, summary: LOCAL });
     await startDownload("summary", async () => {
       const result = await commands.seogiPullSummaryModel();
       if (result.status === "error") setTrouble(result.error);
@@ -282,7 +284,7 @@ export default function Onboarding() {
       const checked = url.trim() ? await check() : null;
       if (checked?.ok) next.calendar_urls = [checked.address || url.trim()];
     }
-    const error = await saveConfig(next);
+    const error = await saveConfig(config, next);
     if (error) setTrouble(error);
     if (connect && inboxPath) {
       const watched = await commands.seogiWatchFolder(inboxPath);

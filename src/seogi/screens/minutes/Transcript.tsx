@@ -268,7 +268,8 @@ export function Transcript({
           </>
         ) : null}
         {meeting.polish?.note === "limit" ||
-        meeting.polish?.note === "failed" ? (
+        meeting.polish?.note === "failed" ||
+        meeting.polish?.note === "cut_off" ? (
           <span className="block t3">{t(`polish.${meeting.polish.note}`)}</span>
         ) : null}
         {anyEdited ? (
