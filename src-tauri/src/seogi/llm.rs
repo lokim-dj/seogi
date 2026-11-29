@@ -416,7 +416,26 @@ fn wrong_key(error: &str) -> bool {
     )
 }
 
-/// Whether the API key has no money or quota left.
+/// Whether an error comes from a way the user signs in to (Claude Code,
+/// Codex) rather than from an API key: those put their own name first in
+/// what they report (see `run_tool`).
+fn from_sign_in(error: &str) -> bool {
+    let error = error.trim_start().to_lowercase();
+    ["claude code:", "claude code failed", "codex failed"]
+        .iter()
+        .any(|start| error.starts_with(start))
+}
+
+/// Whether a sign-in way has lost its login: it answers with a 401 or asks
+/// to log in again.
+fn signed_out(error: &str) -> bool {
+    from_sign_in(error)
+        && (wrong_key(error) || says(error, &["not logged in", "please log in", "/login"]))
+}
+
+/// Whether the API key has no money or quota left. A bare "quota" is not
+/// enough: Gemini's free tier says "exceeded your current quota" for a
+/// burst within one minute, which is too many requests, not an empty balance.
 fn out_of_credit(error: &str) -> bool {
     says(
         error,
@@ -425,7 +444,6 @@ fn out_of_credit(error: &str) -> bool {
             "credit balance",
             "insufficient_quota",
             "insufficient balance",
-            "exceeded your current quota",
         ],
     )
 }
@@ -457,7 +475,9 @@ fn offline(error: &str) -> bool {
 /// The code a failed minutes run is shown with: why, in the user's words.
 /// The screen has words for each (`trouble.*` in `src/seogi/i18n`).
 pub fn trouble_code(error: &str) -> &'static str {
-    if wrong_key(error) {
+    if signed_out(error) {
+        "summary_login"
+    } else if wrong_key(error) {
         "summary_key"
     } else if out_of_credit(error) {
         "summary_credit"

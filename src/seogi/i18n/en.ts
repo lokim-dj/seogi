@@ -360,10 +360,10 @@ const en: Strings = {
     summary_key: "The API key is not right. Paste it again in Settings.",
     summary_credit:
       "This API key has no balance or quota left. Top it up or raise its limit.",
-    summary_rate_limit:
-      "The AI is taking too many requests right now. Minutes are tried again shortly.",
+    summary_login: "You were signed out. Sign in again in Settings.",
+    summary_rate_limit: "The AI is taking too many requests right now.",
     summary_offline:
-      "The internet is down or the AI's server cannot be reached. Minutes are tried again shortly.",
+      "The internet is down or the AI's server cannot be reached.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
     no_speech: "No speech was found.",

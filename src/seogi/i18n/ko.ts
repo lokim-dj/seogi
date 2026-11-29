@@ -355,10 +355,9 @@ const ko = {
     summary_key: "API 키가 맞지 않습니다. 설정에서 키를 다시 붙여 넣어 주세요.",
     summary_credit:
       "이 API 키의 잔액이나 사용 한도가 다 됐습니다. 충전하거나 한도를 늘려 주세요.",
-    summary_rate_limit:
-      "AI에 요청이 몰려 잠시 받지 않습니다. 조금 뒤 다시 씁니다.",
-    summary_offline:
-      "인터넷이 끊겼거나 AI 서버에 닿지 않습니다. 조금 뒤 다시 씁니다.",
+    summary_login: "로그인이 풀렸습니다. 설정에서 다시 로그인해 주세요.",
+    summary_rate_limit: "AI에 요청이 몰려 잠시 받지 않습니다.",
+    summary_offline: "인터넷이 끊겼거나 AI 서버에 닿지 않습니다.",
     summary_unavailable:
       "회의록을 정리할 방법이 없습니다. 로그인하거나 키를 넣으면 바로 씁니다.",
     no_speech: "말소리를 찾지 못했습니다.",
