@@ -393,6 +393,7 @@ impl Secretary {
     }
 
     pub(super) fn register_shortcuts(self: &Arc<Self>) {
+        let mut held = lock(&self.shortcuts);
         let config = self.config();
         for (kind, keys) in [
             (ShortcutKind::Record, config.record_shortcut),
@@ -401,10 +402,19 @@ impl Secretary {
             if keys.trim().is_empty() {
                 continue;
             }
-            if let Err(e) = self.bind_shortcut(kind, &keys) {
-                warn!("Could not set the shortcut {keys}: {e}");
+            // One that fails stays out of `held`, and the settings say so.
+            match self.bind_shortcut(kind, &keys) {
+                Ok(()) => held.set(kind, &keys),
+                Err(e) => warn!("Could not set the shortcut {keys}: {e}"),
             }
         }
+    }
+
+    /// The meeting shortcuts whose saved key the system does not hold: it
+    /// was taken by another program, or is not a key at all.
+    pub fn shortcuts_not_working(&self) -> Vec<ShortcutKind> {
+        let held = lock(&self.shortcuts);
+        held.not_working(&self.config())
     }
 
     /// Registers `keys` with the system for `kind`'s action.
@@ -429,12 +439,15 @@ impl Secretary {
     }
 
     /// Changes one of the two shortcuts, registering the new key before it
-    /// is saved, so a key that is saved is a key that works. When the system
-    /// will not take it, the old key stays registered and saved. An error is
-    /// a code the screen turns into words: `shortcut_refused` or
+    /// is saved, so a key that is saved is a key that works. Empty keys turn
+    /// it off. When the system will not take a key, the key it held before
+    /// stays. The whole change happens under one lock, so two changes at
+    /// once cannot leave a key registered that the file no longer names. An
+    /// error is a code the screen turns into words: `shortcut_refused` or
     /// `shortcut_taken:<record|mark|dictation>`.
     pub fn set_shortcut(self: &Arc<Self>, kind: ShortcutKind, keys: &str) -> Result<(), String> {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        let mut held = lock(&self.shortcuts);
         let keys = keys.trim().to_string();
         let current = self.config();
         let dictation_keys = crate::settings::get_settings(&self.app)
@@ -445,25 +458,35 @@ impl Secretary {
         if let Some(code) = shortcut_problem(kind, &keys, &current, &dictation_keys) {
             return Err(code);
         }
-        let old = match kind {
+        let saved_keys = match kind {
             ShortcutKind::Record => current.record_shortcut.clone(),
             ShortcutKind::Mark => current.mark_shortcut.clone(),
         };
-        if dictation::same_keys(&old, &keys) {
+        let old = held.get(kind).map(str::to_string);
+        if unchanged(&saved_keys, old.as_deref(), &keys) {
             return Ok(());
         }
         let shortcuts = self.app.global_shortcut();
-        if !old.trim().is_empty() {
-            let _ = shortcuts.unregister(old.as_str());
-        }
-        if let Err(e) = self.bind_shortcut(kind, &keys) {
-            warn!("Could not set the shortcut {keys}: {e:#}");
-            if !old.trim().is_empty() {
-                if let Err(e) = self.bind_shortcut(kind, &old) {
-                    warn!("Could not set the shortcut {old} back: {e:#}");
+        // Puts back the key held before, after a failure.
+        let restore = |held: &mut HeldShortcuts| {
+            held.set(kind, "");
+            if let Some(old) = old.as_deref() {
+                match self.bind_shortcut(kind, old) {
+                    Ok(()) => held.set(kind, old),
+                    Err(e) => warn!("Could not set the shortcut {old} back: {e:#}"),
                 }
             }
-            return Err("shortcut_refused".to_string());
+        };
+        if let Some(old) = old.as_deref() {
+            let _ = shortcuts.unregister(old);
+        }
+        held.set(kind, "");
+        if !keys.is_empty() {
+            if let Err(e) = self.bind_shortcut(kind, &keys) {
+                warn!("Could not set the shortcut {keys}: {e:#}");
+                restore(&mut *held);
+                return Err("shortcut_refused".to_string());
+            }
         }
         let saved = {
             let mut config = lock(&self.config);
@@ -476,14 +499,69 @@ impl Secretary {
         };
         if let Err(e) = saved {
             // Not saved: the key the file still names is the one registered.
-            let _ = shortcuts.unregister(keys.as_str());
-            if !old.trim().is_empty() {
-                let _ = self.bind_shortcut(kind, &old);
+            if !keys.is_empty() {
+                let _ = shortcuts.unregister(keys.as_str());
             }
+            restore(&mut *held);
             return Err(format!("{e:#}"));
         }
+        held.set(kind, &keys);
         Ok(())
     }
+}
+
+/// The meeting shortcuts as the system holds them now: a key is here only
+/// once it was registered, so a saved key missing here does not work.
+#[derive(Debug, Default)]
+pub(super) struct HeldShortcuts {
+    record: Option<String>,
+    mark: Option<String>,
+}
+
+impl HeldShortcuts {
+    /// The key the system holds for `kind`, if any.
+    fn get(&self, kind: ShortcutKind) -> Option<&str> {
+        match kind {
+            ShortcutKind::Record => self.record.as_deref(),
+            ShortcutKind::Mark => self.mark.as_deref(),
+        }
+    }
+
+    /// Notes that the system holds `keys` for `kind`; empty keys, none.
+    fn set(&mut self, kind: ShortcutKind, keys: &str) {
+        let keys = Some(keys.trim().to_string()).filter(|k| !k.is_empty());
+        match kind {
+            ShortcutKind::Record => self.record = keys,
+            ShortcutKind::Mark => self.mark = keys,
+        }
+    }
+
+    /// The shortcuts `config` names a key for that the system does not hold.
+    fn not_working(&self, config: &Config) -> Vec<ShortcutKind> {
+        [
+            (ShortcutKind::Record, config.record_shortcut.as_str()),
+            (ShortcutKind::Mark, config.mark_shortcut.as_str()),
+        ]
+        .into_iter()
+        .filter(|(kind, saved)| {
+            !saved.trim().is_empty()
+                && !self
+                    .get(*kind)
+                    .is_some_and(|held| dictation::same_keys(held, saved))
+        })
+        .map(|(kind, _)| kind)
+        .collect()
+    }
+}
+
+/// Whether picking `keys` changes nothing: the file already names them and
+/// the system already holds them (both empty for "none"). A saved key that
+/// never registered is not unchanged, so picking it again tries again.
+fn unchanged(saved: &str, held: Option<&str>, keys: &str) -> bool {
+    let same = |a: &str, b: &str| {
+        (a.trim().is_empty() && b.trim().is_empty()) || dictation::same_keys(a, b)
+    };
+    same(saved, keys) && same(held.unwrap_or(""), keys)
 }
 
 /// What a global shortcut does.
@@ -500,8 +578,9 @@ pub enum ShortcutKind {
 }
 
 /// Why `keys` cannot be `kind`'s shortcut, as a code; `None` when it can be
-/// tried with the system. Keys that are not keys (`⌃⌥R` written out, words)
-/// are refused, and so is a key Seogi already answers to elsewhere.
+/// tried with the system. Empty keys turn the shortcut off and are always
+/// fine. Keys that are not keys (`⌃⌥R` written out, words) are refused, and
+/// so is a key Seogi already answers to elsewhere.
 fn shortcut_problem(
     kind: ShortcutKind,
     keys: &str,
@@ -510,10 +589,12 @@ fn shortcut_problem(
 ) -> Option<String> {
     use dictation::same_keys;
     let keys = keys.trim();
-    if keys.is_empty()
-        || keys
-            .parse::<tauri_plugin_global_shortcut::Shortcut>()
-            .is_err()
+    if keys.is_empty() {
+        return None;
+    }
+    if keys
+        .parse::<tauri_plugin_global_shortcut::Shortcut>()
+        .is_err()
     {
         return Some("shortcut_refused".to_string());
     }
@@ -575,8 +656,14 @@ mod tests {
     fn no_key_turns_a_shortcut_off() {
         let config = config();
         for keys in ["", "  "] {
-            assert_eq!(shortcut_problem(ShortcutKind::Record, keys, &config, ""), None);
-            assert_eq!(shortcut_problem(ShortcutKind::Mark, keys, &config, ""), None);
+            assert_eq!(
+                shortcut_problem(ShortcutKind::Record, keys, &config, ""),
+                None
+            );
+            assert_eq!(
+                shortcut_problem(ShortcutKind::Mark, keys, &config, ""),
+                None
+            );
         }
         let off = Config {
             record_shortcut: String::new(),

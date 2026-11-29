@@ -559,6 +559,15 @@ pub async fn seogi_set_shortcut(
     off_screen(move || secretary.set_shortcut(kind, &keys)).await
 }
 
+/// The meeting shortcuts whose saved key does not work: the system would
+/// not take it when the app started (another program holds it, or it is not
+/// a key), so the settings can say so.
+#[tauri::command]
+#[specta::specta]
+pub fn seogi_shortcuts_not_working(secretary: State<'_, Arc<Secretary>>) -> Vec<ShortcutKind> {
+    secretary.shortcuts_not_working()
+}
+
 /// Starts watching a folder for new recordings, making it if need be.
 #[tauri::command]
 #[specta::specta]

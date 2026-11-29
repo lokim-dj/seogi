@@ -260,6 +260,9 @@ pub struct Secretary {
     calendar_status: Mutex<CalendarStatus>,
     /// What the banner window shows, if anything.
     banner: Mutex<Option<Banner>>,
+    /// The meeting shortcuts the system holds now; also held for the whole
+    /// of a shortcut change.
+    shortcuts: Mutex<recording::HeldShortcuts>,
     /// A run from the command line: no notifications, tray or shortcuts.
     quiet: bool,
     /// The phone's recordings in the user's Google Drive.
@@ -335,6 +338,7 @@ impl Secretary {
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
+            shortcuts: Mutex::new(Default::default()),
             quiet,
         });
         secretary.read_library();

@@ -1197,6 +1197,14 @@ async seogiSetShortcut(kind: ShortcutKind, keys: string) : Promise<Result<null, 
 }
 },
 /**
+ * The meeting shortcuts whose saved key does not work: the system would
+ * not take it when the app started (another program holds it, or it is not
+ * a key), so the settings can say so.
+ */
+async seogiShortcutsNotWorking() : Promise<ShortcutKind[]> {
+    return await TAURI_INVOKE("seogi_shortcuts_not_working");
+},
+/**
  * Starts watching a folder for new recordings, making it if need be.
  */
 async seogiWatchFolder(path: string) : Promise<Result<null, string>> {

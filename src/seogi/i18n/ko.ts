@@ -1022,6 +1022,9 @@ const ko = {
     shortcutTaken:
       "그 키는 이미 '{{by}}'에 쓰고 있어요. 다른 키를 골라 주세요.",
     shortcutTakenBy: "'{{by}}'에 쓰는 중",
+    shortcutNone: "없음",
+    shortcutNotWorking:
+      "지금 이 키가 듣지 않아요. 다른 프로그램이 쓰고 있을 수 있어요. 다른 키를 골라 주세요.",
     microphone: "마이크",
     micDefault: "시스템 기본 마이크",
     saved: "저장했습니다.",

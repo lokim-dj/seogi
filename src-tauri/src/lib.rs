@@ -990,6 +990,8 @@ pub fn run(cli_args: CliArgs) {
             seogi::commands::seogi_config,
             seogi::commands::seogi_set_config,
             seogi::commands::seogi_set_shortcut,
+            seogi::commands::seogi_shortcuts_not_working,
+            seogi::commands::seogi_shortcuts_not_working,
             seogi::commands::seogi_watch_folder,
             seogi::commands::seogi_retry,
             seogi::commands::seogi_rename_speaker,

@@ -111,6 +111,8 @@ export default function Settings() {
   const [macUnreadable, setMacUnreadable] = useState(false);
   const [asking, setAsking] = useState(false);
   const [microphones, setMicrophones] = useState<Microphone[]>([]);
+  // The meeting shortcuts whose saved key the system does not hold.
+  const [keysNotWorking, setKeysNotWorking] = useState<ShortcutKind[]>([]);
   // Whether Seogi opens when the user logs in: what the setting wants, and
   // what the system has (it may be switched off in System Settings). Null
   // until read.
@@ -133,6 +135,7 @@ export default function Settings() {
     void commands.seogiMicrophones().then((result) => {
       if (result.status === "ok") setMicrophones(result.data);
     });
+    void commands.seogiShortcutsNotWorking().then(setKeysNotWorking);
   }, []);
 
   useEffect(() => {
@@ -260,6 +263,7 @@ export default function Settings() {
   // system will not take is said at once and the key before stays.
   const setShortcut = async (kind: ShortcutKind, keys: string) => {
     const result = await commands.seogiSetShortcut(kind, keys);
+    setKeysNotWorking(await commands.seogiShortcutsNotWorking());
     if (result.status === "error") {
       const [code, by] = result.error.split(":");
       setNote(
@@ -1008,6 +1012,11 @@ export default function Settings() {
                         <div>
                           <div className="l">{t(label)}</div>
                           <div className="h">{t("settings.shortcutHint")}</div>
+                          {keysNotWorking.includes(kind) ? (
+                            <span className="block rt">
+                              {t("settings.shortcutNotWorking")}
+                            </span>
+                          ) : null}
                         </div>
                         <div className="v">
                           <select
@@ -1021,11 +1030,9 @@ export default function Settings() {
                             }
                             className="sel"
                           >
-                            {config[field].trim() ? null : (
-                              <option value="" disabled>
-                                —
-                              </option>
-                            )}
+                            <option value="">
+                              {t("settings.shortcutNone")}
+                            </option>
                             {choices.map((keys, index) => (
                               <option key={keys} value={keys}>
                                 {keysLabel(keys, mac)}
