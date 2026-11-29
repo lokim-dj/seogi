@@ -103,7 +103,9 @@ class RecorderService : LifecycleService() {
         }
         try {
             sessions.write(state)
-            recorder = MediaRecorder(this).apply {
+            // Kept at once, so a setup that fails part way is still released below.
+            recorder = MediaRecorder(this)
+            recorder?.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -118,8 +120,18 @@ class RecorderService : LifecycleService() {
                     ) stopBecause(R.string.stopped_no_space)
                 }
                 prepare()
-                start()
             }
+        } catch (e: Exception) {
+            // Not the microphone yet (#188): the session file or the recorder's setup.
+            recorder?.release()
+            recorder = null
+            sessions.clear(id)
+            fail(R.string.error_cannot_record)
+            return
+        }
+        try {
+            // Opening the microphone: this is where another app holding it shows.
+            recorder?.start()
         } catch (e: Exception) {
             recorder?.release()
             recorder = null

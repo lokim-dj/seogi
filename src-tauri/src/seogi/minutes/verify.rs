@@ -226,6 +226,36 @@ pub(super) fn apply_verdicts(
     removed
 }
 
+/// An entry as the checker reads it, without its number: what it says, and
+/// the lines around each place it cites. `gaps`: where the microphone was
+/// away.
+pub(super) fn verify_block(
+    entry: &Entry,
+    index: &Index<'_>,
+    transcript: &Transcript,
+    gaps: &[crate::seogi::store::Gap],
+) -> String {
+    let mut block = format!("주장: {}", entry.text);
+    if !entry.owner.is_empty() {
+        block.push_str(&format!(" / 담당: {}", entry.owner));
+    }
+    if !entry.due.is_empty() {
+        block.push_str(&format!(" / 기한: {}", entry.due));
+    }
+    block.push_str("\n근거가 된 대목:\n");
+    for source in entry.sources.iter().take(VERIFY_SOURCES) {
+        let at = index
+            .segments
+            .iter()
+            .position(|segment| segment.start_ms == source.ms)
+            .unwrap_or(0);
+        let first = at.saturating_sub(2);
+        let last = (at + 3).min(index.segments.len() - 1);
+        claims::push_lines(&mut block, transcript, &index.segments[first..=last], gaps);
+    }
+    block
+}
+
 /// Shows the model each task and decision beside the lines it cites and asks
 /// whether those lines say it, a batch at a time. Entries they do not back
 /// are removed (the count is returned); entries they back only in part are
@@ -255,35 +285,7 @@ pub(super) fn verify(
     // Each entry as the checker reads it, without its number.
     let blocks: Vec<String> = targets
         .iter()
-        .map(|&at| {
-            let (_, entry) = &entries[at];
-            let mut block = format!("주장: {}", entry.text);
-            if !entry.owner.is_empty() {
-                block.push_str(&format!(" / 담당: {}", entry.owner));
-            }
-            if !entry.due.is_empty() {
-                block.push_str(&format!(" / 기한: {}", entry.due));
-            }
-            block.push_str("\n근거가 된 대목:\n");
-            for source in entry.sources.iter().take(VERIFY_SOURCES) {
-                let at = index
-                    .segments
-                    .iter()
-                    .position(|segment| segment.start_ms == source.ms)
-                    .unwrap_or(0);
-                let first = at.saturating_sub(2);
-                let last = (at + 3).min(index.segments.len() - 1);
-                for segment in &index.segments[first..=last] {
-                    block.push_str(&format!(
-                        "[{}] {}: {}\n",
-                        clock(segment.start_ms),
-                        transcript.speaker_name(segment.speaker),
-                        segment.text
-                    ));
-                }
-            }
-            block
-        })
+        .map(|&at| verify_block(&entries[at].1, index, transcript, input.gaps))
         .collect();
     let sizes: Vec<usize> = blocks.iter().map(|block| block.chars().count()).collect();
     let batches = verify_batches(&sizes);
@@ -366,6 +368,44 @@ mod tests {
     use super::super::test_help::*;
     use super::*;
     use crate::seogi::templates::built_in;
+
+    /// #119: a task that quotes only the words after a microphone gap but
+    /// says what was said on both sides: the checker reads the gap line
+    /// between them, so the two are not taken for one sentence.
+    #[test]
+    fn the_checker_reads_where_the_microphone_was_away() {
+        use crate::seogi::store::Gap;
+        let mut transcript = transcript();
+        transcript.segments = vec![
+            line(0, 1, "계약은 그대로 하고"),
+            line(5_200, 1, "다음 주에 취소합니다"),
+        ];
+        let index = Index::new(&transcript);
+        let mut entry = task(
+            "계약은 그대로 하고 다음 주에 취소",
+            "",
+            "",
+            5_200,
+            Vec::new(),
+        );
+        entry.sources[0].quote = "다음 주에 취소합니다".into();
+        let gaps = [Gap {
+            at_ms: 5_100,
+            gap_ms: 40_000,
+        }];
+        let block = verify_block(&entry, &index, &transcript, &gaps);
+        assert!(
+            block.ends_with(
+                "근거가 된 대목:\n\
+                 [00:00:00] 김서윤 실장: 계약은 그대로 하고\n\
+                 [마이크 끊김 00:00:05 (40초 끊김): 이 사이의 말은 녹음에 없습니다]\n\
+                 [00:00:05] 김서윤 실장: 다음 주에 취소합니다\n"
+            ),
+            "{block}"
+        );
+        // Without a gap the lines read as before.
+        assert!(!verify_block(&entry, &index, &transcript, &[]).contains("마이크 끊김"));
+    }
 
     #[test]
     fn a_long_meetings_entries_are_checked_a_batch_at_a_time() {

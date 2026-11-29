@@ -338,6 +338,16 @@ impl Google {
         }
     }
 
+    /// Signs in as `account` in memory only, for other modules' tests.
+    #[cfg(test)]
+    pub(crate) fn sign_in_for_test(&self, account: &str) {
+        *lock(&self.saved) = Some(Saved {
+            refresh_token: "test".into(),
+            account: account.into(),
+            lost: false,
+        });
+    }
+
     fn update_saved(&self, change: impl FnOnce(&mut Saved)) {
         let mut guard = lock(&self.saved);
         if let Some(saved) = guard.as_mut() {

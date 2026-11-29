@@ -272,22 +272,25 @@ impl Secretary {
                             slot.parked = true;
                         }
                     }
-                    let title = say(
-                        &self.app,
-                        "회의록을 아직 쓰지 못했습니다",
-                        "The minutes are not written yet",
-                    );
                     match after.notice {
                         Some(MinutesNotice::WaitingForReset(resets_at_ms)) => self.notify(
-                            title,
-                            &limit_notice(is_korean(&self.app), resets_at_ms, now_ms()),
-                        ),
-                        Some(MinutesNotice::NotWritten) => self.notify(
-                            title,
                             say(
                                 &self.app,
-                                "받아쓴 글은 저장했습니다. 회의록을 쓰는 모델에 연결되면 다시 씁니다.",
-                                "The transcript is saved. Minutes will be written once the model can be reached.",
+                                "회의록을 아직 쓰지 못했습니다",
+                                "The minutes are not written yet",
+                            ),
+                            &limit_notice(is_korean(&self.app), resets_at_ms, now_ms()),
+                        ),
+                        Some(MinutesNotice::Stopped) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 쓰지 못했습니다",
+                                "The minutes could not be written",
+                            ),
+                            say(
+                                &self.app,
+                                "여러 번 해 봤지만 쓰지 못했습니다. 받아쓴 글은 저장했습니다. 회의록의 ··· 에서 회의록 다시 쓰기를 눌러 주세요.",
+                                "Tried several times without success. The transcript is saved. Open the minutes and choose Write the minutes again.",
                             ),
                         ),
                         None => {}
@@ -365,15 +368,18 @@ impl Secretary {
     }
 
     /// Has a meeting whose minutes are ready put in the shared Drive
-    /// folder, when Google is connected: a phone's meeting always, one of
-    /// this computer's when the setting says so. Not connected, nothing
-    /// changes.
+    /// folder, when Google is connected: a phone's meeting always (it came
+    /// from that account's Drive), one of this computer's when the setting
+    /// says so and it was made after the account was connected here (older
+    /// ones go up with "지난 회의 올리기"). Not connected, nothing changes.
     fn put_in_drive(&self, meeting: &Meeting) {
         if !self.phone_status().connected {
             return;
         }
-        if meeting.origin == Origin::Phone || self.config().drive_upload_own {
+        if meeting.origin == Origin::Phone {
             self.uploads.want(&meeting.id);
+        } else if self.config().drive_upload_own {
+            self.uploads.want_if_new(&meeting.id, meeting.started_at_ms);
         }
     }
 
@@ -471,6 +477,7 @@ impl Secretary {
         }
         mentions.extend(meeting.terms.iter().cloned());
 
+        let gaps_ms: Vec<u64> = meeting.gaps.iter().map(|gap| gap.at_ms).collect();
         let monitor = JobMonitor {
             secretary: self,
             id: &meeting.id,
@@ -484,6 +491,7 @@ impl Secretary {
                 mentions: &mentions,
                 diarize: config.diarize,
                 model_id: Some(model),
+                gaps_ms: &gaps_ms,
             };
             pipeline::transcribe(&self.app, &request, &monitor)
         });
@@ -578,7 +586,8 @@ impl Secretary {
 
     /// Minutes waiting for another try are tried now: a way to write them
     /// may have appeared (a sign-in, a key, other settings). Only within
-    /// their tries: minutes that used them all up still wait for the user.
+    /// their tries: minutes that used them all up and stopped still wait for
+    /// the user; those waiting out a plan's limit are tried now too.
     pub fn minutes_may_go(&self) {
         let mut any = false;
         for slot in lock(&self.slots).values_mut() {
@@ -620,7 +629,12 @@ impl Secretary {
                 Err(e) => e,
             };
             let error = format!("{e:#}");
-            if limited.is_none() && llm::waits_for_reset(provider, &error) {
+            // Waited out only when nothing tried so far costs per call:
+            // otherwise each reset would pay again for a key's calls (#140).
+            if limited.is_none()
+                && llm::hit_limit(&error)
+                && llm::waits_out_limit(&to_try[..=index])
+            {
                 let resets_at_ms = llm::limit_resets_at(&error, chrono::Local::now())
                     .filter(|&at| at > now_ms())
                     .unwrap_or_else(|| now_ms() + LIMIT_UNSAID_MS);
@@ -688,6 +702,7 @@ impl Secretary {
         };
         let input = minutes::Input {
             transcript: &transcript,
+            gaps: &meeting.gaps,
             templates: &all_templates,
             template_id: (!meeting.template_id.is_empty()).then_some(meeting.template_id.as_str()),
             marks_ms: &meeting.marks_ms,

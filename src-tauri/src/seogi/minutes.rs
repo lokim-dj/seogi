@@ -439,6 +439,9 @@ impl Minutes {
 /// What the minutes are made from.
 pub struct Input<'a> {
     pub transcript: &'a Transcript,
+    /// Where the microphone was away while recording: the model reads a
+    /// line there, and no quote runs across one.
+    pub gaps: &'a [super::store::Gap],
     pub templates: &'a [Template],
     /// The template to use (from a calendar rule or the user); `None` lets
     /// the content decide.
@@ -520,13 +523,14 @@ pub fn write(
             );
         }
     }
-    let index = Index::new(&named);
+    let gaps_ms: Vec<u64> = input.gaps.iter().map(|gap| gap.at_ms).collect();
+    let index = Index::new(&named).cut_at(&gaps_ms);
     // What is said after the meeting seems to have ended is marked.
     let end_ms = super::facts::meeting_end(&named);
     progress(0.1);
 
     // 2. Extract, 3. check by machine.
-    let windows = windows(&named, input.marks_ms, input.mark_notes, end_ms);
+    let windows = windows(&named, input.marks_ms, input.mark_notes, end_ms, input.gaps);
     let total = windows.len();
     let (answers, finished) = in_rounds(
         &windows,

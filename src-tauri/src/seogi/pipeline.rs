@@ -88,6 +88,9 @@ pub struct Request<'a> {
     pub diarize: bool,
     /// The speech model; `None` for the one selected for dictation.
     pub model_id: Option<&'a str>,
+    /// Where the microphone was away while recording (`Gap::at_ms`): the
+    /// talk on either side is not continuous.
+    pub gaps_ms: &'a [u64],
 }
 
 /// What happened along the way, for the log and for honest reporting.
@@ -323,7 +326,18 @@ fn decode_chunks(
     // kept shorter: the lines stay readable and their times stay useful.
     let timed = model.timestamps != TimestampKind::None;
     let window_secs = if timed { 30.0 } else { 20.0 };
-    let plan = chunks::plan(speech, turns, request.pcm, &Rules::for_window(window_secs));
+    let cuts: Vec<usize> = request
+        .gaps_ms
+        .iter()
+        .map(|&ms| (ms as usize).saturating_mul(RATE) / 1000)
+        .collect();
+    let plan = chunks::plan(
+        speech,
+        turns,
+        request.pcm,
+        &Rules::for_window(window_secs),
+        &cuts,
+    );
 
     let hints = if model.supports_vocabulary {
         request.vocabulary.hints(request.mentions, MAX_HINTS)
@@ -812,6 +826,7 @@ mod tests {
             mentions: &[],
             diarize: false,
             model_id: None,
+            gaps_ms: &[],
         };
         let engine = Engine {
             runs: Default::default(),

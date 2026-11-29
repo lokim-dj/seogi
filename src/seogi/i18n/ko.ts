@@ -44,7 +44,7 @@ const ko = {
   },
   context: {
     title: "이번 회의 정보",
-    lead: "이 회의에만 쓰는 이름과 메모입니다. 늘 쓰는 용어집과 함께 받아쓰기와 회의록 정리에 씁니다. 비워 둬도 되고, 캘린더 일정이 있으면 참석자와 장소가 알아서 채워집니다.",
+    lead: "이 회의에만 쓰는 이름과 메모입니다. 늘 쓰는 용어집과 함께 받아쓰기와 회의록 정리에 씁니다. 비워 둬도 되고, 캘린더 일정이 있으면 참석자와 장소가 알아서 채워집니다. 이름은 고른 AI에 같이 가고, ‘내 컴퓨터’면 밖으로 나가지 않아요.",
     people: "참석자",
     peopleHint: "쉼표로 나눠 적기",
     place: "현장",
@@ -227,7 +227,7 @@ const ko = {
     add: "넣기",
     remove: "{{name}} 빼기",
     typeHint:
-      "이름을 쓰고 Enter 를 누르면 하나씩 들어가요. 이름은 이 컴퓨터에만 남고 다른 사람에게 보이지 않아요.",
+      "이름을 쓰고 Enter 를 누르면 하나씩 들어가요. 이름은 회의록을 쓸 때 고른 AI에 같이 보내요. ‘내 컴퓨터’를 고르면 밖으로 나가지 않아요.",
   },
   permissionLost: {
     typing: "말로 입력을 쓰려면 손쉬운 사용에서 서기를 다시 허락해 주세요",
@@ -305,6 +305,7 @@ const ko = {
     queued: "차례 기다리는 중",
     waitingModel: "받아쓰기 모델 받는 중",
     transcribed: "받아쓰기 끝 · 회의록 기다리는 중",
+    minutesStopped: "회의록 쓰지 못함",
     failedShort: "하지 못함",
     stage: {
       decoding: "파일 읽는 중",
@@ -357,6 +358,7 @@ const ko = {
       "AI 구독의 사용 한도에 걸렸습니다. 한도가 풀리면 알아서 다시 씁니다.",
     summary_unavailable:
       "회의록을 정리할 방법이 없습니다. 로그인하거나 키를 넣으면 바로 씁니다.",
+    summary_limit_stopped: "AI 사용 한도에 걸렸습니다.",
     no_speech: "말소리를 찾지 못했습니다.",
     too_short: "너무 짧은 녹음입니다.",
   },
@@ -474,7 +476,17 @@ const ko = {
     nothingToTell:
       "짧거나 말이 적어서 정리할 이야기가 없었어요. 받아쓴 글은 아래 '자세히'에 있어요.",
     rewriting: "회의록을 다시 쓰는 중입니다.",
+    rewriteState: {
+      waiting:
+        "회의록을 다시 쓰려고 차례를 기다립니다. 새 회의록이 나올 때까지 아래 예전 회의록을 그대로 둡니다.",
+      writing:
+        "회의록을 다시 쓰는 중입니다. 새 회의록이 나올 때까지 아래 예전 회의록을 그대로 둡니다.",
+      retrying:
+        "새 회의록을 아직 쓰지 못해 잠시 뒤 다시 씁니다. {{why}} 아래는 예전 회의록입니다.",
+      failed: "새 회의록을 쓰지 못했습니다. {{why}} 아래는 예전 회의록입니다.",
+    },
     notReady: "회의록이 아직 없습니다.",
+    triedOften: "여러 번 해 봤습니다.",
     speechFailed: "받아쓰지 못했습니다.",
     minutesFailed: "회의록을 쓰지 못했습니다.",
     retranscribe: "다시 받아쓰기",
@@ -660,7 +672,7 @@ const ko = {
     placeField: "현장",
     noteField: "회의 메모",
     contextHint:
-      "적어 둔 이름·현장·메모는 녹음이 끝난 뒤 받아쓰기와 회의록 정리에 씁니다. 비워 둬도 됩니다.",
+      "적어 둔 이름·현장·메모는 녹음이 끝난 뒤 받아쓰기와 회의록 정리에 씁니다. 비워 둬도 됩니다. 이름은 고른 AI에 같이 가고, ‘내 컴퓨터’면 밖으로 나가지 않아요.",
   },
   onboarding: {
     once: "처음 한 번만 정하면 됩니다. 나중에 설정에서 바꿀 수 있어요.",
@@ -895,6 +907,7 @@ const ko = {
     noSpace: "공간이 {{gb}} GB 모자라요",
     speechDefault: "기본",
     speechNotHere: "아직 받지 않음, {{gb}} GB",
+    downloadingNow: "내려받는 중…",
     downloadAgain: "다시 받기",
     downloadingLeft: "내려받는 중 {{percent}}% · 약 {{minutes}}분 남음",
     download: "내려받기",
@@ -943,7 +956,7 @@ const ko = {
     phonePullNow: "지금 가져오기",
     phoneOffline: "인터넷에 닿지 않아요. 몇 분 뒤 다시 살펴봐요.",
     phoneDrive: "구글 드라이브가 답하지 않아요. 몇 분 뒤 다시 살펴봐요.",
-    driveOwn: "이 컴퓨터에서 녹음한 회의도 올리기",
+    driveOwn: "이 컴퓨터의 회의도 올리기 (녹음·가져온 파일)",
     driveOwnHint:
       "회의록이 나오면 녹음·받아쓴 글·회의록을 드라이브의 '서기' 폴더에 올려요. 폰에서 녹음한 회의는 늘 올라가요.",
     driveAudio: "녹음 파일도 올리기",
@@ -1028,7 +1041,17 @@ const ko = {
     shortcuts: "단축키",
     recordKey: "녹음 시작과 끝",
     markKey: "중요 표시",
-    shortcutHint: "앱을 다시 켜면 적용됩니다.",
+    shortcutHint:
+      "다른 앱을 쓰는 중에도 이 키로 할 수 있어요. 고르면 바로 바뀌어요.",
+    shortcutDefault: "기본",
+    shortcutRefused:
+      "그 키를 쓸 수 없어요. 다른 프로그램이 쓰고 있을 수 있어요. 다른 키를 골라 주세요.",
+    shortcutTaken:
+      "그 키는 이미 '{{by}}'에 쓰고 있어요. 다른 키를 골라 주세요.",
+    shortcutTakenBy: "'{{by}}'에 쓰는 중",
+    shortcutNone: "없음",
+    shortcutNotWorking:
+      "지금 이 키가 듣지 않아요. 다른 프로그램이 쓰고 있을 수 있어요. 다른 키를 골라 주세요.",
     microphone: "마이크",
     micDefault: "시스템 기본 마이크",
     saved: "저장했습니다.",

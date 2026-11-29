@@ -147,8 +147,9 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
 
     // The opening and the close say the most about what this is and who is
     // speaking.
+    let gaps_ms: Vec<u64> = input.gaps.iter().map(|gap| gap.at_ms).collect();
     let lines: Vec<String> = transcript
-        .paragraphs()
+        .paragraphs_cut_at(&gaps_ms)
         .iter()
         .map(|p| {
             format!(
@@ -248,7 +249,7 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
 
     // A name is kept only when the words given for it are in the recording,
     // spoken by or to that speaker's part of the transcript.
-    let index = Index::new(transcript);
+    let index = Index::new(transcript).cut_at(&gaps_ms);
     let mut speaker_names: Vec<(u32, String)> = Vec::new();
     for speaker in answer
         .get("speakers")
