@@ -447,6 +447,7 @@ class MainActivity : ComponentActivity() {
         }.collectAsState(initial = emptyList())
 
         fun refresh() {
+            app.settings.askedPermissions.forgetGranted { granted(it) }
             app.recoverLeftovers()
             app.refreshMeetings()
             perms = perms()
@@ -513,12 +514,13 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(rec) { if (rec is RecState.Idle && screen == Screen.RECORDING) screen = Screen.HOME }
 
         // A permission asked twice and refused: Android no longer shows the
-        // dialog, so the key opens the app's settings instead.
-        var asked by rememberSaveable { mutableStateOf(setOf<String>()) }
+        // dialog, so the key opens the app's settings instead. What was asked
+        // is kept across restarts (#200).
+        val asked = app.settings.askedPermissions
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
         fun request(p: String) {
-            if (p in asked && !shouldShowRequestPermissionRationale(p)) openAppSettings() else ask.launch(p)
-            asked = asked + p
+            if (asked.opensSettings(p, rationale = shouldShowRequestPermissionRationale(p))) openAppSettings() else ask.launch(p)
+            asked.asked(p)
         }
         val askMicThenRecord = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             refresh()
