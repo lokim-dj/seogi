@@ -52,6 +52,7 @@ import type {
   DriveStatus,
   Found,
   FoundPlace,
+  KeyCheck,
   Meeting,
   MeetingSummary,
   Misheard,
@@ -409,6 +410,7 @@ const readiness: Readiness = {
   codex_cli: false,
   summary: "claude sonnet",
   summary_ready: true,
+  summary_key_check: null,
   summary_model_refused: false,
   summary_fallback: null,
   claude_models: [
@@ -894,6 +896,18 @@ const signInState = (name: string, fallback: SignIn): SignIn => {
 // The keys "saved" in the preview's keychain; `&key=anthropic` starts with
 // one.
 const savedKeys = new Set(query.getAll("key"));
+// What checking a saved key says: `&keycheck=wrong`, `no_credit` or
+// `unchecked`; it works otherwise.
+const keyCheckParam = query.get("keycheck");
+const keyCheck: KeyCheck =
+  keyCheckParam === "wrong" ||
+  keyCheckParam === "no_credit" ||
+  keyCheckParam === "unchecked"
+    ? keyCheckParam
+    : "works";
+const keyChecks = new Map<string, KeyCheck>(
+  [...savedKeys].map((name) => [name, keyCheck]),
+);
 const signIns: SignIns = {
   claude: signInState("claude", "signed_in"),
   codex: signInState("codex", "signed_out"),
@@ -902,9 +916,11 @@ const signIns: SignIns = {
 // With '내 API 키' chosen and no key saved, the backend names the way that
 // writes instead: the signed-in Claude, ChatGPT, or none.
 const readinessNow = (): Readiness => {
+  const keyChosen =
+    new URLSearchParams(window.location.search).get("summary") === "key";
+  const checked = keyChosen ? (keyChecks.get("anthropic") ?? null) : null;
   const keyMissing =
-    new URLSearchParams(window.location.search).get("summary") === "key" &&
-    !savedKeys.has("anthropic");
+    keyChosen && (!savedKeys.has("anthropic") || checked !== "works");
   if (config.summary.kind === "ollama")
     return {
       ...readiness,
@@ -917,6 +933,7 @@ const readinessNow = (): Readiness => {
   return {
     ...readiness,
     summary_ready: false,
+    summary_key_check: checked,
     summary_fallback:
       signIns.claude === "signed_in"
         ? { kind: "claude_cli", model: "" }
@@ -1472,10 +1489,14 @@ mockIPC(
       case "seogi_has_key":
         return savedKeys.has(String(args.name));
       case "seogi_set_key":
-        savedKeys.add(String(args.name));
-        return null;
+        if (keyCheck !== "wrong") {
+          savedKeys.add(String(args.name));
+          keyChecks.set(String(args.name), keyCheck);
+        }
+        return keyCheck;
       case "seogi_remove_key":
         savedKeys.delete(String(args.name));
+        keyChecks.delete(String(args.name));
         return null;
       case "seogi_key_models":
         return [

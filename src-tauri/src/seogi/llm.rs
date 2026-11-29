@@ -226,6 +226,7 @@ pub fn refuses_model(error: &str) -> bool {
             "invalid model",
             "unrecognized_model",
             "model_not_found",
+            "not_found_error",
         ]
         .iter()
         .any(|sign| error.contains(sign))
@@ -276,7 +277,9 @@ pub fn cannot_use(error: &str) -> bool {
 /// model first offered for it (as `src/seogi/lib/summary.ts` has them).
 const KEY_NAMES: [&str; 3] = ["anthropic", "openai", "gemini"];
 
-fn key_way(name: &str) -> Option<Provider> {
+/// The way a saved key called `name` writes minutes, with the model first
+/// offered for it; `None` for a name the settings do not offer.
+pub fn key_way(name: &str) -> Option<Provider> {
     let compatible = |base_url: &str, model: &str| Provider::OpenAiCompatible {
         base_url: base_url.to_string(),
         model: model.to_string(),
@@ -503,15 +506,104 @@ impl Ways {
     }
 }
 
+/// Whether `error` says any of `signs`, in any case.
+fn says(error: &str, signs: &[&str]) -> bool {
+    let error = error.to_lowercase();
+    signs.iter().any(|sign| error.contains(sign))
+}
+
+/// Whether a provider refused the API key itself.
+fn wrong_key(error: &str) -> bool {
+    says(
+        error,
+        &[
+            "status 401",
+            "authentication_error",
+            "invalid x-api-key",
+            "invalid api key",
+            "invalid_api_key",
+            "incorrect api key",
+            "api key not valid",
+        ],
+    )
+}
+
+/// Whether an error comes from a way the user signs in to (Claude Code,
+/// Codex) rather than from an API key: those put their own name first in
+/// what they report (see `run_tool`).
+fn from_sign_in(error: &str) -> bool {
+    let error = error.trim_start().to_lowercase();
+    ["claude code:", "claude code failed", "codex failed"]
+        .iter()
+        .any(|start| error.starts_with(start))
+}
+
+/// Whether a sign-in way has lost its login: it answers with a 401 or asks
+/// to log in again.
+fn signed_out(error: &str) -> bool {
+    from_sign_in(error)
+        && (wrong_key(error) || says(error, &["not logged in", "please log in", "/login"]))
+}
+
+/// Whether the API key has no money or quota left. A bare "quota" is not
+/// enough: Gemini's free tier says "exceeded your current quota" for a
+/// burst within one minute, which is too many requests, not an empty balance.
+fn out_of_credit(error: &str) -> bool {
+    says(
+        error,
+        &[
+            "status 402",
+            "credit balance",
+            "insufficient_quota",
+            "insufficient balance",
+        ],
+    )
+}
+
+/// Whether a provider turned the request away for too many at once.
+fn too_many_requests(error: &str) -> bool {
+    says(
+        error,
+        &["status 429", "rate_limit_error", "rate_limit_exceeded"],
+    )
+}
+
+/// Whether the provider could not be reached at all: no internet, or a
+/// server that does not answer.
+fn offline(error: &str) -> bool {
+    says(
+        error,
+        &[
+            "kind: connect",
+            "kind: request, connect",
+            "dns error",
+            "failed to lookup address",
+            "network is unreachable",
+            "connection error",
+        ],
+    )
+}
+
 /// The code a failed minutes run is shown with: why, in the user's words.
+/// The screen has words for each (`trouble.*` in `src/seogi/i18n`).
 pub fn trouble_code(error: &str) -> &'static str {
     if error.contains(CUT_OFF) {
         // The model was reached; its answer was longer than it may be.
         "summary_cut_off"
+    } else if signed_out(error) {
+        "summary_login"
+    } else if wrong_key(error) {
+        "summary_key"
+    } else if out_of_credit(error) {
+        "summary_credit"
     } else if refuses_model(error) {
         "summary_model_refused"
+    } else if too_many_requests(error) {
+        "summary_rate_limit"
     } else if hit_limit(error) {
         "summary_limit"
+    } else if offline(error) {
+        "summary_offline"
     } else {
         "summary_model"
     }
@@ -1706,6 +1798,123 @@ mod tests {
             trouble_code(&format!("Response was truncated: {CUT_OFF} (16000 tokens)")),
             "summary_cut_off"
         );
+    }
+
+    #[test]
+    fn a_failed_key_says_why_in_the_users_words() {
+        // What the key providers answer, as the client reports it.
+        let failed =
+            |status: &str, body: &str| format!("API request failed with status {status}: {body}");
+
+        // A key that is wrong.
+        for error in [
+            failed(
+                "401 Unauthorized",
+                r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+            ),
+            failed(
+                "401 Unauthorized",
+                r#"{"error":{"message":"Incorrect API key provided: sk-abc***.","type":"invalid_request_error","param":null,"code":"invalid_api_key"}}"#,
+            ),
+            failed(
+                "400 Bad Request",
+                r#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}]"#,
+            ),
+        ] {
+            assert_eq!(trouble_code(&error), "summary_key", "{error}");
+        }
+
+        // A key with no money or quota left.
+        for error in [
+            failed(
+                "400 Bad Request",
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#,
+            ),
+            failed(
+                "429 Too Many Requests",
+                r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}}"#,
+            ),
+            failed(
+                "402 Payment Required",
+                r#"{"error":{"message":"Insufficient Balance"}}"#,
+            ),
+        ] {
+            assert_eq!(trouble_code(&error), "summary_credit", "{error}");
+        }
+
+        // Too many requests for now.
+        for error in [
+            failed(
+                "429 Too Many Requests",
+                r#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}"#,
+            ),
+            failed(
+                "429 Too Many Requests",
+                r#"{"error":{"message":"Rate limit reached on tokens per min (TPM)","type":"tokens","code":"rate_limit_exceeded"}}"#,
+            ),
+        ] {
+            assert_eq!(trouble_code(&error), "summary_rate_limit", "{error}");
+        }
+
+        // Really not connected.
+        assert_eq!(
+            trouble_code(
+                "HTTP request failed (kind: request, connect, url: https://api.anthropic.com/v1/messages): caused by: client error (Connect) -> dns error -> failed to lookup address information: nodename nor servname provided, or not known"
+            ),
+            "summary_offline"
+        );
+
+        // A model the key cannot use.
+        assert_eq!(
+            trouble_code(&failed(
+                "404 Not Found",
+                r#"{"type":"error","error":{"type":"not_found_error","message":"model: claude-nonexistent"}}"#,
+            )),
+            "summary_model_refused"
+        );
+
+        // A plan's limit stays a plan's limit.
+        assert_eq!(
+            trouble_code("Claude Code: You've hit your 5-hour limit · resets 4pm"),
+            "summary_limit"
+        );
+    }
+
+    #[test]
+    fn a_sign_in_that_lapsed_asks_to_sign_in_again_not_for_a_key() {
+        // Claude Code signed out: its own words, with the API's 401 inside.
+        assert_eq!(
+            trouble_code(
+                r#"Claude Code: Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}}"#
+            ),
+            "summary_login"
+        );
+        // Claude Code with no login at all.
+        assert_eq!(
+            trouble_code("Claude Code: Invalid API key · Please run /login"),
+            "summary_login"
+        );
+        // Codex signed out.
+        assert_eq!(
+            trouble_code(
+                "Codex failed: ERROR: unexpected status 401 Unauthorized: Your authentication token has expired. Please try signing in again."
+            ),
+            "summary_login"
+        );
+        // A key provider's 401 still asks for the key.
+        assert_eq!(
+            trouble_code(
+                r#"API request failed with status 401 Unauthorized: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
+            ),
+            "summary_key"
+        );
+    }
+
+    #[test]
+    fn a_free_tier_burst_is_too_many_requests_not_an_empty_balance() {
+        // Gemini's free tier answers a burst with "quota" words and a 429.
+        let burst = r#"API request failed with status 429 Too Many Requests: [{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.","status":"RESOURCE_EXHAUSTED"}}]"#;
+        assert_eq!(trouble_code(burst), "summary_rate_limit");
     }
 
     #[test]

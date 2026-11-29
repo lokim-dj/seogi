@@ -26,6 +26,7 @@ pub mod facts;
 pub mod feedback;
 pub mod focus;
 pub mod google;
+pub mod key_check;
 pub mod llm;
 pub mod mac_calendar;
 pub mod minutes;
