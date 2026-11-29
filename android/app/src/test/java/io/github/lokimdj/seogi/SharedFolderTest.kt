@@ -101,7 +101,10 @@ class SharedFolderTest {
             sessionRec[s] = recordingId
             return s
         }
-        override fun status(token: String, session: String, size: Long): UploadStatus = UploadStatus.Incomplete(0)
+        /** Sessions Drive finished, by the file each made. */
+        val completed = mutableMapOf<String, String>()
+        override fun status(token: String, session: String, size: Long): UploadStatus =
+            completed[session]?.let { UploadStatus.Complete(it) } ?: UploadStatus.Incomplete(0)
         override fun putChunk(token: String, session: String, bytes: ByteArray, from: Long, size: Long): UploadStatus {
             val (folder, name) = sessionFolder.getValue(session)
             val id = "A-$session"
@@ -276,5 +279,27 @@ class SharedFolderTest {
         assertEquals("OLD", d.parentOf(r.driveFileId!!))
         assertEquals(listOf("sOld"), d.cancelled)
         assertEquals(1, d.files.values.count { it.parent == "OLD" && it.name == "a.json" })
+    }
+
+    /**
+     * Review: the last piece reached Drive but its answer was lost, and the
+     * computer then brought the recording in and moved both files into the
+     * meeting's own folder. The phone marks it uploaded; it is not sent again.
+     */
+    @Test fun anUploadDriveFinishedIsNotSentAgainAfterTheComputerMovedIt() = runBlocking {
+        val d = TwoRoots()
+        d.put("J-a", "a.json", "OLD-meeting", "a")
+        d.put("A-a", "a.m4a", "OLD-meeting", "a")
+        d.openSession("sDone", "OLD", "a.m4a", "a")
+        d.completed["sDone"] = "A-a"
+        val store = RecordingStore(File(tmp.root, "r.json")).apply {
+            upsert(recording("a").copy(sidecarFileId = "J-a", sessionUri = "sDone"))
+        }
+        assertEquals(Uploader.Outcome.DONE, uploader(store, d, Cache("OLD")).runAll())
+        val r = store.get("a")!!
+        assertEquals(UploadState.UPLOADED, r.upload)
+        assertEquals("A-a", r.driveFileId)
+        assertEquals(emptyList<String>(), d.made)
+        assertEquals(emptyList<String>(), d.cancelled)
     }
 }

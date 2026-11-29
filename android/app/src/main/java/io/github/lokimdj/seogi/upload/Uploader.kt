@@ -170,6 +170,13 @@ class Uploader(
 
     private suspend fun send(token: String, start: Recording, src: AudioSource) {
         val folderId = usableFolder(token)
+        // An upload Drive already finished (its answer lost) is done, wherever
+        // its files are now: the computer may have brought it in and moved
+        // them into a meeting's folder, where [leftBehind] cannot see them.
+        store.get(start.id)?.sessionUri?.let { open ->
+            val s = io { drive.status(token, open, src.size) }
+            if (s is UploadStatus.Complete) return done(start.id, s.fileId)
+        }
         store.get(start.id)?.let { leftBehind(token, folderId, it) }
         val r = store.get(start.id) ?: return // re-read: a new folder clears old sessions
         if (skip(r.id)) throw Skipped()
