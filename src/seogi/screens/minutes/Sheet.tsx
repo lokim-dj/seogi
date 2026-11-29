@@ -21,6 +21,7 @@ import {
   type AgainNote,
   noMinutesWord,
   whatAgain,
+  rewriteState,
 } from "../../lib/again";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
@@ -236,6 +237,7 @@ export function Sheet({
         />
       ) : (
         <>
+          <RewriteLine meeting={meeting} onChanged={refreshDetail} />
           <OtherEdits meeting={meeting} onChanged={refreshDetail} />
           {taskCount > 0 ||
           actionSections.some((s) => (s.removed ?? []).length > 0) ? (
@@ -608,6 +610,54 @@ function NoMinutes({
         <p role="status" className="mt-2 mb-0 text-[14px] text-dim">
           {note}
         </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Where minutes asked to be written again stand, above the old ones that
+ *  stay until the new ones are saved (#210). Red, with the key to try again,
+ *  only once writing them was given up on. */
+function RewriteLine({
+  meeting,
+  onChanged,
+}: {
+  meeting: Meeting;
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useTranslation(NS);
+  const [note, setNote] = useState("");
+  const state = rewriteState(meeting);
+  if (!state) return null;
+  const why = meeting.error
+    ? t(`trouble.${meeting.error}`, { defaultValue: "" })
+    : "";
+  const failed = state === "failed";
+  const again = async () => {
+    const result = await commands.seogiRetry(meeting.id, true);
+    setNote(
+      result.status === "error" ? t("failed", { reason: result.error }) : "",
+    );
+    await onChanged();
+  };
+  return (
+    <div className="mt-8" role="status">
+      <p
+        className={`m-0 max-w-[60ch] text-[14px] leading-[1.7] ${failed ? "rt" : "t2"}`}
+      >
+        {t(`minutes.rewriteState.${state}`, { why }).replace(/ {2,}/g, " ")}
+      </p>
+      {failed ? (
+        <div className="flex flex-wrap items-center gap-2.5 mt-2.5">
+          <button
+            type="button"
+            className="key key-small"
+            onClick={() => void again()}
+          >
+            {t("minutes.rewrite")}
+          </button>
+          {note ? <span className="text-[13px] rt">{note}</span> : null}
+        </div>
       ) : null}
     </div>
   );

@@ -82,6 +82,23 @@ const today = (hours: number, minutes: number) => {
 };
 
 const done = consultMeeting as unknown as Meeting;
+// Minutes asked to be written again, the old ones kept meanwhile:
+// `&rewrite=waiting`, `writing`, `retrying` or `failed` (#210).
+{
+  const rewrite = new URLSearchParams(window.location.search).get("rewrite");
+  if (rewrite) {
+    done.rewrite_minutes = true;
+    done.status =
+      rewrite === "writing"
+        ? "working"
+        : rewrite === "waiting"
+          ? "queued"
+          : "transcribed";
+    done.error =
+      rewrite === "retrying" || rewrite === "failed" ? "summary_model" : "";
+    done.retry_at_ms = rewrite === "retrying" ? Date.now() + 600_000 : 0;
+  }
+}
 // Every task has its id, as a meeting in Drive does (issue #67).
 (done.minutes?.[0]?.sections ?? []).forEach((section, s) =>
   section.entries.forEach((entry, e) => {

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import type { Meeting } from "@/bindings";
-import { againNote, noMinutesWord, whatAgain } from "./again";
+import { againNote, noMinutesWord, rewriteState, whatAgain } from "./again";
 
 const line = { start_ms: 0, end_ms: 1000, text: "네", speaker: 0 };
 const meeting = (
@@ -132,3 +132,33 @@ assert.equal(
   "",
 );
 console.log("again: ok");
+
+// #210: minutes asked to be written again keep the old ones on the screen
+// until the new ones are saved; the screen says where the rewrite stands.
+const rewriting = (
+  status: Meeting["status"],
+  error = "",
+  retry_at_ms = 0,
+  rewrite_minutes = true,
+  hasMinutes = true,
+) =>
+  rewriteState({
+    status,
+    error,
+    retry_at_ms,
+    rewrite_minutes,
+    minutes: hasMinutes ? ([{}] as unknown as Meeting["minutes"]) : [],
+  });
+assert.equal(rewriting("queued"), "waiting");
+assert.equal(rewriting("working"), "writing");
+// Failed, to be tried again later.
+assert.equal(
+  rewriting("transcribed", "summary_offline", Date.now() + 60_000),
+  "retrying",
+);
+// Failed and given up on: said in red, with the key to try again.
+assert.equal(rewriting("transcribed", "summary_key", 0), "failed");
+assert.equal(rewriting("failed", "summary_model", 0), "failed");
+// Not asked for again, or no old minutes to keep: nothing to say here.
+assert.equal(rewriting("done", "", 0, false), "");
+assert.equal(rewriting("queued", "", 0, true, false), "");
