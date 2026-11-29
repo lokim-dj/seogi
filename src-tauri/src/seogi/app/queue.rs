@@ -228,11 +228,12 @@ impl Secretary {
                 return self.wait_for_a_way(&mut meeting, &folder);
             }
             let minutes_started = Instant::now();
-            meeting.status = Status::Working;
-            meeting.stage = "writing_minutes".to_string();
-            meeting.percent = 80;
-            meeting.minutes_attempts += 1;
-            self.save(&meeting, &folder)?;
+            self.save_queue_fields(&mut meeting, &folder, |meeting| {
+                meeting.status = Status::Working;
+                meeting.stage = "writing_minutes".to_string();
+                meeting.percent = 80;
+                meeting.minutes_attempts += 1;
+            })?;
 
             match self.write_minutes(&mut meeting, &to_try, &cancel) {
                 Ok(true) => {}
@@ -504,6 +505,25 @@ impl Secretary {
         to_try
     }
 
+    /// Saves what the queue changes of a meeting the user may be changing
+    /// meanwhile: old minutes stay open to ticks while new ones wait to be
+    /// written (#157). The meeting is read again under the lock the user's
+    /// changes take, and `mark` sets only the queue's own fields on it, so
+    /// a tick made since [`process`](Self::process) read the meeting is
+    /// kept and later carried to the new minutes. The lock is held only
+    /// for the read and the save, never while a model works.
+    fn save_queue_fields(
+        &self,
+        meeting: &mut Meeting,
+        folder: &Path,
+        mark: impl FnOnce(&mut Meeting),
+    ) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        *meeting = Library::read(folder)?;
+        mark(meeting);
+        self.save(meeting, folder)
+    }
+
     /// Minutes that nothing on this computer can write: no key, no
     /// signed-in plan, no model here. They wait without using up their tries
     /// and are written as soon as a way appears; the user hears of it once.
@@ -516,15 +536,17 @@ impl Secretary {
                 self.config().summary.label()
             );
         }
-        meeting.status = Status::Transcribed;
-        meeting.stage.clear();
-        meeting.error = "summary_unavailable".to_string();
-        meeting.error_detail = format!(
+        let detail = format!(
             "{} cannot be used, and no other way to write minutes is ready",
             self.config().summary.label()
         );
-        meeting.retry_at_ms = now_ms() + LOOK_FOR_A_WAY_MS;
-        self.save(meeting, folder)?;
+        self.save_queue_fields(meeting, folder, |meeting| {
+            meeting.status = Status::Transcribed;
+            meeting.stage.clear();
+            meeting.error = "summary_unavailable".to_string();
+            meeting.error_detail = detail;
+            meeting.retry_at_ms = now_ms() + LOOK_FOR_A_WAY_MS;
+        })?;
         if first_time {
             self.notify(
                 say(
