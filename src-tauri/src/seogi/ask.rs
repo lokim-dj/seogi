@@ -5,10 +5,14 @@
 //! are then looked up in the transcript: a quote that is not there, or
 //! whose numbers, dates or negations are not the line's, is dropped, and
 //! the line found is shown in the quote's place. An answer left with no
-//! line, or with a number none of its lines says, is marked as unsupported,
-//! so the screen can say so instead of presenting a guess as an answer.
+//! line, or with a number or a day none of its lines says, or without a
+//! "not" its lines say, is marked as unsupported, so the screen can say
+//! so instead of presenting a guess as an answer.
+
+use std::sync::LazyLock;
 
 use anyhow::{anyhow, Result};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -37,8 +41,9 @@ pub struct Answer {
     /// were said.
     pub sources: Vec<Source>,
     /// The model answered but none of the words it gave are in the
-    /// transcript, or the answer gives a number none of those lines says:
-    /// not to be trusted as it stands.
+    /// transcript, or the answer gives a number or a day none of those
+    /// lines says, or leaves out a "not" they say: not to be trusted as it
+    /// stands.
     pub unsupported: bool,
 }
 
@@ -126,12 +131,49 @@ fn checked(transcript: &Transcript, reply: &Value) -> Answer {
     }
     sources.sort_by_key(|source| source.ms);
     let lines: Vec<&str> = sources.iter().map(|source| source.quote.as_str()).collect();
+    let stated = without_speakers_and_times(transcript, &text);
+    let said = without_speakers_and_times(transcript, &lines.join(" "));
     Answer {
-        unsupported: found && (sources.is_empty() || !amounts::backed(&text, &lines.join(" "))),
+        unsupported: found && (sources.is_empty() || !told_by(&stated, &said)),
         text,
         found,
         sources,
     }
+}
+
+/// Whether what the answer `stated` says of numbers, days and negations is
+/// what its lines `said`: every number in them, every word of time and date
+/// in them, and when the lines say something is not so, the answer says it
+/// too. The last is kept simple on purpose: an answer resting on a line
+/// with a "not" that has none of its own is doubted, even when it tells
+/// another part of that line, for a dropped "not" turns a decision around.
+fn told_by(stated: &str, said: &str) -> bool {
+    amounts::backed(stated, said)
+        && polish::dates_said(stated, said)
+        && (polish::negations(said) == 0 || polish::negations(stated) > 0)
+}
+
+/// Speakers named as the model read them ("화자 2", the names given) and
+/// times of lines ("00:05:12"), taken out of `text`: the answer may repeat
+/// them, and their digits are no number the lines must say.
+fn without_speakers_and_times(transcript: &Transcript, text: &str) -> String {
+    static NUMBERED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"화자\s*\d+").expect("a valid pattern"));
+    static TIME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\d{1,2}:\d{2}:\d{2}").expect("a valid pattern"));
+    let mut names: Vec<&str> = transcript
+        .speakers
+        .iter()
+        .map(|speaker| speaker.name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
+    let mut out = text.to_string();
+    for name in names {
+        out = out.replace(name, " ");
+    }
+    let out = NUMBERED.replace_all(&out, " ");
+    TIME.replace_all(&out, " ").into_owned()
 }
 
 /// The transcript as lines for the model: all of it when it is short, else

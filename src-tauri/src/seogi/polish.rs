@@ -338,18 +338,77 @@ pub fn keep(said: &str, polished: &str, names: &[String]) -> Option<String> {
 }
 
 /// Whether the numbers, amounts, dates and negations of `quoted`, words
-/// retyped from `line`, are the line's own: every number said in the line,
-/// no number or date word the line does not have as often, and the line's
-/// negations neither dropped nor added. The quote may be part of the line,
-/// so a negation elsewhere in the line counts against it: a retyped quote
-/// is trusted only when nothing of this kind could differ.
+/// retyped from `line`, are the line's own: every number of the quote said
+/// in the line, no number or date word the line does not have as often,
+/// and the line's negations ([`negations`]) neither dropped nor added. The
+/// quote may be part of the line, so a negation elsewhere in the line
+/// counts against it: a retyped quote is trusted only when nothing of this
+/// kind could differ.
 pub fn quoted_from(quoted: &str, line: &str) -> bool {
     let (q, l) = (squeezed(quoted), squeezed(line));
     let at_most = |words: &[&str]| words.iter().all(|w| count(&q, w) <= count(&l, w));
     super::amounts::backed(quoted, line)
         && at_most(NUMBER_WORDS)
         && at_most(DATE_WORDS)
-        && NEGATIONS.iter().all(|w| count(&q, w) == count(&l, w))
+        && negations(quoted) == negations(line)
+}
+
+/// Whether every word of time and date in `stated` is also in `evidence`.
+pub fn dates_said(stated: &str, evidence: &str) -> bool {
+    let (s, e) = (squeezed(stated), squeezed(evidence));
+    DATE_WORDS
+        .iter()
+        .all(|w| count(&s, w) == 0 || count(&e, w) > 0)
+}
+
+/// Words that begin with 안 and say nothing is not so: a thing or a place
+/// (안건, 안쪽, 안전), or 안 as "inside" (안에, 안으로).
+const NOT_NEGATING_AN: &[&str] = &[
+    "안건",
+    "안전",
+    "안내",
+    "안쪽",
+    "안정",
+    "안녕",
+    "안경",
+    "안방",
+    "안심",
+    "안부",
+    "안팎",
+    "안목",
+    "안주",
+    "안과",
+    "안테나",
+    "안드로이드",
+    "안마",
+    "안면",
+    "안개",
+    "안에",
+    "안으로",
+    "안의",
+];
+
+/// How many times `text` says something is not so, word by word: 안 and
+/// 못 only where they begin a word ("안 돼요", "안보내요", "못 했어요"), so
+/// 제안, 방안, 대안 and 잘못 are not counted, nor a word of
+/// [`NOT_NEGATING_AN`]; the other words of [`NEGATIONS`] wherever they are.
+/// For checking quoted words; the polished lines keep their own stricter
+/// count.
+pub fn negations(text: &str) -> usize {
+    text.split_whitespace()
+        .map(|word| {
+            let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+            let starts = (word.starts_with('안')
+                && !NOT_NEGATING_AN.iter().any(|w| word.starts_with(w)))
+                || word.starts_with('못');
+            let inside: usize = NEGATIONS
+                .iter()
+                .filter(|w| !matches!(**w, "안" | "못"))
+                .map(|w| count(word, w))
+                .sum();
+            usize::from(starts) + inside
+        })
+        .sum()
 }
 
 // ----- asking the model ------------------------------------------------------
