@@ -15,7 +15,7 @@ import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { type Player } from "../../lib/player";
 import { titleNeeded } from "../../lib/tasks";
-import { whatAgain } from "../../lib/again";
+import { noMinutesWord, whatAgain } from "../../lib/again";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
 import { useSeogi, type Jump } from "../../store";
@@ -514,15 +514,7 @@ function NoMinutes({
 }) {
   const { t } = useTranslation(NS);
   const offer = whatAgain(meeting);
-  const failed = meeting.status === "failed";
-  const said =
-    meeting.status === "working"
-      ? t("minutes.rewriting")
-      : failed && offer.speech
-        ? t("minutes.speechFailed")
-        : failed && offer.minutes
-          ? t("minutes.minutesFailed")
-          : t("minutes.notReady");
+  const said = t(`minutes.${noMinutesWord(meeting)}`);
   const seeTranscript = () => {
     const fold = document.getElementById("transcript-fold");
     if (!(fold instanceof HTMLDetailsElement)) return;

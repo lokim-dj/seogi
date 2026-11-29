@@ -174,9 +174,12 @@ if (screen === "minutes-failed") {
   done.minutes = [];
 }
 if (screen === "minutes-unwritten") {
-  // Transcribed, and the minutes could not be written.
-  done.status = "failed";
+  // Transcribed, and the minutes could not be written: the queue keeps it
+  // transcribed with the error and, having given up, retry_at_ms 0
+  // (app/queue.rs).
+  done.status = "transcribed";
   done.error = "summary_model_refused";
+  done.retry_at_ms = 0;
   done.minutes = [];
 }
 if (screen === "card-empty") {
