@@ -730,6 +730,8 @@ class MainActivity : ComponentActivity() {
                             audio = audioState,
                             play = playState,
                             onBack = ::closeMeeting,
+                            // Opened from the meetings list, back goes there and says so (#197).
+                            backTo = if (openedFrom == Screen.UPLOADS) stringResource(R.string.uploads) else null,
                             onPlayAt = { ms -> playAt(e, ms) },
                             onStopDownload = { stopDownload(e) },
                             onPause = {

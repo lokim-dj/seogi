@@ -41,7 +41,7 @@ fun LicensesScreen(onBack: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
-        BackBar(stringResource(R.string.set_licenses), onBack)
+        BackBar(stringResource(R.string.set_licenses), onBack, back = stringResource(R.string.settings))
         LazyColumn(Modifier.weight(1f)) {
             items(OpenSourceParts) { part ->
                 Hairline()
