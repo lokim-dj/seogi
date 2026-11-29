@@ -73,6 +73,8 @@ object OkHttpHttp : Http {
         val me = Thread.currentThread()
         downloads[me] = call
         try {
+            // A stop that came before the call was known here is heard now.
+            if (me.isInterrupted) throw java.io.InterruptedIOException("download stopped")
             return readInto(call, have, to, onProgress)
         } finally {
             downloads.remove(me, call)
