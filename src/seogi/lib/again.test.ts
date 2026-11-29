@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import type { Meeting } from "@/bindings";
-import { noMinutesWord, whatAgain } from "./again";
+import { againNote, noMinutesWord, whatAgain } from "./again";
 
 const line = { start_ms: 0, end_ms: 1000, text: "네", speaker: 0 };
 const meeting = (
@@ -77,4 +77,53 @@ assert.equal(said("failed", null, "cannot_decode"), "speechFailed");
 // Being worked on.
 assert.equal(said("working", 3), "rewriting");
 assert.equal(said("queued", null), "notReady");
+
+// The note under the keys belongs to the state it was said in: "queued
+// again" holds while the meeting is on its way (requeue clears the error),
+// and goes once it fails again; a note that the key itself failed holds only
+// while nothing has queued the meeting since.
+const queuedNote = {
+  id: "a",
+  note: "줄을 세웠습니다",
+  queuedAt: 1,
+  failed: false,
+};
+const at = (
+  id: string,
+  status: Meeting["status"],
+  error: string,
+  queued_at_ms: number,
+) => againNote(queuedNote, { id, status, error, queued_at_ms });
+assert.equal(at("a", "queued", "", 2), "줄을 세웠습니다");
+assert.equal(at("a", "working", "", 2), "줄을 세웠습니다");
+assert.equal(at("a", "transcribed", "", 2), "줄을 세웠습니다");
+// Failed again: the note is gone.
+assert.equal(at("a", "failed", "cannot_decode", 2), "");
+assert.equal(at("a", "transcribed", "summary_model", 2), "");
+// Another meeting.
+assert.equal(at("b", "queued", "", 2), "");
+const keyFailed = {
+  id: "a",
+  note: "하지 못했습니다",
+  queuedAt: 1,
+  failed: true,
+};
+assert.equal(
+  againNote(keyFailed, {
+    id: "a",
+    status: "failed",
+    error: "cannot_decode",
+    queued_at_ms: 1,
+  }),
+  "하지 못했습니다",
+);
+assert.equal(
+  againNote(keyFailed, {
+    id: "a",
+    status: "queued",
+    error: "",
+    queued_at_ms: 5,
+  }),
+  "",
+);
 console.log("again: ok");
