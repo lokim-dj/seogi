@@ -101,7 +101,12 @@ export default function Onboarding() {
     void commands.seogiDictation().then((dictation) => {
       if (!dictation.enabled || !dictation.shortcut) return;
       const mac = platform() === "macos";
-      setDictationKeys(keysLabel(dictation.shortcut, mac));
+      setDictationKeys(
+        keysLabel(dictation.shortcut, mac, {
+          left: t("keySides.left"),
+          right: t("keySides.right"),
+        }),
+      );
     });
     // Whether the key could be registered: dictation starts listening a
     // moment after the app starts, so this looks once that has happened.

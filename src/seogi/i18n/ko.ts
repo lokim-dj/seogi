@@ -9,6 +9,7 @@ const ko = {
   failed: "하지 못했습니다: {{reason}}",
   today: "오늘",
   yesterday: "어제",
+  keySides: { left: "왼쪽", right: "오른쪽" },
   dayToday: "{{day}} (오늘)",
   dayYesterday: "{{day}} (어제)",
   length: {

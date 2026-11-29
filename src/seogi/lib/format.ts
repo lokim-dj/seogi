@@ -91,10 +91,20 @@ export function friendlyPath(path: string): string {
   return parts.join(" › ");
 }
 
+/** The words for a key of one side only, from the screen's language. */
+export interface KeySides {
+  left: string;
+  right: string;
+}
+
 /** A shortcut in words, as people say it: Control+Option+R on a Mac,
  *  Ctrl+Alt+R on Windows. Words rather than the Mac's menu symbols (⌃⌥R):
  *  ⌃ is easily read as Shift, and then the key "does nothing". */
-export function keysLabel(shortcut: string, mac: boolean): string {
+export function keysLabel(
+  shortcut: string,
+  mac: boolean,
+  sides: KeySides,
+): string {
   return shortcut
     .split("+")
     .map((key) => key.trim())
@@ -104,7 +114,7 @@ export function keysLabel(shortcut: string, mac: boolean): string {
       const name = keyName(key.replace(/_(left|right)$/i, ""), mac);
       if (!side) return name;
       // A key of one side only: the other one does not work for it.
-      return `${side === "left" ? "Left" : "Right"} ${name}`;
+      return `${side === "left" ? sides.left : sides.right} ${name}`;
     })
     .join("+");
 }

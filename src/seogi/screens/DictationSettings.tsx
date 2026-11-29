@@ -237,14 +237,20 @@ export default function DictationSettings({
                 {sharedWithHandy ? (
                   <span className="block rt">
                     {t("dictation.handyRunning", {
-                      keys: keysLabel(dictation.shortcut, mac),
+                      keys: keysLabel(dictation.shortcut, mac, {
+                        left: t("keySides.left"),
+                        right: t("keySides.right"),
+                      }),
                     })}
                   </span>
                 ) : null}
                 {status.shortcut_trouble ? (
                   <span className="block rt">
                     {t("dictation.shortcutTrouble", {
-                      keys: keysLabel(dictation.shortcut, mac),
+                      keys: keysLabel(dictation.shortcut, mac, {
+                        left: t("keySides.left"),
+                        right: t("keySides.right"),
+                      }),
                     })}
                   </span>
                 ) : null}
@@ -270,7 +276,10 @@ export default function DictationSettings({
                   const blocked = !!by && by !== "handy" && !mine;
                   return (
                     <option key={k} value={k} disabled={blocked}>
-                      {keysLabel(k, mac)}
+                      {keysLabel(k, mac, {
+                        left: t("keySides.left"),
+                        right: t("keySides.right"),
+                      })}
                       {index === 0
                         ? ` (${t("dictation.shortcutDefault")})`
                         : ""}

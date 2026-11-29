@@ -134,7 +134,12 @@ export default function Home() {
           >
             <SearchIcon />
             <span>{t("band.find")}</span>
-            <span className="t3">{mac ? "Command+K" : "Ctrl+K"}</span>
+            <span className="t3">
+              {keysLabel("cmdorctrl+k", mac, {
+                left: t("keySides.left"),
+                right: t("keySides.right"),
+              })}
+            </span>
           </button>
           <button
             type="button"
@@ -289,7 +294,10 @@ function RecordLine({ onNote }: { onNote: (note: string) => void }) {
             <span className="keys">
               {config
                 ? t("home.shortcutAnywhere", {
-                    keys: keysLabel(config.record_shortcut, mac),
+                    keys: keysLabel(config.record_shortcut, mac, {
+                      left: t("keySides.left"),
+                      right: t("keySides.right"),
+                    }),
                   })
                 : null}
             </span>

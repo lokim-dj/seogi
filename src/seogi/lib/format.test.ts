@@ -1,14 +1,21 @@
 // Run with: bun src/seogi/lib/format.test.ts
 
 import assert from "node:assert/strict";
-import { keysLabel } from "./format";
+import { keysLabel as label } from "./format";
+
+const keysLabel = (shortcut: string, mac: boolean) =>
+  label(shortcut, mac, { left: "Left", right: "Right" });
 
 // A Mac shortcut is said in words, never in the menu symbols.
 assert.equal(keysLabel("ctrl+alt+r", true), "Control+Option+R");
 assert.equal(keysLabel("control+option+m", true), "Control+Option+M");
 assert.equal(keysLabel("cmd+shift+k", true), "Command+Shift+K");
 assert.equal(keysLabel("option+space", true), "Option+Space");
-// A key of one side only says which.
+// A key of one side only says which, in the words it is given.
+assert.equal(
+  label("option_left+space", true, { left: "왼쪽", right: "오른쪽" }),
+  "왼쪽 Option+Space",
+);
 assert.equal(keysLabel("option_left+space", true), "Left Option+Space");
 assert.equal(keysLabel("ctrl_right+space", false), "Right Ctrl+Space");
 assert.doesNotMatch(keysLabel("ctrl+alt+shift+cmd+r", true), /[⌃⌥⇧⌘]/);

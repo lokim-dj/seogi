@@ -151,7 +151,12 @@ export default function Recording() {
             <FlagGlyph className="rt" />
             {t("recording.mark")}
             {config ? (
-              <span className="k">{keysLabel(config.mark_shortcut, mac)}</span>
+              <span className="k">
+                {keysLabel(config.mark_shortcut, mac, {
+                  left: t("keySides.left"),
+                  right: t("keySides.right"),
+                })}
+              </span>
             ) : null}
           </button>
           <button
