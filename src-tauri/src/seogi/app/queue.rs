@@ -468,6 +468,7 @@ impl Secretary {
         }
         mentions.extend(meeting.terms.iter().cloned());
 
+        let gaps_ms: Vec<u64> = meeting.gaps.iter().map(|gap| gap.at_ms).collect();
         let monitor = JobMonitor {
             secretary: self,
             id: &meeting.id,
@@ -481,6 +482,7 @@ impl Secretary {
                 mentions: &mentions,
                 diarize: config.diarize,
                 model_id: Some(model),
+                gaps_ms: &gaps_ms,
             };
             pipeline::transcribe(&self.app, &request, &monitor)
         });
@@ -661,6 +663,7 @@ impl Secretary {
         };
         let input = minutes::Input {
             transcript: &transcript,
+            gaps: &meeting.gaps,
             templates: &all_templates,
             template_id: (!meeting.template_id.is_empty()).then_some(meeting.template_id.as_str()),
             marks_ms: &meeting.marks_ms,
