@@ -214,7 +214,8 @@ pub struct Entry {
     #[serde(default)]
     pub done: bool,
     /// The checks had a small doubt about it, not worth a listen beside the
-    /// few that are: it is shown faintly instead of being put to the person.
+    /// few that are: it is shown faintly instead of being put to the person
+    /// first. It keeps its `reasons`, so it still needs a check.
     #[serde(default)]
     pub faint: bool,
     /// The minutes' own words, when the user changed `text` on the screen;

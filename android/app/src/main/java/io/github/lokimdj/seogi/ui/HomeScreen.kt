@@ -35,7 +35,7 @@ import io.github.lokimdj.seogi.R
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.UploadState
-import io.github.lokimdj.seogi.record.CalendarEvent
+import io.github.lokimdj.seogi.record.HomeEvent
 import io.github.lokimdj.seogi.record.RecState
 import java.time.ZoneId
 
@@ -47,14 +47,13 @@ import java.time.ZoneId
 @Composable
 fun HomeScreen(
     rec: RecState,
-    event: CalendarEvent?,
+    event: HomeEvent?,
     now: Long,
     recordings: List<Recording>,
     entries: List<ListEntry>,
     wifiOnly: Boolean,
     signedIn: Boolean,
     onRecord: () -> Unit,
-    onDictation: () -> Unit,
     onSettings: () -> Unit,
     onUploads: () -> Unit,
     onRetry: (Recording) -> Unit,
@@ -71,20 +70,22 @@ fun HomeScreen(
     val zone = ZoneId.systemDefault()
     val eventLine: @Composable () -> Unit = {
         Column(Modifier.height(44.dp)) {
-            if (event != null) {
-                val running = event.begin <= now
+            val e = event?.event
+            if (e != null) {
+                val running = e.begin <= now
                 T(
-                    stringResource(if (running) R.string.now_event else R.string.next_event, Format.hm(event.begin, zone)),
+                    stringResource(if (running) R.string.now_event else R.string.next_event, Format.hm(e.begin, zone)),
                     size = 12.5.sp, color = pal.t3, quiet = true,
                 )
-                T(event.title, size = 16.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                T(e.title, size = 16.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
     val hint = when {
         rec is RecState.Recording -> R.string.record_hint_running
         rec is RecState.Saving -> R.string.record_hint_saving
-        event != null -> R.string.record_hint_event
+        // Only when a recording now would really take the event's name (#143).
+        event?.namesRecording == true -> R.string.record_hint_event
         else -> R.string.record_hint
     }
     val keyBlock: @Composable (Dp) -> Unit = { size ->
@@ -146,16 +147,11 @@ fun HomeScreen(
     val bar: @Composable () -> Unit = {
         Spacer(Modifier.height(10.dp))
         BrandBar(named = false) {
-            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                Icon(
-                    R.drawable.ic_dictation, 22.dp, pal.t2, label = stringResource(R.string.dictation),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onDictation),
-                )
-                Icon(
-                    R.drawable.ic_settings, 22.dp, pal.t2, label = stringResource(R.string.settings),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),
-                )
-            }
+            // Dictation is set up once, so it lives in settings, not here.
+            Icon(
+                R.drawable.ic_settings, 22.dp, pal.t2, label = stringResource(R.string.settings),
+                modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),
+            )
         }
         // The floating key's accessibility dropped (#98): one tap to its switch, at the top.
         if (a11yProblem) {

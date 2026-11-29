@@ -119,7 +119,9 @@ interface Seogi {
   setSettingsPart: (part: SettingsPart) => void;
   goBack: () => void;
   goForward: () => void;
-  saveConfig: (config: Config) => Promise<string | null>;
+  /** Saves `config`, made from `base`, the copy the screen read: only the
+   * settings that differ between the two are saved. */
+  saveConfig: (base: Config, config: Config) => Promise<string | null>;
   startRecording: (event?: CalendarEvent) => Promise<string | null>;
   stopRecording: () => Promise<string | null>;
   importPaths: (paths: string[]) => Promise<ImportTally>;
@@ -303,8 +305,12 @@ export const useSeogi = create<Seogi>((set, get) => ({
 
   putOffSpeechNotice: () => set({ speechNoticeLater: true }),
 
-  saveConfig: async (config) => {
-    const result = await commands.seogiSetConfig(config);
+  saveConfig: async (base, config) => {
+    // The copy the screen changed goes with it: only what differs is saved,
+    // so a setting changed elsewhere meanwhile (an event muted in the
+    // banner) is not undone by this copy. It is the screen's own copy, not
+    // the store's now, which may have been read again while it waited.
+    const result = await commands.seogiSetConfig(base, config);
     if (result.status === "error") return result.error;
     set({ config });
     void get().refreshSetup();

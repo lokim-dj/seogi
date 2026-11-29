@@ -280,10 +280,10 @@ assert.equal(withIs("하린"), "하린이에요");
 assert.equal(withRo("말한 사람 3"), "말한 사람 3으로");
 assert.equal(withIs("지우"), "지우예요");
 assert.equal(withIs("회장님"), "회장님이에요");
-// An English name: both particles, as Korean writes it when unsure.
-assert.equal(withRo("Alex"), "Alex(으)로");
+// An English name, as Korean writes it: 알렉스로, 샘이에요.
+assert.equal(withRo("Alex"), "Alex로");
 assert.equal(quotedWithWa("지우"), "'지우'와");
 assert.equal(quotedWithWa("회장님"), "'회장님'과");
-assert.equal(withIs("Sam"), "Sam(이)에요");
+assert.equal(withIs("Sam"), "Sam이에요");
 
 console.log("naming: ok");

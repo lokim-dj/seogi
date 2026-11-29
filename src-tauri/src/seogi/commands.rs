@@ -500,6 +500,34 @@ pub async fn seogi_stop_recording(secretary: State<'_, Arc<Secretary>>) -> Resul
     off_screen(move || secretary.stop_recording().map_err(text)).await
 }
 
+/// Agrees to restart for a new version that is downloaded: true when nothing
+/// is being recorded or written up, and then no recording starts until the
+/// app goes. False means ask again when the recording or minutes end.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_begin_restart_for_update(
+    secretary: State<'_, Arc<Secretary>>,
+) -> Result<bool, String> {
+    // Off the main thread: it waits on the recording's lock, which a start
+    // holds while the microphone opens.
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.begin_restart_for_update())).await
+}
+
+/// The new version could not be put in place: recordings may start again.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_cancel_restart_for_update(
+    secretary: State<'_, Arc<Secretary>>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary.cancel_restart_for_update();
+        Ok(())
+    })
+    .await
+}
+
 /// Marks this moment of the recording as important.
 #[tauri::command]
 #[specta::specta]
@@ -534,13 +562,14 @@ pub fn seogi_config(secretary: State<'_, Arc<Secretary>>) -> Config {
 #[specta::specta]
 pub async fn seogi_set_config(
     secretary: State<'_, Arc<Secretary>>,
-    mut config: Config,
+    before: Config,
+    mut after: Config,
 ) -> Result<(), String> {
     let secretary = secretary.inner().clone();
     off_screen(move || {
         // Only a model its tool lists is kept.
-        config.summary = config.summary.tidied(&llm::codex_models());
-        secretary.set_config(config).map_err(text)
+        after.summary = after.summary.tidied(&llm::codex_models());
+        secretary.set_config(&before, &after).map_err(text)
     })
     .await
 }

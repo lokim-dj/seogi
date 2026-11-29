@@ -532,12 +532,13 @@ impl Secretary {
 
     /// Stops reminders for a calendar event (every occurrence of it).
     pub fn mute_event(&self, uid: &str, muted: bool) -> Result<()> {
-        let mut config = self.config();
-        config.muted_events.retain(|other| other != uid);
-        if muted {
-            config.muted_events.push(uid.to_string());
-        }
-        self.set_config(config)
+        self.update_config(|config| {
+            config.muted_events.retain(|other| other != uid);
+            if muted {
+                config.muted_events.push(uid.to_string());
+            }
+            Ok(())
+        })
     }
 }
 

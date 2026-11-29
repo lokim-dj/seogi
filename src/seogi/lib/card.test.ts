@@ -337,13 +337,15 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
   );
 }
 
-// A doubted task goes under 확인 필요; a faint one or one with no moment
-// stays, marked.
+// A doubted task goes under 확인 필요; a faint one (a doubt past the few
+// put first, which keeps its reason) or one with no moment stays, marked,
+// and each is counted once at the top.
 {
   const meeting = base();
   const ours = meeting.minutes![0].sections.find((s) => s.key === "our_tasks")!;
   ours.entries[0].reasons = ["owner_unclear"];
   ours.entries[1].faint = true;
+  ours.entries[1].reasons = ["unsure_speech"];
   ours.entries[2].sources = [];
   const card = cardOf(meeting, talk, "a4", words);
   const group = card.tasks[0];
@@ -354,6 +356,23 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
   assert.equal(group.lines[1].flagged, true);
   assert.equal(group.lines[1].ms, null);
   assert.equal(group.lines[2].flagged, false);
+  assert.equal(card.checks?.lines.length, 2);
+  // Two under 확인 필요, two marked under 할 일.
+  assert.equal(card.checkCount, 4);
+}
+
+// A doubt past the limit in a part the card does not list is still
+// counted, so the card's number agrees with the home's.
+{
+  const meeting = base();
+  const materials = meeting.minutes![0].sections.find(
+    (s) => s.key === "materials",
+  )!;
+  materials.entries[0].faint = true;
+  materials.entries[0].reasons = ["unsure_speech"];
+  const card = cardOf(meeting, talk, "a4", words);
+  assert.equal(card.checks?.lines.length, 1);
+  assert.equal(card.checkCount, 2);
 }
 
 // Review follow-ups.

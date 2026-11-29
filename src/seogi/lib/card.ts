@@ -162,6 +162,9 @@ const doubted = (entry: Entry) => (entry.reasons ?? []).length > 0;
 /** Doubted, or with the small doubt the minutes show faintly: not set down
  *  on the card as decided or as a number. */
 const unsure = (entry: Entry) => doubted(entry) || Boolean(entry.faint);
+/** Put to the person first, under 확인 필요; a faint doubt (past the few
+ *  put first) keeps its reasons but is marked where it stands instead. */
+const putFirst = (entry: Entry) => doubted(entry) && !entry.faint;
 
 /** One amount of money as said, whole: "4500만원", "1억 2천만 원",
  *  "3억 5000만원", "280만 원". Every number but the last ends in its unit,
@@ -322,7 +325,7 @@ export function cardOf(
 
   // What the checks put to the person, in the order of the minutes.
   const toCheck = sections.flatMap((section) =>
-    section.entries.filter((entry) => doubted(entry) && !entry.faint),
+    section.entries.filter(putFirst),
   );
   const checks = list(
     "",
@@ -420,12 +423,13 @@ export function cardOf(
     )
     .slice(0, 2);
   // A task the checks doubt is listed under 확인 필요, like a decision; one
-  // with a faint doubt or no moment behind it stays, marked.
+  // with a faint doubt (reasons kept, past the few put first) or no moment
+  // behind it stays, marked.
   const tasks = groups
     .map(({ section }) =>
       list(
         section.title,
-        section.entries.filter((entry) => !doubted(entry)),
+        section.entries.filter((entry) => !putFirst(entry)),
         room.tasks,
         (entry) => {
           const { who, text } = taskLine(section, entry, names);
@@ -447,8 +451,15 @@ export function cardOf(
     .flatMap(({ section }) => section.entries)
     .filter(
       (entry) =>
-        !doubted(entry) && (Boolean(entry.faint) || firstMs(entry) === null),
+        !putFirst(entry) && (Boolean(entry.faint) || firstMs(entry) === null),
     ).length;
+  // A faint doubt in a part the card does not list as tasks is not shown,
+  // but it is still a doubt: counted, so the number agrees with the home's.
+  const listed = new Set(groups.map(({ section }) => section));
+  const pastElsewhere = sections
+    .filter((section) => !listed.has(section))
+    .flatMap((section) => section.entries)
+    .filter((entry) => doubted(entry) && Boolean(entry.faint)).length;
 
   // The flow: the story parts that have a title and cite a moment, from the
   // first moment each cites to the next part's. Fewer than two say nothing
@@ -507,7 +518,7 @@ export function cardOf(
     startedAtMs: meeting.started_at_ms,
     durationMs: meeting.duration_ms,
     people,
-    checkCount: toCheck.length + flaggedTasks,
+    checkCount: toCheck.length + flaggedTasks + pastElsewhere,
     checks,
     decisions,
     numbers,
