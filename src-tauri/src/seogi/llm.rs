@@ -395,7 +395,10 @@ impl Ways {
 
 /// The code a failed minutes run is shown with: why, in the user's words.
 pub fn trouble_code(error: &str) -> &'static str {
-    if refuses_model(error) {
+    if error.contains(CUT_OFF) {
+        // The model was reached; its answer was longer than it may be.
+        "summary_cut_off"
+    } else if refuses_model(error) {
         "summary_model_refused"
     } else if hit_limit(error) {
         "summary_limit"

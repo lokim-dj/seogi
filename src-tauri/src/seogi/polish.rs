@@ -47,7 +47,8 @@ pub struct Polish {
     pub lines: Vec<PolishedLine>,
     /// Why some lines are not polished, as a short code the screen has
     /// words for: `limit` (the plan or key was used up), `failed` (the
-    /// model could not be reached or answered strangely); empty when every
+    /// model could not be reached or answered strangely), `cut_off` (the
+    /// answer for a line was too long and was cut off); empty when every
     /// line was tried.
     #[serde(default)]
     pub note: String,
@@ -536,11 +537,41 @@ pub struct Input<'a> {
     pub secrets: Secrets<'a>,
 }
 
-/// What one batch gave.
-enum Answer {
-    Lines(BTreeMap<usize, String>),
-    Limit,
+/// What one batch gave: the lines that came back, and why any did not.
+struct Answer {
+    lines: BTreeMap<usize, String>,
+    missing: Option<Missing>,
+}
+
+/// Why some lines of a batch did not come back, the weightier last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Missing {
+    /// The answer for one line was still too long for the model.
+    CutOff,
+    /// The model could not be reached or answered strangely.
     Failed,
+    /// The plan or key was used up: no more batches are asked.
+    Limit,
+}
+
+impl Missing {
+    /// The code of [`Polish::note`] for it.
+    fn note(self) -> &'static str {
+        match self {
+            Missing::CutOff => "cut_off",
+            Missing::Failed => "failed",
+            Missing::Limit => "limit",
+        }
+    }
+}
+
+impl Answer {
+    fn missing(why: Missing) -> Self {
+        Answer {
+            lines: BTreeMap::new(),
+            missing: Some(why),
+        }
+    }
 }
 
 fn ask(input: &Input<'_>, system: &str, batch: &[usize]) -> Answer {
@@ -559,31 +590,36 @@ fn ask(input: &Input<'_>, system: &str, batch: &[usize]) -> Answer {
 /// [`ask`] with the request sent by `send`, which tests stand in for.
 fn ask_with(batch: &[usize], send: &dyn Fn(&[usize]) -> anyhow::Result<Value>) -> Answer {
     match send(batch) {
-        Ok(answer) => Answer::Lines(read(&answer, batch)),
+        Ok(answer) => Answer {
+            lines: read(&answer, batch),
+            missing: None,
+        },
         Err(e) => {
             let reason = format!("{e:#}");
-            if reason.contains(llm::CUT_OFF) && batch.len() > 1 {
+            let cut_off = reason.contains(llm::CUT_OFF);
+            if cut_off && batch.len() > 1 {
                 // The answer did not fit: ask about half as much at a time.
+                // Lines either half gave are kept (they were paid for), and
+                // the weightier reason the other half gave is kept with them.
                 warn!(
                     "Polishing {} lines at once is too much for the model; asking in two halves",
                     batch.len()
                 );
                 let (first, second) = batch.split_at(batch.len() / 2);
-                return match (ask_with(first, send), ask_with(second, send)) {
-                    (Answer::Lines(mut lines), Answer::Lines(more)) => {
-                        lines.extend(more);
-                        Answer::Lines(lines)
-                    }
-                    (Answer::Limit, _) | (_, Answer::Limit) => Answer::Limit,
-                    _ => Answer::Failed,
-                };
+                let mut answer = ask_with(first, send);
+                let more = ask_with(second, send);
+                answer.lines.extend(more.lines);
+                answer.missing = answer.missing.max(more.missing);
+                return answer;
             }
             warn!("Polishing a batch failed: {reason}");
-            if llm::hit_limit(&reason) {
-                Answer::Limit
+            Answer::missing(if llm::hit_limit(&reason) {
+                Missing::Limit
+            } else if cut_off {
+                Missing::CutOff
             } else {
-                Answer::Failed
-            }
+                Missing::Failed
+            })
         }
     }
 }
@@ -610,16 +646,19 @@ pub fn ask_all(input: &Input<'_>, cancel: &AtomicBool) -> (BTreeMap<usize, Strin
                 .collect();
             handles
                 .into_iter()
-                .map(|h| h.join().unwrap_or(Answer::Failed))
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Answer::missing(Missing::Failed))
+                })
                 .collect()
         });
         let mut used_up = false;
         for answer in answers {
-            match answer {
-                Answer::Lines(lines) => answered.extend(lines),
-                Answer::Limit => used_up = true,
-                Answer::Failed if note.is_empty() => note = "failed".to_string(),
-                Answer::Failed => {}
+            answered.extend(answer.lines);
+            match answer.missing {
+                Some(Missing::Limit) => used_up = true,
+                Some(why) if note.is_empty() => note = why.note().to_string(),
+                _ => {}
             }
         }
         if used_up {

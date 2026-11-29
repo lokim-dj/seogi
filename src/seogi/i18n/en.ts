@@ -353,6 +353,7 @@ const en: Strings = {
     speech_model: "The speech model could not be used. It will be tried again.",
     speech_model_missing: "The speech model is not here yet.",
     summary_model: "The AI that writes minutes cannot be reached.",
+    summary_cut_off: "The AI's answer was too long and was cut off.",
     summary_model_refused:
       "The chosen AI model cannot be used with this account. Pick another in Settings.",
     summary_limit:
@@ -512,6 +513,8 @@ const en: Strings = {
       "Tidied for reading. Numbers, names, dates and negations are left as said.",
     limit: "Some lines are not tidied: the plan's limit was reached.",
     failed: "Some lines are not tidied: the model could not be reached.",
+    cut_off:
+      "Some lines are not tidied: the AI's answer was too long and was cut off.",
   },
   edit: {
     fix: "Edit",

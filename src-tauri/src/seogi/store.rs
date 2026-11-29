@@ -167,7 +167,7 @@ pub struct Meeting {
     pub percent: u8,
     /// Why it is not done, as a short code the screen has words for:
     /// `cannot_decode`, `speech_model`, `speech_model_missing`,
-    /// `summary_model`, `summary_model_refused`, `summary_limit`,
+    /// `summary_model`, `summary_model_refused`, `summary_limit`, `summary_cut_off`,
     /// `summary_unavailable`, `no_speech`, `too_short`.
     #[serde(default)]
     pub error: String,

@@ -348,6 +348,7 @@ const ko = {
     speech_model: "받아쓰기 모델을 쓸 수 없었습니다. 잠시 뒤 다시 합니다.",
     speech_model_missing: "받아쓰기 모델이 아직 없습니다.",
     summary_model: "회의록을 쓰는 AI에 연결되지 않습니다.",
+    summary_cut_off: "AI의 답이 너무 길어 중간에 끊겼습니다.",
     summary_model_refused:
       "고른 AI 모델을 이 계정에서 쓸 수 없습니다. 설정에서 모델을 다시 골라 주세요.",
     summary_limit:
@@ -505,6 +506,7 @@ const ko = {
       "읽기 쉽게 다듬은 글입니다. 숫자·이름·날짜와 '안, 못'은 바꾸지 않았어요.",
     limit: "사용 한도가 차서 다듬지 못한 줄이 있어요.",
     failed: "모델에 닿지 않아 다듬지 못한 줄이 있어요.",
+    cut_off: "AI의 답이 너무 길어 끊기는 바람에 다듬지 못한 줄이 있어요.",
   },
   edit: {
     fix: "고치기",
