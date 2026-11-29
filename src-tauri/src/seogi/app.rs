@@ -676,43 +676,66 @@ mod tests {
     }
 
     /// Minutes that keep failing (#140): within their tries they come back
-    /// sooner, then a plan's limit is waited out an hour at a time, as the
-    /// screen says; anything else stops and waits for the user, and the
-    /// meeting says so instead of "waiting".
+    /// sooner, then a signed-in plan's limit is waited out an hour at a
+    /// time, as the screen says; anything else stops and waits for the
+    /// user, and so does a limit hit with a paid key, which trying every
+    /// hour would keep paying for.
     #[test]
     fn minutes_that_keep_failing_wait_out_a_limit_and_stop_otherwise() {
         assert_eq!(
-            minutes_next("summary_model", true, 1),
+            minutes_next("summary_model", true, false, 1),
             MinutesNext::Again { after_ms: 60_000 }
         );
         assert_eq!(
-            minutes_next("summary_limit", true, MAX_MINUTES_ATTEMPTS - 1),
+            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS - 1),
+            MinutesNext::Again {
+                after_ms: 1_800_000
+            }
+        );
+        // A key's limit is tried again within the tries like anything else.
+        assert_eq!(
+            minutes_next("summary_limit", true, false, MAX_MINUTES_ATTEMPTS - 1),
             MinutesNext::Again {
                 after_ms: 1_800_000
             }
         );
         assert_eq!(
-            minutes_next("summary_limit", true, MAX_MINUTES_ATTEMPTS),
+            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS),
             MinutesNext::Again {
                 after_ms: LIMIT_WAIT_MS
             }
         );
         assert_eq!(
-            minutes_next("summary_limit", true, MAX_MINUTES_ATTEMPTS + 30),
+            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS + 30),
             MinutesNext::Again {
                 after_ms: LIMIT_WAIT_MS
             }
         );
         assert_eq!(LIMIT_WAIT_MS, 60 * 60_000);
+        // Past the tries, a limit hit with a paid key stops.
         assert_eq!(
-            minutes_next("summary_model", true, MAX_MINUTES_ATTEMPTS),
+            minutes_next("summary_limit", true, false, MAX_MINUTES_ATTEMPTS),
             MinutesNext::Stop
         );
         assert_eq!(
-            minutes_next("summary_model_refused", true, MAX_MINUTES_ATTEMPTS),
+            minutes_next("summary_model", true, false, MAX_MINUTES_ATTEMPTS),
             MinutesNext::Stop
         );
-        assert_eq!(minutes_next("summary_model", false, 1), MinutesNext::Stop);
-        assert_eq!(minutes_next("summary_limit", false, 1), MinutesNext::Stop);
+        assert_eq!(
+            minutes_next("summary_model", true, true, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model_refused", true, false, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model", false, false, 1),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_limit", false, true, 1),
+            MinutesNext::Stop
+        );
     }
 }

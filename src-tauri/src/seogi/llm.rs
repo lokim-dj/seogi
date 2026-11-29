@@ -1438,6 +1438,50 @@ mod tests {
         assert_eq!(list[0].label(), "claude");
     }
 
+    /// A limit is waited out an hour at a time only when nothing tried
+    /// costs per call: a signed-in plan hit it, and no saved key was tried
+    /// before it. A key's per-minute limit partway through a long meeting
+    /// would otherwise rerun the paid calls every hour without end (#140).
+    #[test]
+    fn only_a_plans_limit_is_waited_out_and_never_with_a_paid_key_tried() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let codex = Provider::CodexCli {
+            model: "gpt-6.2-astra".into(),
+        };
+        assert!(waits_out_limit(&[claude.clone()]));
+        assert!(waits_out_limit(&[codex.clone(), claude.clone()]));
+
+        // A key was the last way tried, or one was tried before the plan.
+        assert!(!waits_out_limit(&[claude.clone(), anthropic_key()]));
+        assert!(!waits_out_limit(&[anthropic_key(), claude.clone()]));
+        let gemini = ways(false, false, &["gemini"], &[])
+            .to_try(&anthropic_key())
+            .remove(0);
+        assert!(gemini.costs_per_call());
+        assert!(!waits_out_limit(&[claude.clone(), gemini]));
+
+        // A model here is the last way: its error is not a plan's limit.
+        assert!(!waits_out_limit(&[
+            claude.clone(),
+            Provider::default_ollama()
+        ]));
+        assert!(!waits_out_limit(&[]));
+
+        // What costs per call: a key for a service elsewhere, nothing else.
+        assert!(anthropic_key().costs_per_call());
+        assert!(!claude.costs_per_call());
+        assert!(!codex.costs_per_call());
+        assert!(!Provider::default_ollama().costs_per_call());
+        assert!(!Provider::OpenAiCompatible {
+            base_url: "http://localhost:1234/v1".into(),
+            model: "local".into(),
+            key: String::new(),
+        }
+        .costs_per_call());
+    }
+
     #[test]
     fn with_nothing_to_write_with_nothing_is_tried() {
         assert!(ways(false, false, &[], &[])
