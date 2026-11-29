@@ -328,6 +328,110 @@ mod tests {
     }
 
     #[test]
+    fn a_retyped_quote_with_another_amount_is_dropped_even_when_the_answer_is_right() {
+        let transcript = transcript(&[(1_000, "계약금은 450만 원으로 하기로 했습니다.")]);
+        let reply = json!({
+            "answer": "계약금은 450만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 950만 원으로 하기로 했습니다"]
+        });
+        let answer = checked(&transcript, &reply);
+        assert!(answer.sources.is_empty());
+        assert!(answer.unsupported);
+    }
+
+    #[test]
+    fn a_speaker_or_a_time_named_in_the_answer_is_not_a_number_to_back() {
+        let mut transcript = transcript(&[
+            (1_000, "예산은 4500만 원 안쪽으로 맞추고 싶어요."),
+            (312_000, "도면을 12월 8일까지 보내드리겠습니다."),
+        ]);
+        transcript.speakers.push(Speaker {
+            id: 2,
+            name: "화자 2".into(),
+        });
+        transcript.segments[1].speaker = 2;
+        let named = json!({
+            "answer": "화자 2가 12월 8일까지 도면을 보내기로 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(!checked(&transcript, &named).unsupported);
+
+        let timed = json!({
+            "answer": "00:05:12에 12월 8일까지 도면을 보내겠다고 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(!checked(&transcript, &timed).unsupported);
+
+        // A speaker not in the list is named by number too.
+        let unnamed = json!({
+            "answer": "화자 3이 12월 8일까지 도면을 보내기로 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(!checked(&transcript, &unnamed).unsupported);
+
+        // A number that is no speaker's and no time still has to be said.
+        let wrong = json!({
+            "answer": "화자 2가 12월 9일까지 도면을 보내기로 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(checked(&transcript, &wrong).unsupported);
+    }
+
+    #[test]
+    fn an_answer_that_changes_its_lines_date_word_or_drops_their_negation_is_unsupported() {
+        let transcript = transcript(&[
+            (1_000, "계약은 이번 주에 하지 않기로 했습니다."),
+            (9_000, "현장 점검은 다음 주 화요일에 다시 합니다."),
+            (17_000, "제안서는 금요일까지 보내 주세요."),
+        ]);
+        // Word for word, but the answer says another day.
+        let moved = json!({
+            "answer": "현장 점검은 다음 주 수요일에 다시 한다.",
+            "found": true,
+            "quotes": ["현장 점검은 다음 주 화요일에 다시 합니다."]
+        });
+        let answer = checked(&transcript, &moved);
+        assert_eq!(answer.sources.len(), 1);
+        assert!(answer.unsupported);
+
+        // Word for word, but the answer drops the line's "not".
+        let dropped = json!({
+            "answer": "계약은 이번 주에 하기로 했다.",
+            "found": true,
+            "quotes": ["계약은 이번 주에 하지 않기로 했습니다."]
+        });
+        let answer = checked(&transcript, &dropped);
+        assert_eq!(answer.sources.len(), 1);
+        assert!(answer.unsupported);
+
+        // Said as it was: trusted.
+        let kept = json!({
+            "answer": "계약은 이번 주에 하지 않기로 했다.",
+            "found": true,
+            "quotes": ["계약은 이번 주에 하지 않기로 했습니다."]
+        });
+        assert!(!checked(&transcript, &kept).unsupported);
+        let same_day = json!({
+            "answer": "현장 점검은 다음 주 화요일에 다시 한다.",
+            "found": true,
+            "quotes": ["현장 점검은 다음 주 화요일에 다시 합니다."]
+        });
+        assert!(!checked(&transcript, &same_day).unsupported);
+        // 제안 is no "not": the answer need not have one.
+        let proposal = json!({
+            "answer": "제안서는 금요일까지 보내야 한다.",
+            "found": true,
+            "quotes": ["제안서는 금요일까지 보내 주세요."]
+        });
+        assert!(!checked(&transcript, &proposal).unsupported);
+    }
+
+    #[test]
     fn an_answer_with_no_quote_in_the_recording_is_marked_unsupported() {
         let transcript = transcript(&[(1_000, "예산은 4500만 원 안쪽으로 맞추고 싶어요.")]);
         let made_up = json!({

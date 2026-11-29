@@ -887,4 +887,31 @@ mod tests {
         // Tried, nothing to polish (or nothing could be): not again.
         assert!(!wanted(Some(&t), Some(&Polish::default())));
     }
+
+    #[test]
+    fn a_retyped_quote_is_the_lines_only_with_its_numbers_dates_and_negations() {
+        let line = "계약금은 450만 원으로 하기로 했습니다.";
+        assert!(quoted_from("계약금은 450만원으로 하기로", line));
+        assert!(!quoted_from("계약금은 950만 원으로 하기로", line));
+        assert!(!quoted_from(
+            "계약은 이번 주에 하기로",
+            "계약은 이번 주에 하지 않기로 했습니다."
+        ));
+        assert!(!quoted_from(
+            "현장 점검은 다음 주 수요일에",
+            "현장 점검은 다음 주 화요일에 다시 합니다."
+        ));
+        // 제안, 안건 and 안쪽 say nothing is not so.
+        assert!(quoted_from(
+            "계약금은 450만 원이에요",
+            "제안서는 금요일까지 주시고 계약금은 450만 원입니다."
+        ));
+        assert!(quoted_from(
+            "안건은 예산을 4500만 원 안쪽으로",
+            "안건은 예산을 4500만 원 안쪽으로 맞추는 겁니다."
+        ));
+        // A negation said as a word of its own still counts.
+        assert!(!quoted_from("오늘은 보내 드려요", "오늘은 안 보내 드려요."));
+        assert!(!quoted_from("오늘은 보내요", "오늘은 안보내요."));
+    }
 }
