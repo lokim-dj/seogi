@@ -597,7 +597,10 @@ class MainActivity : ComponentActivity() {
                     onRecord = {
                         when {
                             rec !is RecState.Idle -> screen = Screen.RECORDING
-                            !perms.mic -> askMicThenRecord.launch(Manifest.permission.RECORD_AUDIO)
+                            !perms.mic -> {
+                                settings.markAsked(Manifest.permission.RECORD_AUDIO)
+                                askMicThenRecord.launch(Manifest.permission.RECORD_AUDIO)
+                            }
                             !Space.canStart(freeBytes()) -> Toast.makeText(
                                 this@MainActivity, getString(R.string.no_space_to_start, (freeBytes() / Space.MB).toInt()), Toast.LENGTH_LONG,
                             ).show()
@@ -723,7 +726,9 @@ class MainActivity : ComponentActivity() {
                     // Reached only from settings, so back goes there.
                     onBack = { screen = Screen.SETTINGS },
                     onMic = {
-                        askDictationPerms.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
+                        val wanted = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+                        wanted.forEach(settings::markAsked)
+                        askDictationPerms.launch(wanted)
                     },
                     onOverlay = ::openOverlaySettings,
                     onAccessibility = {
