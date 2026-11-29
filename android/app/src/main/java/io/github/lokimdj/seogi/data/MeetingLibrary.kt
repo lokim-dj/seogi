@@ -202,34 +202,54 @@ class MeetingLibrary(
         outcome
     }
 
+    /**
+     * Writes `고친것-폰.json` with this phone's changes added to what is
+     * there (issue #166): another phone, or this one before the app was put
+     * on again, may have written it, so Drive's copy is read first and every
+     * change in it is kept ([Edits.union]). When it cannot be read, nothing
+     * is written and the changes wait for the next try.
+     */
     private fun push(token: String, m: DriveMeeting) {
-        val mine = phoneEdits(m.id)
-        val text = EditsFile.phone(m.id, mine.edits.values)
         var fileId = m.phoneEditsFileId
+        var theirs: Map<String, Edit> = emptyMap()
         if (fileId != null) {
             try {
-                reader.rewriteJson(token, fileId, text)
+                theirs = readPhoneFile(token, fileId)
             } catch (e: DriveHttpException) {
                 if (e.code != 404) throw e
-                fileId = null // gone (trashed by hand): made again
+                fileId = null // gone (trashed by hand): found or made again
             }
         }
         if (fileId == null) {
-            // Made before but its id lost (the answer did not come back): use that one.
+            // Made before but its id lost (the answer did not come back, a new phone): use that one.
             fileId = reader.filesIn(token, listOf(m.folderId)).firstOrNull { it.name == Edits.PHONE_FILE }?.id
-                ?.also { reader.rewriteJson(token, it, text) }
-                ?: reader.writeJson(token, m.folderId, Edits.PHONE_FILE, text)
+            if (fileId != null) theirs = readPhoneFile(token, fileId)
+        }
+        val mine = phoneEdits(m.id)
+        val text = EditsFile.phone(m.id, Edits.union(theirs, mine.edits).values)
+        if (fileId != null) {
+            reader.rewriteJson(token, fileId, text)
+        } else {
+            fileId = reader.writeJson(token, m.folderId, Edits.PHONE_FILE, text)
         }
         synchronized(phoneLock) {
-            // A change made while this one was on its way stays waiting.
+            // What Drive had is kept here too, so the next send keeps it as
+            // well; a change made while this one was on its way stays waiting.
             val now = phoneEdits(m.id)
-            if (now.edits == mine.edits) {
-                writeAtomically(phoneFile(m.id), json.encodeToString(PhoneEdits.serializer(), now.copy(pending = false)))
-            }
+            val kept = PhoneEdits(Edits.union(theirs, now.edits), pending = now.edits != mine.edits)
+            writeAtomically(phoneFile(m.id), json.encodeToString(PhoneEdits.serializer(), kept))
         }
         val id = fileId
         save(state.value.map { if (it.id == m.id) it.copy(phoneEditsFileId = id) else it })
     }
+
+    /**
+     * The changes in Drive's `고친것-폰.json`. A file that is not a changes
+     * file at all holds nothing to keep (the computer cannot read it either),
+     * so it is written over; one that cannot be read throws.
+     */
+    private fun readPhoneFile(token: String, fileId: String): Map<String, Edit> =
+        EditsFile.parse(reader.readText(token, fileId))?.byKey() ?: emptyMap()
 
     /** Lists the shared folder and reads what changed. Never throws. */
     suspend fun refresh(): Outcome = lock.withLock {
