@@ -28,6 +28,19 @@ object KeyWork {
      */
     fun workCapMs(samples: Int): Long = WORK_BASE_MS + samples.coerceAtLeast(0) * 1000L / SpeechEngine.RATE
 
+    /** Room for one engine call to open the model before it runs ([engineLimitMs]). */
+    const val ENGINE_BASE_MS = 30_000L
+
+    /**
+     * How long one call to the engine with [samples] (a piece of at most
+     * [Speech.MAX_PIECE_SAMPLES]) may take before the engine is taken as stuck
+     * and ended (#121): [ENGINE_BASE_MS] plus twice as long as the speech.
+     * Longer than [workCapMs] for the same sound, so a phone that only
+     * crawls still gets its words copied after the key stopped waiting;
+     * short enough that the sentences after a stuck one are written soon.
+     */
+    fun engineLimitMs(samples: Int): Long = ENGINE_BASE_MS + 2 * samples.coerceAtLeast(0) * 1000L / SpeechEngine.RATE
+
     /**
      * How long a listening key waits, once no field is in sight, before it
      * goes (and listening stops and writes): longer than at rest, so the
@@ -39,8 +52,8 @@ object KeyWork {
     /**
      * Whether the key turns while new speech is made into text: not while
      * [inFlight] earlier runs are still under way. One the key stopped
-     * waiting for still holds the engine (stuck, or crawling), and the new
-     * one can only start after it, so the key rests at once and the words
+     * waiting for still holds the engine (crawling, or stuck until
+     * [engineLimitMs] ends it), and the new one can only start after it, so the key rests at once and the words
      * are copied when their turn comes, instead of turning out its time cap
      * again on every try.
      */

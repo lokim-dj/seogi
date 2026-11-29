@@ -52,12 +52,14 @@ mod queue;
 mod recording;
 mod schedule;
 mod tray;
+mod update;
 
 use changes::*;
 pub use changes::{tidy_names, KeptTask, Naming};
 pub use library::to_trash;
 pub use schedule::{CalendarCheck, CalendarStatus};
 pub use tray::{tray_action, tray_menu};
+use update::RestartGate;
 
 /// How long to wait before trying a failed step again: one minute, then
 /// longer each time, half an hour at most.
@@ -258,6 +260,8 @@ pub struct Secretary {
     /// Set when there may be work; the queue sleeps on it.
     wake: (Mutex<bool>, Condvar),
     recording: Mutex<Option<Active>>,
+    /// Held while the app restarts for a new version: no recording starts.
+    restart_gate: RestartGate,
     /// The user's calendars as iCalendar text, as last read.
     calendars: Mutex<Vec<String>>,
     /// Set to have the calendars read again now.
@@ -420,6 +424,7 @@ impl Secretary {
             slots: Mutex::new(HashMap::new()),
             wake: (Mutex::new(true), Condvar::new()),
             recording: Mutex::new(None),
+            restart_gate: RestartGate::default(),
             calendars: Mutex::new(Vec::new()),
             calendars_stale: std::sync::atomic::AtomicBool::new(true),
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
@@ -521,11 +526,28 @@ impl Secretary {
         &self.data_dir
     }
 
-    /// Replaces the settings and saves them. A new library folder is read at
+    /// Saves what a screen changed: the settings that differ between
+    /// `before`, the copy it read, and `after`, the one it sends back.
+    /// Every other setting stays as it is now, so a screen holding an old
+    /// copy cannot undo what another place changed meanwhile
+    /// ([`Config::with_changes`]).
+    pub fn set_config(&self, before: &Config, after: &Config) -> Result<()> {
+        self.update_config(|current| {
+            *current = current.with_changes(before, after)?;
+            Ok(())
+        })
+    }
+
+    /// Changes the settings and saves them: `change` is applied to what is
+    /// saved now, under the lock, so two places changing different settings
+    /// never undo each other. The dictation settings change only through
+    /// [`Secretary::update_dictation`]. A new library folder is read at
     /// once; meetings in the old one stay where they are.
-    pub fn set_config(&self, mut config: Config) -> Result<()> {
+    pub fn update_config(&self, change: impl FnOnce(&mut Config) -> Result<()>) -> Result<()> {
         let library_moved = {
             let mut current = lock(&self.config);
+            let mut config = current.clone();
+            change(&mut config)?;
             config.keep_dictation_of(&current);
             config.save(&self.data_dir)?;
             let moved = current.library() != config.library();
@@ -569,18 +591,19 @@ impl Secretary {
     pub fn watch_folder(&self, folder: &Path) -> Result<()> {
         std::fs::create_dir_all(folder)
             .with_context(|| format!("could not create {}", folder.display()))?;
-        let mut config = self.config();
         let path = folder.display().to_string();
-        match config.watched.iter_mut().find(|w| w.path == path) {
-            Some(watched) => watched.enabled = true,
-            None => config.watched.push(WatchedFolder {
-                path,
-                enabled: true,
-                template_id: String::new(),
-                since_ms: now_ms(),
-            }),
-        }
-        self.set_config(config)?;
+        self.update_config(|config| {
+            match config.watched.iter_mut().find(|w| w.path == path) {
+                Some(watched) => watched.enabled = true,
+                None => config.watched.push(WatchedFolder {
+                    path,
+                    enabled: true,
+                    template_id: String::new(),
+                    since_ms: now_ms(),
+                }),
+            }
+            Ok(())
+        })?;
         // What is in it now is noted at once, so that a file dropped in a
         // moment later is new.
         self.note_watched_folders();

@@ -151,7 +151,7 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
             // so the keys never fall off the screen.
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(10.dp))
-                BackBar(null, onBack, stringResource(R.string.discard)) { askDiscard = true }
+                BackBar(null, onBack, action = stringResource(R.string.discard)) { askDiscard = true }
                 Row(Modifier.weight(1f)) {
                     Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { head() }
                     Spacer(Modifier.width(40.dp))
@@ -165,7 +165,7 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
         } else {
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(10.dp))
-                BackBar(null, onBack, stringResource(R.string.discard)) { askDiscard = true }
+                BackBar(null, onBack, action = stringResource(R.string.discard)) { askDiscard = true }
                 head()
                 Spacer(Modifier.height(30.dp))
                 marks(Modifier.weight(1f).heightIn(min = 60.dp))

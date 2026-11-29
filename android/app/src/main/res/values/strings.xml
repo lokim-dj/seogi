@@ -133,6 +133,7 @@
     <string name="list_failed">드라이브의 회의를 읽지 못했어요 · 눌러서 다시</string>
     <string name="m_tasks">할 일</string>
     <string name="m_no_tasks">할 일이 없어요</string>
+    <string name="m_group_empty">없어요</string>
     <string name="m_story">이야기</string>
     <string name="m_more">자세히</string>
     <string name="m_less">접기</string>

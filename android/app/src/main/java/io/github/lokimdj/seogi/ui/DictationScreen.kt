@@ -64,7 +64,7 @@ fun DictationScreen(
     val step = state.current()
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
-        BackBar(stringResource(R.string.dictation), onBack)
+        BackBar(stringResource(R.string.dictation), onBack, back = stringResource(R.string.settings))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             // Accessibility dropped after it was set up (#98): the same one tap as the notification, on top.
             if (a11yProblem && cpuSupported) {
