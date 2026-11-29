@@ -193,6 +193,15 @@ impl Config {
         self.dictation = current.dictation.clone();
     }
 
+    /// The two meeting shortcuts as they are saved in `current`. They change
+    /// only through `Secretary::set_shortcut`, which registers a key with
+    /// the system before saving it, so the settings screen sending every
+    /// setting back cannot save a key that was never registered.
+    pub fn keep_shortcuts_of(&mut self, current: &Config) {
+        self.record_shortcut = current.record_shortcut.clone();
+        self.mark_shortcut = current.mark_shortcut.clone();
+    }
+
     /// The file as it is on disk, for moving a value that no longer lives
     /// here (`None` when there is no readable file).
     pub fn raw(data_dir: &Path) -> Option<serde_json::Value> {
@@ -505,6 +514,27 @@ mod tests {
         assert!(from_screen.dictation.enabled);
         from_screen.keep_dictation_of(&saved);
         assert_eq!(from_screen.dictation, saved.dictation);
+        assert!(!from_screen.remind);
+    }
+
+    /// The shortcuts change only through `Secretary::set_shortcut`, which
+    /// registers them first; a screen sending every setting back with an old
+    /// copy must not put back a key that is no longer registered.
+    #[test]
+    fn the_settings_screen_cannot_undo_a_shortcut() {
+        let saved = Config {
+            record_shortcut: "Ctrl+Shift+F9".to_string(),
+            ..Config::default()
+        };
+        let mut from_screen = Config {
+            record_shortcut: "아무 글자".to_string(),
+            mark_shortcut: String::new(),
+            remind: false,
+            ..Config::default()
+        };
+        from_screen.keep_shortcuts_of(&saved);
+        assert_eq!(from_screen.record_shortcut, "Ctrl+Shift+F9");
+        assert_eq!(from_screen.mark_shortcut, saved.mark_shortcut);
         assert!(!from_screen.remind);
     }
 

@@ -913,6 +913,20 @@ mockIPC(
       case "seogi_set_config":
         Object.assign(config, args.config as Config);
         return null;
+      case "seogi_set_shortcut": {
+        // F9 stands for a key another program holds, to see the refusal.
+        const keys = String(args.keys);
+        if (/F9$/.test(keys)) throw "shortcut_refused";
+        const field =
+          args.kind === "record" ? "record_shortcut" : "mark_shortcut";
+        const other =
+          args.kind === "record" ? "mark_shortcut" : "record_shortcut";
+        if (keys.toLowerCase() === config[other].toLowerCase()) {
+          throw `shortcut_taken:${args.kind === "record" ? "mark" : "record"}`;
+        }
+        config[field] = keys;
+        return null;
+      }
       case "seogi_copy_last_dictation":
         return null;
       case "seogi_forget_dictations": {

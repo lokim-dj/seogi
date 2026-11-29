@@ -393,34 +393,197 @@ impl Secretary {
     }
 
     pub(super) fn register_shortcuts(self: &Arc<Self>) {
-        use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
         let config = self.config();
-        let bindings: [(String, Shortcut); 2] = [
-            (config.record_shortcut, |me| me.toggle_recording()),
-            (config.mark_shortcut, |me| {
-                let _ = me.mark();
-            }),
-        ];
-        for (keys, action) in bindings {
+        for (kind, keys) in [
+            (ShortcutKind::Record, config.record_shortcut),
+            (ShortcutKind::Mark, config.mark_shortcut),
+        ] {
             if keys.trim().is_empty() {
                 continue;
             }
-            let me = self.clone();
-            let registered =
-                self.app
-                    .global_shortcut()
-                    .on_shortcut(keys.as_str(), move |_, _, event| {
-                        if event.state == ShortcutState::Pressed {
-                            let me = me.clone();
-                            std::thread::spawn(move || action(&me));
-                        }
-                    });
-            if let Err(e) = registered {
+            if let Err(e) = self.bind_shortcut(kind, &keys) {
                 warn!("Could not set the shortcut {keys}: {e}");
             }
         }
+    }
+
+    /// Registers `keys` with the system for `kind`'s action.
+    fn bind_shortcut(self: &Arc<Self>, kind: ShortcutKind, keys: &str) -> Result<()> {
+        use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+        let action: Shortcut = match kind {
+            ShortcutKind::Record => |me| me.toggle_recording(),
+            ShortcutKind::Mark => |me| {
+                let _ = me.mark();
+            },
+        };
+        let me = self.clone();
+        self.app
+            .global_shortcut()
+            .on_shortcut(keys, move |_, _, event| {
+                if event.state == ShortcutState::Pressed {
+                    let me = me.clone();
+                    std::thread::spawn(move || action(&me));
+                }
+            })
+            .map_err(|e| anyhow!("{e}"))
+    }
+
+    /// Changes one of the two shortcuts, registering the new key before it
+    /// is saved, so a key that is saved is a key that works. When the system
+    /// will not take it, the old key stays registered and saved. An error is
+    /// a code the screen turns into words: `shortcut_refused` or
+    /// `shortcut_taken:<record|mark|dictation>`.
+    pub fn set_shortcut(self: &Arc<Self>, kind: ShortcutKind, keys: &str) -> Result<(), String> {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        let keys = keys.trim().to_string();
+        let current = self.config();
+        let dictation_keys = crate::settings::get_settings(&self.app)
+            .bindings
+            .get("transcribe")
+            .map(|b| b.current_binding.clone())
+            .unwrap_or_default();
+        if let Some(code) = shortcut_problem(kind, &keys, &current, &dictation_keys) {
+            return Err(code);
+        }
+        let old = match kind {
+            ShortcutKind::Record => current.record_shortcut.clone(),
+            ShortcutKind::Mark => current.mark_shortcut.clone(),
+        };
+        if dictation::same_keys(&old, &keys) {
+            return Ok(());
+        }
+        let shortcuts = self.app.global_shortcut();
+        if !old.trim().is_empty() {
+            let _ = shortcuts.unregister(old.as_str());
+        }
+        if let Err(e) = self.bind_shortcut(kind, &keys) {
+            warn!("Could not set the shortcut {keys}: {e:#}");
+            if !old.trim().is_empty() {
+                if let Err(e) = self.bind_shortcut(kind, &old) {
+                    warn!("Could not set the shortcut {old} back: {e:#}");
+                }
+            }
+            return Err("shortcut_refused".to_string());
+        }
+        let saved = {
+            let mut config = lock(&self.config);
+            let mut next = config.clone();
+            match kind {
+                ShortcutKind::Record => next.record_shortcut = keys.clone(),
+                ShortcutKind::Mark => next.mark_shortcut = keys.clone(),
+            }
+            next.save(&self.data_dir).map(|()| *config = next)
+        };
+        if let Err(e) = saved {
+            // Not saved: the key the file still names is the one registered.
+            let _ = shortcuts.unregister(keys.as_str());
+            if !old.trim().is_empty() {
+                let _ = self.bind_shortcut(kind, &old);
+            }
+            return Err(format!("{e:#}"));
+        }
+        Ok(())
     }
 }
 
 /// What a global shortcut does.
 type Shortcut = fn(&Arc<Secretary>);
+
+/// Which of the two meeting shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutKind {
+    /// Starts and ends a recording.
+    Record,
+    /// Marks a moment as important.
+    Mark,
+}
+
+/// Why `keys` cannot be `kind`'s shortcut, as a code; `None` when it can be
+/// tried with the system. Keys that are not keys (`⌃⌥R` written out, words)
+/// are refused, and so is a key Seogi already answers to elsewhere.
+fn shortcut_problem(
+    kind: ShortcutKind,
+    keys: &str,
+    config: &Config,
+    dictation_keys: &str,
+) -> Option<String> {
+    use dictation::same_keys;
+    let keys = keys.trim();
+    if keys.is_empty()
+        || keys
+            .parse::<tauri_plugin_global_shortcut::Shortcut>()
+            .is_err()
+    {
+        return Some("shortcut_refused".to_string());
+    }
+    let others = [
+        (
+            ShortcutKind::Record,
+            config.record_shortcut.as_str(),
+            "record",
+        ),
+        (ShortcutKind::Mark, config.mark_shortcut.as_str(), "mark"),
+    ];
+    others
+        .iter()
+        .filter(|(other, _, _)| *other != kind)
+        .map(|(_, used, by)| (*used, *by))
+        .chain(std::iter::once((dictation_keys, "dictation")))
+        .find(|(used, _)| same_keys(used, keys))
+        .map(|(_, by)| format!("shortcut_taken:{by}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> Config {
+        Config {
+            record_shortcut: "Ctrl+Alt+R".to_string(),
+            mark_shortcut: "Ctrl+Alt+M".to_string(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn a_key_the_system_can_take_is_tried() {
+        let config = config();
+        let ok = |kind, keys| shortcut_problem(kind, keys, &config, "option+space");
+        assert_eq!(ok(ShortcutKind::Record, "Ctrl+Shift+F9"), None);
+        assert_eq!(ok(ShortcutKind::Mark, "Shift+Cmd+5"), None);
+        assert_eq!(ok(ShortcutKind::Mark, "F8"), None);
+        // Keeping the key it has is never refused.
+        assert_eq!(ok(ShortcutKind::Record, "ctrl+alt+r"), None);
+    }
+
+    #[test]
+    fn written_words_are_not_a_key() {
+        let config = config();
+        for keys in ["⌃⌥R", "컨트롤 알트 R", "Ctrl+Alt+", "", "  "] {
+            assert_eq!(
+                shortcut_problem(ShortcutKind::Record, keys, &config, "").as_deref(),
+                Some("shortcut_refused"),
+                "{keys}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_seogi_already_uses_is_named() {
+        let config = config();
+        let problem = |kind, keys| shortcut_problem(kind, keys, &config, "option+space");
+        assert_eq!(
+            problem(ShortcutKind::Record, "alt+ctrl+m").as_deref(),
+            Some("shortcut_taken:mark")
+        );
+        assert_eq!(
+            problem(ShortcutKind::Mark, "Ctrl+Alt+R").as_deref(),
+            Some("shortcut_taken:record")
+        );
+        assert_eq!(
+            problem(ShortcutKind::Mark, "Alt+Space").as_deref(),
+            Some("shortcut_taken:dictation")
+        );
+    }
+}

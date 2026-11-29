@@ -1138,7 +1138,9 @@ fn key_set(keys: &str) -> Vec<String> {
     parts
 }
 
-fn same_keys(a: &str, b: &str) -> bool {
+/// Whether two ways of writing keys name the same keys (`Ctrl+Alt+R`,
+/// `option+ctrl+r`); empty keys are never the same as anything.
+pub(crate) fn same_keys(a: &str, b: &str) -> bool {
     let a = key_set(a);
     !a.is_empty() && a == key_set(b)
 }

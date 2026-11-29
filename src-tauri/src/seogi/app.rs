@@ -56,6 +56,7 @@ mod tray;
 use changes::*;
 pub use changes::{tidy_names, KeptTask, Naming};
 pub use library::to_trash;
+pub use recording::ShortcutKind;
 pub use schedule::{CalendarCheck, CalendarStatus};
 pub use tray::{tray_action, tray_menu};
 
@@ -436,6 +437,7 @@ impl Secretary {
         let library_moved = {
             let mut current = lock(&self.config);
             config.keep_dictation_of(&current);
+            config.keep_shortcuts_of(&current);
             config.save(&self.data_dir)?;
             let moved = current.library() != config.library();
             *current = config;
