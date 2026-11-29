@@ -9,6 +9,7 @@ const ko = {
   failed: "하지 못했습니다: {{reason}}",
   today: "오늘",
   yesterday: "어제",
+  keySides: { left: "왼쪽", right: "오른쪽" },
   dayToday: "{{day}} (오늘)",
   dayYesterday: "{{day}} (어제)",
   length: {
@@ -164,13 +165,13 @@ const ko = {
       from_here: "여기부터",
       here: "이 줄만",
     },
-    apply: "'{{name}}'(으)로 바꾸기",
+    apply: "'{{name}}'{{name, 으로}} 바꾸기",
     pickFirst: "이름을 고르세요",
     cancel: "닫기",
     followHint: "회의록에서 이 사람에게 맡긴 할 일의 담당도 함께 바뀝니다.",
     samePerson:
-      "'{{name}}'와 같은 사람일까요? 두 쪽이 서로 말을 주고받은 적이 거의 없어요.",
-    merge: "'{{name}}'(으)로 합치기",
+      "'{{name}}'{{name, 와과}} 같은 사람일까요? 두 쪽이 서로 말을 주고받은 적이 거의 없어요.",
+    merge: "'{{name}}'{{name, 으로}} 합치기",
   },
   feedback: {
     talkMore: "말하기 자세히",
@@ -212,7 +213,7 @@ const ko = {
     cancel: "취소",
     busy: "녹음하거나 정리하는 중이에요. 끝나면 지울 수 있어요.",
     busyShort: "끝나면 지울 수 있어요",
-    moved: "'{{title}}'을(를) 휴지통으로 옮겼어요",
+    moved: "'{{title}}'{{title, 을를}} 휴지통으로 옮겼어요",
     undo: "되돌리기",
     close: "닫기",
     undoFailed: "되돌리지 못했어요. 휴지통에서 직접 꺼내 주세요.",
@@ -240,10 +241,11 @@ const ko = {
     restartLater: "녹음이 끝난 뒤에 다시 켜 주세요.",
   },
   update: {
-    available: "새 버전 {{version}}이 있어요",
+    available: "새 버전 {{version}}{{version, 이가}} 있어요",
     install: "설치",
-    busy: "녹음이나 회의록 정리가 끝나면 설치할 수 있어요",
+    busy: "받아 두고, 녹음·정리가 끝나면 설치해요",
     downloading: "받는 중 {{percent}}%",
+    waiting: "끝나면 설치하고 다시 켜요",
     restarting: "다시 켜는 중",
     failed: "설치하지 못했어요. 다시 눌러 주세요.",
   },
@@ -348,6 +350,7 @@ const ko = {
     speech_model: "받아쓰기 모델을 쓸 수 없었습니다. 잠시 뒤 다시 합니다.",
     speech_model_missing: "받아쓰기 모델이 아직 없습니다.",
     summary_model: "회의록을 쓰는 AI에 연결되지 않습니다.",
+    summary_cut_off: "AI의 답이 너무 길어 중간에 끊겼습니다.",
     summary_model_refused:
       "고른 AI 모델을 이 계정에서 쓸 수 없습니다. 설정에서 모델을 다시 골라 주세요.",
     summary_limit:
@@ -390,7 +393,8 @@ const ko = {
     listen: "듣기",
     pause: "멈춤",
     speed: "{{x}}배속",
-    position: "녹음 {{total}} 가운데 {{at}}을 듣는 중. 중요 표시 {{marks}}곳",
+    position:
+      "녹음 {{total}} 가운데 {{at}}{{at, 을를}} 듣는 중. 중요 표시 {{marks}}곳",
     cannotPlay:
       "이 형식은 이어 듣기가 안 됩니다. 시각을 누르면 그 대목만 들려 드립니다.",
     when: "일시",
@@ -415,6 +419,7 @@ const ko = {
     checkTitle: "확인 필요 {{n}}곳",
     checkLead:
       "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고 맞게 고치면 됩니다.",
+    checkPast: "그 밖에 {{n}}곳은 본문에 흐리게 '확인'으로 표시해 두었습니다.",
     listen5: "5초 듣기",
     listen5From: "{{time}}부터 5초 듣기",
     reason: {
@@ -476,6 +481,10 @@ const ko = {
       "짧거나 말이 적어서 정리할 이야기가 없었어요. 받아쓴 글은 아래 '자세히'에 있어요.",
     rewriting: "회의록을 다시 쓰는 중입니다.",
     notReady: "회의록이 아직 없습니다.",
+    speechFailed: "받아쓰지 못했습니다.",
+    minutesFailed: "회의록을 쓰지 못했습니다.",
+    retranscribe: "다시 받아쓰기",
+    seeTranscript: "받아쓴 글 보기",
     needsCheck: "확인 필요",
     lookTabs: "녹음 살펴보기",
     ask: "이 녹음에 묻기",
@@ -511,6 +520,7 @@ const ko = {
       "읽기 쉽게 다듬은 글입니다. 숫자·이름·날짜와 '안, 못'은 바꾸지 않았어요.",
     limit: "사용 한도가 차서 다듬지 못한 줄이 있어요.",
     failed: "모델에 닿지 않아 다듬지 못한 줄이 있어요.",
+    cut_off: "AI의 답이 너무 길어 끊기는 바람에 다듬지 못한 줄이 있어요.",
   },
   edit: {
     fix: "고치기",
@@ -535,7 +545,7 @@ const ko = {
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",
-    lostWill: "{{what}}가 처음 모습으로 돌아가요.",
+    lostWill: "{{what}}{{what, 이가}} 처음 모습으로 돌아가요.",
     keepsLines: "고친 받아쓴 글은 그대로 두고, 그 글로 다시 써요.",
     redoMinutes: "회의록을 다시 쓸까요?",
     redoMinutesGo: "다시 쓰기",
@@ -619,7 +629,7 @@ const ko = {
     titlePlaceholder: "회의 이름 (비워 두면 알아서 붙여요)",
     on: "녹음 중",
     level: "마이크 입력 크기",
-    hearing: "{{device}}로 듣고 있어요",
+    hearing: "{{device}}{{device, 으로}} 듣고 있어요",
     noSound:
       "소리가 전혀 들어오지 않습니다. 마이크 음소거나 권한을 확인해 주세요.",
     reconnecting: "마이크 끊김, 다시 연결 중",
@@ -779,7 +789,7 @@ const ko = {
   },
   signIn: {
     name: { claude: "Claude", codex: "ChatGPT" },
-    with: "{{name}}로 로그인",
+    with: "{{name}}{{name, 으로}} 로그인",
     signedIn: "로그인됨",
     signedOut: "아직 안 함",
     missing: {
@@ -858,14 +868,15 @@ const ko = {
     },
     modelNoOllama: "이 컴퓨터에 받아 둔 정리용 모델이 없습니다.",
     modelRefused:
-      "고른 모델 '{{model}}'은 이 계정에서 쓸 수 없어서 그 프로그램의 기본 모델로 정리하고 있습니다. 다른 모델을 고르면 그것으로 바꿉니다.",
+      "고른 모델 '{{model}}'{{model, 은는}} 이 계정에서 쓸 수 없어서 그 프로그램의 기본 모델로 정리하고 있습니다. 다른 모델을 고르면 그것으로 바꿉니다.",
     address: "주소",
     state: "지금 상태",
     ready: "쓸 수 있음",
     notReady: "아직 쓸 수 없음",
     needsKey: "키가 필요해요",
-    fallbackNoKey: "키가 없어서 회의록은 {{way}}로 정리해요",
-    fallbackNotReady: "지금은 쓸 수 없어서 회의록은 {{way}}로 정리해요",
+    fallbackNoKey: "키가 없어서 회의록은 {{way}}{{way, 으로}} 정리해요",
+    fallbackNotReady:
+      "지금은 쓸 수 없어서 회의록은 {{way}}{{way, 으로}} 정리해요",
     noWay: "정리할 방법이 없어요 — 로그인하거나 키를 넣어 주세요",
     way: {
       claude: "로그인된 Claude",
@@ -959,7 +970,10 @@ const ko = {
     remove: "빼기",
     none: "없음",
     calendar: "캘린더",
-    calendarAddress: "다른 방법: iCal 주소",
+    calendarAddress: "구글 캘린더 주소로 연결",
+    calendarAddressOther: "다른 방법: 구글 캘린더 주소로 연결",
+    calendarAddressInMore:
+      "구글 캘린더 주소로 연결하려면 아래 '더 보기'를 펼치세요.",
     macCalendar: "맥 캘린더 앱",
     macHint:
       "맥의 '캘린더' 앱에 넣어 둔 계정(회사 구글 계정 등)의 일정을 읽어 회의 이름을 붙입니다. 캘린더는 고치지 않습니다.",
@@ -1080,9 +1094,9 @@ const ko = {
     },
     shortcutDefault: "기본",
     handyRunning:
-      "다른 앱 Handy 도 {{keys}} 를 써서 겹쳐요. 오른쪽에서 다른 키를 고르거나 Handy 를 꺼 주세요.",
+      "다른 앱 Handy 도 {{keys}}{{keys, 을를}} 써서 겹쳐요. 오른쪽에서 다른 키를 고르거나 Handy 를 꺼 주세요.",
     shortcutTrouble:
-      "{{keys}} 를 다른 앱이나 시스템이 쓰고 있어 받을 수 없어요. 다른 키를 골라 주세요.",
+      "{{keys}}{{keys, 을를}} 다른 앱이나 시스템이 쓰고 있어 받을 수 없어요. 다른 키를 골라 주세요.",
     altSpaceNote:
       "Alt+Space 는 창 메뉴와 PowerToys Run 도 쓰는 키예요. 안 되면 다른 키를 고르세요.",
     press: "누르는 방법",
@@ -1150,7 +1164,7 @@ const ko = {
     forgetCancel: "그만두기",
     forgotten: "지웠습니다.",
     errors: {
-      shortcut_taken: "그 키는 {{by}}이라 쓸 수 없어요.",
+      shortcut_taken: "그 키는 {{by}}{{by, 이라}} 쓸 수 없어요.",
       shortcut_empty: "단축키를 골라 주세요.",
       shortcut_refused: "그 키를 쓸 수 없어요. 다른 키를 골라 주세요.",
     },

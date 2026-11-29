@@ -34,6 +34,24 @@ class DriveApiTest {
         assertEquals("Bearer t", http.sent[0].third["Authorization"])
     }
 
+    /** Issue #123: every marked folder, oldest first, so the phone sees the newer ones too. */
+    @Test fun listsEveryMarkedFolderOldestFirst() {
+        val http = Fake(HttpResponse(200, emptyMap(), """{"files":[{"id":"OLDEST"},{"id":"NEWER"}]}"""))
+        assertEquals(listOf("OLDEST", "NEWER"), DriveApi(http).markedFolders("t"))
+        assertTrue(decoded(http.sent[0].second).contains("orderBy=createdTime"))
+    }
+
+    /** A move changes the file's folder in one call: the same file, no copy, nothing trashed. */
+    @Test fun aMoveChangesTheFolderOfTheSameFile() {
+        val http = Fake(HttpResponse(200, emptyMap(), """{"id":"A1"}"""))
+        DriveApi(http).move("t", "A1", "NEW", "OLD")
+        val (method, url, _) = http.sent.single()
+        assertEquals("PATCH", method)
+        assertTrue(url, url.contains("/files/A1?"))
+        assertTrue(url, url.contains("addParents=OLD") && url.contains("removeParents=NEW"))
+        assertTrue(url, !url.contains("copy") && !url.contains("upload"))
+    }
+
     private class Recording(vararg answers: HttpResponse) : Http {
         val queue = answers.toMutableList()
         var lastBody: String? = null

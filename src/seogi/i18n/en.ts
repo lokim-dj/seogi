@@ -12,6 +12,7 @@ const en: Strings = {
   failed: "That did not work: {{reason}}",
   today: "Today",
   yesterday: "Yesterday",
+  keySides: { left: "Left", right: "Right" },
   dayToday: "{{day}} (today)",
   dayYesterday: "{{day}} (yesterday)",
   length: {
@@ -246,8 +247,9 @@ const en: Strings = {
   update: {
     available: "Version {{version}} is out",
     install: "Install",
-    busy: "It can be installed once the recording or the minutes are done",
+    busy: "Downloads now, installs when the work is done",
     downloading: "Downloading {{percent}}%",
+    waiting: "Installs and restarts when done",
     restarting: "Restarting",
     failed: "It could not be installed. Press again.",
   },
@@ -353,6 +355,7 @@ const en: Strings = {
     speech_model: "The speech model could not be used. It will be tried again.",
     speech_model_missing: "The speech model is not here yet.",
     summary_model: "The AI that writes minutes cannot be reached.",
+    summary_cut_off: "The AI's answer was too long and was cut off.",
     summary_model_refused:
       "The chosen AI model cannot be used with this account. Pick another in Settings.",
     summary_limit:
@@ -421,6 +424,7 @@ const en: Strings = {
     checkTitle: "{{n}} to check",
     checkLead:
       "Where people disagreed or left it vague. Five seconds of listening settles each.",
+    checkPast: "{{n}} more are marked 'check' in the minutes, shown faintly.",
     listen5: "Hear 5 s",
     listen5From: "Hear 5 seconds from {{time}}",
     reason: {
@@ -484,6 +488,10 @@ const en: Strings = {
       "It was short or quiet, so there was no story to write. The transcript is under 'More' below.",
     rewriting: "The minutes are being written again.",
     notReady: "There are no minutes yet.",
+    speechFailed: "The recording could not be transcribed.",
+    minutesFailed: "The minutes could not be written.",
+    retranscribe: "Transcribe again",
+    seeTranscript: "See the transcript",
     needsCheck: "To check",
     lookTabs: "Looking into the recording",
     ask: "Ask this recording",
@@ -519,6 +527,8 @@ const en: Strings = {
       "Tidied for reading. Numbers, names, dates and negations are left as said.",
     limit: "Some lines are not tidied: the plan's limit was reached.",
     failed: "Some lines are not tidied: the model could not be reached.",
+    cut_off:
+      "Some lines are not tidied: the AI's answer was too long and was cut off.",
   },
   edit: {
     fix: "Edit",
@@ -978,7 +988,10 @@ const en: Strings = {
     remove: "Remove",
     none: "None",
     calendar: "Calendar",
-    calendarAddress: "Another way: iCal address",
+    calendarAddress: "Connect by Google Calendar address",
+    calendarAddressOther: "Another way: connect by Google Calendar address",
+    calendarAddressInMore:
+      "To connect by a Google Calendar address, open 'More' below.",
     calendarAdd: "Add address",
     calendarSaved: "Saved address {{n}}",
     macCalendar: "Mac Calendar app",

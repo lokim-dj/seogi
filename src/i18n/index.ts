@@ -5,6 +5,7 @@ import { initReactI18next } from "react-i18next";
 import { locale } from "@tauri-apps/plugin-os";
 import { LANGUAGE_METADATA } from "./languages";
 import { commands } from "@/bindings";
+import { addParticleFormats } from "@/lib/particles";
 import {
   getLanguageDirection,
   updateDocumentDirection,
@@ -100,6 +101,9 @@ i18n.use(initReactI18next).init({
     useSuspense: false, // Disable suspense for SSR compatibility
   },
 });
+
+// Korean particles that follow a changing word: "{{title, 을를}}".
+addParticleFormats(i18n.services.formatter);
 
 // Sync language from app settings
 export const syncLanguageFromSettings = async () => {

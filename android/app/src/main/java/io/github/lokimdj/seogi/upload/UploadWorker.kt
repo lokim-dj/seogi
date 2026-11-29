@@ -48,7 +48,10 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             Uploader.Outcome.DONE -> Result.success()
             Uploader.Outcome.RETRY -> Result.retry()
             Uploader.Outcome.NEED_LOGIN -> {
-                Notifications.uploadNeedsLook(app, app.getString(R.string.notice_need_login))
+                // Never signed in: the home's "로그인" line says it; no notice after every recording (#142).
+                if (outcome.needsLoginNotice(everSignedIn = settings.email.value != null)) {
+                    Notifications.uploadNeedsLook(app, app.getString(R.string.notice_need_login))
+                }
                 Result.failure()
             }
         }

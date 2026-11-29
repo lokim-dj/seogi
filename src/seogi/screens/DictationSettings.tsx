@@ -18,7 +18,7 @@ import {
   type Typing,
 } from "@/bindings";
 import { NS } from "../i18n";
-import { keysShort } from "../lib/format";
+import { keysLabel } from "../lib/format";
 import { useSeogi } from "../store";
 
 const PRESSES: Press[] = ["both", "hold", "toggle"];
@@ -47,10 +47,6 @@ function keySet(keys: string): string {
     )
     .sort()
     .join("+");
-}
-
-function keyLabel(keys: string, mac: boolean): string {
-  return keysShort(keys, mac).replace(/space/i, "Space");
 }
 
 /** One way of tidying, as the list names it. */
@@ -241,14 +237,20 @@ export default function DictationSettings({
                 {sharedWithHandy ? (
                   <span className="block rt">
                     {t("dictation.handyRunning", {
-                      keys: keyLabel(dictation.shortcut, mac),
+                      keys: keysLabel(dictation.shortcut, mac, {
+                        left: t("keySides.left"),
+                        right: t("keySides.right"),
+                      }),
                     })}
                   </span>
                 ) : null}
                 {status.shortcut_trouble ? (
                   <span className="block rt">
                     {t("dictation.shortcutTrouble", {
-                      keys: keyLabel(dictation.shortcut, mac),
+                      keys: keysLabel(dictation.shortcut, mac, {
+                        left: t("keySides.left"),
+                        right: t("keySides.right"),
+                      }),
                     })}
                   </span>
                 ) : null}
@@ -274,7 +276,10 @@ export default function DictationSettings({
                   const blocked = !!by && by !== "handy" && !mine;
                   return (
                     <option key={k} value={k} disabled={blocked}>
-                      {keyLabel(k, mac)}
+                      {keysLabel(k, mac, {
+                        left: t("keySides.left"),
+                        right: t("keySides.right"),
+                      })}
                       {index === 0
                         ? ` (${t("dictation.shortcutDefault")})`
                         : ""}
