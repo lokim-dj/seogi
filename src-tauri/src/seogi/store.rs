@@ -1138,6 +1138,33 @@ mod tests {
     }
 
     #[test]
+    fn a_retitled_folder_stays_in_the_library_it_is_in() {
+        // The library folder may be changed in settings while a meeting's
+        // minutes are being written; the meeting stays where it was (#158).
+        let dir = tempfile::tempdir().unwrap();
+        let old = Library::new(dir.path().join("예전"));
+        let new = Library::new(dir.path().join("새"));
+        let at = Local
+            .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
+            .unwrap()
+            .timestamp_millis();
+        let untitled = old.create_folder(at, "").unwrap();
+        std::fs::write(untitled.join("녹음.wav"), b"original").unwrap();
+
+        let renamed = new.retitle_folder(&untitled, at, "주간 회의");
+        assert_eq!(
+            renamed,
+            dir.path().join("예전").join("2026-11-24 1400 주간 회의")
+        );
+        assert!(renamed.is_dir() && !untitled.exists());
+        assert_eq!(
+            std::fs::read(renamed.join("녹음.wav")).unwrap(),
+            b"original"
+        );
+        assert!(!dir.path().join("새").exists());
+    }
+
+    #[test]
     fn a_library_is_read_back_newest_first_and_skips_damage() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::new(dir.path().to_path_buf());
