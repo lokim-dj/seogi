@@ -3,6 +3,16 @@
 
 use super::*;
 
+impl Slot {
+    /// Whether the queue may take this meeting up now: waiting its turn,
+    /// not set aside, and any wait before trying again over.
+    pub(super) fn due(&self, now: i64) -> bool {
+        matches!(self.summary.status, Status::Queued | Status::Transcribed)
+            && !self.parked
+            && self.retry_at_ms <= now
+    }
+}
+
 impl Secretary {
     // ----- restarting -------------------------------------------------------
 
@@ -106,15 +116,18 @@ impl Secretary {
 
     /// The meeting to work on next: recordings waiting to be transcribed
     /// first, in the order they arrived, then minutes waiting to be retried.
+    /// None while the app restarts for a new version, so no job starts
+    /// only to be cut off; looked at under the meetings' lock, the one the
+    /// restart is agreed under.
     fn next_job(&self) -> Option<String> {
         let now = now_ms();
-        lock(&self.slots)
+        let slots = lock(&self.slots);
+        if self.restart_gate.held() {
+            return None;
+        }
+        slots
             .iter()
-            .filter(|(_, slot)| {
-                matches!(slot.summary.status, Status::Queued | Status::Transcribed)
-                    && !slot.parked
-                    && slot.retry_at_ms <= now
-            })
+            .filter(|(_, slot)| slot.due(now))
             .min_by_key(|(_, slot)| (slot.summary.status != Status::Queued, slot.queued_at_ms))
             .map(|(id, _)| id.clone())
     }

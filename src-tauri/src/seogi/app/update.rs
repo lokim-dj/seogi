@@ -25,19 +25,20 @@ impl RestartGate {
     }
 
     /// Whether a restart is under way.
-    fn held(&self) -> bool {
+    pub(super) fn held(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Acquire)
     }
 }
 
-/// Whether restarting now cuts nothing off: no recording, and no meeting
-/// being recorded or written up. One waiting its turn is picked up again
-/// after the restart.
-fn free_to_restart(recording: bool, statuses: impl IntoIterator<Item = Status>) -> bool {
+/// Whether restarting now cuts nothing off: no recording, no meeting being
+/// recorded or written up, and none the queue may take up this moment
+/// (`due`: it marks a job Working only after taking it). One waiting for a
+/// later try is picked up again after the restart.
+fn free_to_restart(recording: bool, meetings: impl IntoIterator<Item = (Status, bool)>) -> bool {
     !recording
-        && statuses
+        && meetings
             .into_iter()
-            .all(|status| !matches!(status, Status::Recording | Status::Working))
+            .all(|(status, due)| !due && !matches!(status, Status::Recording | Status::Working))
 }
 
 impl Secretary {
@@ -46,15 +47,18 @@ impl Secretary {
     /// or its minutes are under way: ask again when they end.
     pub fn begin_restart_for_update(&self) -> bool {
         // Under the recording's own lock, so none can start between the
-        // look and the hold.
+        // look and the hold; and under the meetings' lock, which the queue
+        // takes its next job under, so none is taken in between either.
         let recording = lock(&self.recording);
-        let statuses: Vec<Status> = lock(&self.slots)
+        let slots = lock(&self.slots);
+        let now = now_ms();
+        let meetings = slots
             .values()
-            .map(|slot| slot.summary.status)
-            .collect();
+            .map(|slot| (slot.summary.status, slot.due(now)));
         let held = self
             .restart_gate
-            .hold_if(free_to_restart(recording.is_some(), statuses));
+            .hold_if(free_to_restart(recording.is_some(), meetings));
+        drop(slots);
         if held {
             info!("Restarting for a new version; recordings wait");
         }
