@@ -54,7 +54,6 @@ fun HomeScreen(
     wifiOnly: Boolean,
     signedIn: Boolean,
     onRecord: () -> Unit,
-    onDictation: () -> Unit,
     onSettings: () -> Unit,
     onUploads: () -> Unit,
     onRetry: (Recording) -> Unit,
@@ -146,16 +145,11 @@ fun HomeScreen(
     val bar: @Composable () -> Unit = {
         Spacer(Modifier.height(10.dp))
         BrandBar(named = false) {
-            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                Icon(
-                    R.drawable.ic_dictation, 22.dp, pal.t2, label = stringResource(R.string.dictation),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onDictation),
-                )
-                Icon(
-                    R.drawable.ic_settings, 22.dp, pal.t2, label = stringResource(R.string.settings),
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),
-                )
-            }
+            // Dictation is set up once, so it lives in settings, not here.
+            Icon(
+                R.drawable.ic_settings, 22.dp, pal.t2, label = stringResource(R.string.settings),
+                modifier = Modifier.clickable(role = Role.Button, onClick = onSettings),
+            )
         }
         // The floating key's accessibility dropped (#98): one tap to its switch, at the top.
         if (a11yProblem) {
