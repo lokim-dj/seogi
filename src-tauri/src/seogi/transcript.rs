@@ -207,9 +207,13 @@ pub struct Missed {
 
 impl Missed {
     /// The note the transcript puts where the stretch starts:
-    /// `(받아쓰지 못한 구간, 00:01:52까지)`.
+    /// `(받아쓰지 못한 구간 00:01:24–00:01:52)`.
     pub fn note(&self) -> String {
-        format!("(받아쓰지 못한 구간, {}까지)", clock(self.end_ms))
+        format!(
+            "(받아쓰지 못한 구간 {}–{})",
+            clock(self.start_ms),
+            clock(self.end_ms)
+        )
     }
 }
 
@@ -853,8 +857,8 @@ impl Transcript {
     }
 
     /// [`Transcript::to_text`], with a line `[time] (12초 끊김)` where the
-    /// microphone was away while recording, and `[time] (받아쓰지 못한 구간,
-    /// …까지)` where the speech model could not get through, so a reader
+    /// microphone was away while recording, and `[time] (받아쓰지 못한 구간
+    /// …–…)` where the speech model could not get through, so a reader
     /// knows the talk around it is not continuous.
     pub fn to_text_with_gaps(&self, gaps: &[super::store::Gap]) -> String {
         let mut out = String::new();
@@ -1318,7 +1322,7 @@ mod tests {
         assert_eq!(transcript.paragraphs().len(), 2);
         assert_eq!(
             transcript.to_text(),
-            "[00:00:00] 앞의 이야기.\n[00:00:01] (받아쓰지 못한 구간, 00:00:02까지)\n[00:00:02] 뒤의 이야기.\n"
+            "[00:00:00] 앞의 이야기.\n[00:00:01] (받아쓰지 못한 구간 00:00:01–00:00:02)\n[00:00:02] 뒤의 이야기.\n"
         );
         // Meetings saved before keep reading as they did.
         let json = serde_json::to_string(&Transcript::default()).unwrap();

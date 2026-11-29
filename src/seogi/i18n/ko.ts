@@ -451,7 +451,7 @@ const ko = {
     gap: "({{length}} 끊김)",
     gapOpen: "(끊김)",
     gapLength: { h: "{{n}}시간", m: "{{n}}분", s: "{{n}}초" },
-    missed: "(받아쓰지 못한 구간, {{until}}까지)",
+    missed: "(받아쓰지 못한 구간 {{from}}–{{until}})",
     openFolder: "폴더 열기",
     rewrite: "회의록 다시 쓰기",
     showMinutesFile: "회의록 파일 보기",

@@ -161,7 +161,10 @@ export function Transcript({
     ...missed.map((stretch) => ({
       at_ms: stretch.start_ms,
       key: `missed-${stretch.start_ms}`,
-      text: t("minutes.missed", { until: clock(stretch.end_ms) }),
+      text: t("minutes.missed", {
+        from: clock(stretch.start_ms),
+        until: clock(stretch.end_ms),
+      }),
     })),
   ].sort((a, b) => a.at_ms - b.at_ms);
   const gapRow = (note: Note) => (

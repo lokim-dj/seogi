@@ -425,6 +425,17 @@ fn decode_plan(
             ));
         }
     }
+    // A transcript missing most of what was said is not a transcript with a
+    // hard stretch in it: a short recording whose only chunk failed would
+    // otherwise read as one with no speech.
+    let left_out: usize = missed.iter().map(Range::len).sum();
+    if left_out * 2 > total {
+        return Err(anyhow!(
+            "the speech model failed on most of the recording ({} of {} parts); the last error is in the log",
+            stats.failed_chunks,
+            stats.chunks
+        ));
+    }
     Ok(Some(Decoded {
         segments,
         corrections,
@@ -870,6 +881,16 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A short recording the speech model could not get through at all, or
+    /// mostly not, fails: it must not read as one with no speech.
+    #[test]
+    fn a_recording_mostly_left_out_still_fails() {
+        assert!(decode(1, &[0]).0.is_err());
+        assert!(decode(3, &[0, 2]).0.is_err());
+        // One of three is a hard stretch, kept as such.
+        assert!(decode(3, &[1]).0.is_ok());
     }
 
     /// An engine that fails on most of the recording is broken: the
