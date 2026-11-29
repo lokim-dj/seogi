@@ -1049,6 +1049,24 @@ mod tests {
     }
 
     #[test]
+    fn a_doubt_past_the_limit_stays_marked_but_out_of_the_short_list() {
+        let (mut minutes, transcript) = sample();
+        let mut past = entry(
+            "줄눈 색 회색",
+            "",
+            "",
+            200_000,
+            vec![CheckReason::UnsureSpeech],
+        );
+        past.faint = true;
+        minutes.sections[2].entries.push(past);
+        let markdown = minutes_markdown(&minutes, &transcript, &Header::default(), &[]);
+        assert!(!markdown.contains("- [아직 안 정한 것] 줄눈 색 회색"));
+        assert!(markdown.contains("- 그 밖에 1개는 아래 본문에 _(확인 필요)_로 표시해 두었습니다."));
+        assert!(markdown.contains("- 줄눈 색 회색 _(확인 필요)_ `00:03:20`"));
+    }
+
+    #[test]
     fn a_mark_shows_what_was_said_around_it() {
         let (minutes, transcript) = sample();
         let markdown = minutes_markdown(
