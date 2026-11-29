@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi.dictation
 
+import android.app.ActivityManager
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
@@ -14,7 +15,10 @@ import android.os.SharedMemory
 import android.system.OsConstants
 import android.util.Log
 import java.nio.ByteOrder
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -130,8 +134,17 @@ class EngineGone(
  * while the key holds this, the binding stays: Android starts the service
  * again and connects it anew, and the next call waits for that and goes to
  * the new process (#120).
+ *
+ * A call that does not answer in time ([limitMs]) is given up: the engine's
+ * process is ended, which also ends the call, and this connection is closed,
+ * so the key's engine thread and every sentence after it are not held by it
+ * for good (#121).
  */
-class RemoteEngine internal constructor(private val context: Context) : AutoCloseable {
+class RemoteEngine internal constructor(
+    private val context: Context,
+    /** How long one call with this many samples may take ([KeyWork.engineLimitMs]). */
+    private val limitMs: (samples: Int) -> Long = KeyWork::engineLimitMs,
+) : AutoCloseable {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
 
@@ -175,7 +188,7 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
                 SharedMemory.unmap(buf)
             }
             mem.setProtect(OsConstants.PROT_READ)
-            return call(EngineService.RUN) { p ->
+            return call(EngineService.RUN, pcm.size) { p ->
                 p.writeInt(pcm.size)
                 mem.writeToParcel(p, 0)
             }
@@ -185,7 +198,7 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
     }
 
     private fun warm() {
-        call(EngineService.WARM) {}
+        call(EngineService.WARM, 0) {}
     }
 
     /**
@@ -198,7 +211,7 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
         binder ?: throw EngineGone("the engine is not running", sentNothing = true)
     }
 
-    private fun call(code: Int, write: (Parcel) -> Unit): String {
+    private fun call(code: Int, samples: Int, write: (Parcel) -> Unit): String {
         val b = live()
         if (!b.isBinderAlive) {
             // The process already ended and Android has not told us yet: the sound was never sent.
@@ -207,10 +220,27 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
         }
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
+        var recycle = true
         try {
             data.writeInterfaceToken(EngineService.DESCRIPTOR)
             write(data)
-            b.transact(code, data, reply, 0)
+            // transact waits for the engine without end: it runs on a thread of its
+            // own, and this one waits for it no longer than the limit (#121).
+            val limit = limitMs(samples)
+            val task = FutureTask { b.transact(code, data, reply, 0) }
+            Thread(task, "seogi-engine-call").apply { isDaemon = true }.start()
+            try {
+                task.get(limit, TimeUnit.MILLISECONDS)
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            } catch (e: TimeoutException) {
+                // The stuck call still holds the parcels: they go when it returns.
+                recycle = false
+                Log.w(TAG, "the engine did not answer in $limit ms: ending it")
+                endEngineProcess()
+                close()
+                throw EngineGone("the engine did not answer in $limit ms")
+            }
             val ok = reply.readInt() == 1
             val text = reply.readString().orEmpty()
             if (!ok) throw IllegalStateException(text)
@@ -220,9 +250,23 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
             lock.withLock { if (binder === b) binder = null }
             throw EngineGone("the engine ended", e)
         } finally {
-            data.recycle()
-            reply.recycle()
+            if (recycle) {
+                data.recycle()
+                reply.recycle()
+            }
         }
+    }
+
+    /** Ends the engine's own process (never this one), so a call stuck in it returns and its memory goes. */
+    private fun endEngineProcess() {
+        val name = context.packageName + ENGINE_PROCESS
+        val pid = try {
+            context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
+                ?.firstOrNull { it.processName == name }?.pid
+        } catch (_: Exception) {
+            null
+        }
+        if (pid != null && pid != Process.myPid()) Process.killProcess(pid)
     }
 
     override fun close() {
@@ -235,7 +279,11 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
     }
 
     companion object {
+        private const val TAG = "SeogiDictation"
         private const val CONNECT_MS = 10_000L
+
+        /** The engine's process, after the package name (the manifest's `android:process`). */
+        private const val ENGINE_PROCESS = ":engine"
 
         /** Binds the engine and opens the model in it: slow (a second or two). Not on the main thread. */
         fun open(context: Context): RemoteEngine {
