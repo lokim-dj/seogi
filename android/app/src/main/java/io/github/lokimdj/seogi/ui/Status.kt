@@ -20,6 +20,7 @@ private fun reason(e: UploadError?) = stringResource(
         UploadError.OFFLINE -> R.string.err_offline
         UploadError.NEED_LOGIN -> R.string.err_need_login
         UploadError.MISSING_ON_PHONE -> R.string.err_missing
+        UploadError.DRIVE_FULL -> R.string.err_drive_full
         UploadError.SERVER, null -> R.string.err_server
     },
 )

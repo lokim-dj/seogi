@@ -482,6 +482,16 @@ const en: Strings = {
     nothingToTell:
       "It was short or quiet, so there was no story to write. The transcript is under 'More' below.",
     rewriting: "The minutes are being written again.",
+    rewriteState: {
+      waiting:
+        "The minutes are waiting their turn to be written again. The old minutes below stay until the new ones are ready.",
+      writing:
+        "The minutes are being written again. The old minutes below stay until the new ones are ready.",
+      retrying:
+        "The new minutes are not written yet and will be tried again shortly. {{why}} Below are the old minutes.",
+      failed:
+        "The new minutes could not be written. {{why}} Below are the old minutes.",
+    },
     notReady: "There are no minutes yet.",
     triedOften: "Tried several times.",
     speechFailed: "The recording could not be transcribed.",
@@ -963,7 +973,7 @@ const en: Strings = {
     phoneOffline: "No internet. Seogi looks again in a few minutes.",
     phoneDrive:
       "Google Drive did not answer. Seogi looks again in a few minutes.",
-    driveOwn: "Also put up meetings recorded on this computer",
+    driveOwn: "Also put up this computer's meetings (recorded and brought in)",
     driveOwnHint:
       "When the minutes are ready, the recording, the transcript and the minutes go into the Seogi folder in Drive. Meetings recorded on the phone always go up.",
     driveAudio: "Put up recordings too",
