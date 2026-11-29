@@ -169,6 +169,7 @@
     <string name="list_need_login">구글 로그인이 풀려 회의를 새로 받지 못해요 · 눌러서 로그인</string>
     <string name="p_downloading">녹음 내려받는 중 %1$d%%</string>
     <string name="p_no_audio">이 회의의 녹음은 드라이브에 없어요</string>
+    <string name="p_stop_download">멈추기</string>
     <string name="p_failed">녹음을 내려받지 못했어요 · 눌러서 다시</string>
     <string name="p_cannot_play">이 녹음을 열지 못했어요</string>
 
