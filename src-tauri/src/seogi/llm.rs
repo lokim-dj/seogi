@@ -741,23 +741,12 @@ fn text_models(names: Vec<String>) -> Vec<String> {
                 .any(|start| lower.starts_with(start))
                 && !NOT_TEXT.iter().any(|word| lower.contains(word))
                 && !lower.starts_with("gpt-oss")
-                && !(lower.starts_with("gpt-") && responses_only(&lower))
+                && !crate::llm_client::openai_responses_only(&lower)
         })
         .collect();
     models.sort_by(|a, b| b.cmp(a));
     models.dedup();
     models
-}
-
-/// Whether an OpenAI model answers only on the Responses API, not on the
-/// `/chat/completions` that a key's requests go to: the pro, codex and deep
-/// research models (each model's "Endpoints" at
-/// https://platform.openai.com/docs/models).
-fn responses_only(lower: &str) -> bool {
-    lower
-        .split('-')
-        .any(|part| part == "pro" || part.starts_with("codex"))
-        || lower.contains("deep-research")
 }
 
 /// Runs a command-line tool with `input` on its stdin and returns its
@@ -1354,8 +1343,11 @@ mod tests {
             "gpt-oss-120b",
             "gpt-5.5-pro",
             "gpt-5.1-codex",
-            "o3-deep-research",
-            "gpt-4o-mini-search-preview",
+            "gpt-daybreak-blue-latest",
+            "gpt-6-rosalind",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6.1-sol-healthcare",
             "models/gemini-4-carbon",
             "models/gemini-2.5-pro",
             "models/gemini-3.8-flash-tts",

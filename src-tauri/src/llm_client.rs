@@ -109,15 +109,19 @@ fn reasoning_disable_params(provider: &PostProcessProvider, model: &str) -> Reas
 /// later do; GPT-5 itself starts at "minimal", the pro models take only
 /// "high", the chat and codex models a few of their own, and the models
 /// before GPT-5 and the o-series refuse "none" or the whole field:
-/// https://platform.openai.com/docs/api-reference/chat/create
+/// `ReasoningEffort` in OpenAI's OpenAPI spec ("not all reasoning models
+/// support every value"; https://github.com/openai/openai-openapi).
 fn openai_takes_effort_none(model: &str) -> bool {
     let lower = model.to_lowercase();
     let Some(rest) = lower.strip_prefix("gpt-") else {
         return false;
     };
+    if openai_responses_only(&lower) {
+        return false;
+    }
     let mut parts = rest.split('-');
     let version = parts.next().unwrap_or_default();
-    if parts.any(|part| part == "pro" || part == "chat" || part.starts_with("codex")) {
+    if parts.any(|part| part == "chat") {
         return false;
     }
     let mut numbers = version.split('.').map(str::parse::<u32>);
@@ -126,6 +130,25 @@ fn openai_takes_effort_none(model: &str) -> bool {
         (Some(Ok(5)), Some(Ok(minor))) => minor >= 1,
         _ => false,
     }
+}
+
+/// Whether a `gpt-` model answers only on OpenAI's Responses API, not on the
+/// `/chat/completions` that every key request goes to. Follows the
+/// `ResponsesOnlyModel` list in OpenAI's OpenAPI spec
+/// (https://github.com/openai/openai-openapi, `openapi.yaml`): the pro, codex,
+/// cyber, law, healthcare, rosalind and daybreak models. The o-series and
+/// computer-use names on that list never start with `gpt-`.
+pub fn openai_responses_only(model: &str) -> bool {
+    let lower = model.to_lowercase();
+    let Some(rest) = lower.strip_prefix("gpt-") else {
+        return false;
+    };
+    rest.starts_with("daybreak")
+        || rest.starts_with("rosalind")
+        || rest.split('-').any(|part| {
+            matches!(part, "pro" | "cyber" | "law" | "healthcare" | "rosalind")
+                || part.starts_with("codex")
+        })
 }
 
 /// Endpoints (base_url|model) that rejected the reasoning-disable fields with a
@@ -1057,12 +1080,37 @@ mod tests {
             "gpt-5.5-pro",
             "gpt-5.1-codex",
             "gpt-5.1-chat-latest",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6-rosalind",
+            "gpt-daybreak-red-latest",
             "o3",
         ] {
             assert!(
                 reasoning_disable_params(&openai, model).is_empty(),
                 "{model}"
             );
+        }
+    }
+
+    #[test]
+    fn responses_only_models_follow_the_spec_list() {
+        for model in [
+            "gpt-5.5-pro",
+            "gpt-5-codex",
+            "gpt-5.1-codex-max",
+            "gpt-6-cyber",
+            "gpt-daybreak-blue-latest",
+            "gpt-rosalind-research",
+            "gpt-6-rosalind",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6.2-sol-healthcare",
+        ] {
+            assert!(openai_responses_only(model), "{model}");
+        }
+        for model in ["gpt-6.2-astra", "gpt-6-luna", "gemini-2.5-pro", "o3-pro"] {
+            assert!(!openai_responses_only(model), "{model}");
         }
     }
 
