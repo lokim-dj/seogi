@@ -853,7 +853,7 @@
         "secureInputLabel": "Secure Input",
         "enabled": "사용 중",
         "disabled": "사용 안 함",
-        "holder": "{{name}}(pid {{pid}}){{pid, 이가}} 점유 중",
+        "holder": "{{name}}(pid {{pid}}){{name, 이가}} 점유 중",
         "holderUnknown": "점유 중인 앱을 확인할 수 없음",
         "keyDown": "키 누름",
         "keyUp": "키 뗌",

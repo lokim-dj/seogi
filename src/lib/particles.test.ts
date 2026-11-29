@@ -65,6 +65,12 @@ assert.equal(withParticle("Meet", "이가"), "Meet가"); // 미트가
 assert.equal(withParticle("Alex", "으로"), "Alex로"); // 알렉스로
 assert.equal(withParticle("AirPods Pro", "으로"), "AirPods Pro로");
 assert.equal(withParticle("iPhone", "이가"), "iPhone이"); // 아이폰이
+assert.equal(withParticle("MacBook", "을를"), "MacBook을"); // 맥북을
+assert.equal(withParticle("MacBook Pro", "으로"), "MacBook Pro로"); // 프로로
+assert.equal(withParticle("Outlook", "으로"), "Outlook으로"); // 아웃룩으로
+assert.equal(withParticle("Logitech", "을를"), "Logitech을"); // 로지텍을
+assert.equal(withParticle("GitHub", "을를"), "GitHub를"); // 깃허브를
+assert.equal(withParticle("SLACK", "을를"), "SLACK을"); // 슬랙을
 
 // Nothing to tell by: both forms, as Korean writes them when unsure.
 assert.equal(particle("", "을를"), "을(를)");

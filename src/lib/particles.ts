@@ -73,8 +73,12 @@ export function finalOf(word: string): number | null {
   }
 
   const letters = /[A-Za-z]+$/.exec(text)?.[0] ?? "";
-  // A letter alone or an abbreviation is said letter by letter.
-  if (letters.length === 1 || letters === letters.toUpperCase()) {
+  // A letter alone or a short abbreviation (PDF, HTML) is said letter by
+  // letter; a longer word in capitals (SLACK) is still a word.
+  if (
+    letters.length === 1 ||
+    (letters.length <= 4 && letters === letters.toUpperCase())
+  ) {
     return LETTER[last.toUpperCase()] ?? NONE;
   }
   // A word, as it is usually written in Korean.
@@ -83,10 +87,12 @@ export function finalOf(word: string): number | null {
   if (/(l|[^aeiou]le)$/.test(end)) return RIEUL;
   // Zoom 줌, Notion 노션, Slack 슬랙; a silent e after m or n: iPhone 아이폰.
   if (/(m|n|ng|ck|[aeiou][mn]e)$/.test(end)) return SOME;
-  // A stop after one short vowel closes the syllable: Mac 맥, chat 챗, web 웹;
-  // after a long vowel or another consonant it gets its own 으: meet 미트,
-  // test 테스트, word 워드.
-  if (/(^|[^aeiou])[aeiou][bckpt]$/.test(end)) return SOME;
+  // A stop after one short vowel closes the syllable: Mac 맥, chat 챗, web 웹,
+  // and so do -ook and -ech: MacBook 맥북, Logitech 로지텍. After a long
+  // vowel or another consonant it gets its own 으: meet 미트, test 테스트,
+  // word 워드; so does hub: GitHub 깃허브.
+  if (/hub$/.test(end)) return NONE;
+  if (/((^|[^aeiou])[aeiou][bckpt]|ook|ech)$/.test(end)) return SOME;
   return NONE;
 }
 
