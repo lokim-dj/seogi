@@ -14,11 +14,16 @@ class AskedPermissionsTest {
 
     private val calendar = "android.permission.READ_CALENDAR"
 
+    /** Refused once (Android may ask again), then refused again (it may not). */
+    private fun refusedTwice(kept: Kept) {
+        kept.open().answered(calendar, granted = false, rationaleBefore = false, rationaleAfter = true)
+        kept.open().answered(calendar, granted = false, rationaleBefore = true, rationaleAfter = false)
+    }
+
     /** #200: refused twice, then the app restarted: the first press opens the settings. */
     @Test fun refusedForGoodStillOpensTheSettingsAfterARestart() {
         val kept = Kept()
-        kept.open().asked(calendar)
-        kept.open().asked(calendar)
+        refusedTwice(kept)
         // A new run of the app: Android shows no dialog and no rationale any more.
         assertTrue(kept.open().opensSettings(calendar, rationale = false))
     }
@@ -30,15 +35,30 @@ class AskedPermissionsTest {
     /** Refused once: Android may still ask, and says so with a rationale. */
     @Test fun refusedOnceAsksAgain() {
         val kept = Kept()
-        kept.open().asked(calendar)
+        kept.open().answered(calendar, granted = false, rationaleBefore = false, rationaleAfter = true)
+        assertFalse(kept.open().opensSettings(calendar, rationale = true))
+        assertFalse(kept.open().opensSettings(calendar, rationale = false))
+    }
+
+    /** The first dialog closed without an answer is no refusal: the next press asks again. */
+    @Test fun aDialogClosedWithoutAnAnswerAsksAgain() {
+        val kept = Kept()
+        kept.open().answered(calendar, granted = false, rationaleBefore = false, rationaleAfter = false)
+        assertFalse(kept.open().opensSettings(calendar, rationale = false))
+        // Closed the second time too, after one refusal: still a rationale, still asked.
+        kept.open().answered(calendar, granted = false, rationaleBefore = true, rationaleAfter = true)
         assertFalse(kept.open().opensSettings(calendar, rationale = true))
     }
 
     /** Allowed, then taken back in the system settings: Android may ask again, so the dialog comes. */
     @Test fun aPermissionOnceAllowedIsForgotten() {
         val kept = Kept()
-        kept.open().asked(calendar)
+        refusedTwice(kept)
         kept.open().forgetGranted { it == calendar }
+        assertFalse(kept.open().opensSettings(calendar, rationale = false))
+
+        refusedTwice(kept)
+        kept.open().answered(calendar, granted = true, rationaleBefore = false, rationaleAfter = false)
         assertFalse(kept.open().opensSettings(calendar, rationale = false))
     }
 }

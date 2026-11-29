@@ -30,7 +30,7 @@ class Settings(context: Context) {
         get() = prefs.getString(KEY_FOLDER, null)
         set(v) = prefs.edit().putString(KEY_FOLDER, v).apply()
 
-    /** The permissions asked for, so a restart still knows one was refused for good (#200). */
+    /** The permissions refused for good, so a restart still knows (#200). */
     val askedPermissions = AskedPermissions(
         load = { prefs.getStringSet(KEY_ASKED, null)?.toSet().orEmpty() },
         save = { prefs.edit().putStringSet(KEY_ASKED, it).apply() },
@@ -52,6 +52,6 @@ class Settings(context: Context) {
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_FOLDER = "drive_folder_id"
-        const val KEY_ASKED = "asked_permissions"
+        const val KEY_ASKED = "refused_permissions"
     }
 }

@@ -489,7 +489,18 @@ class MainActivity : ComponentActivity() {
             }
             else -> ModelDownload.Idle
         }
+        // A permission refused for good: Android no longer shows the dialog,
+        // so the key opens the app's settings instead. Kept across restarts,
+        // read from each dialog's answer (#200).
+        val refused = app.settings.askedPermissions
+        // Whether Android could still ask, for each permission, when its dialog was opened.
+        val rationaleBefore = remember { mutableMapOf<String, Boolean>() }
+        fun opening(vararg ps: String) = ps.forEach { rationaleBefore[it] = shouldShowRequestPermissionRationale(it) }
+        fun answered(p: String) = refused.answered(
+            p, granted(p), rationaleBefore[p] ?: false, shouldShowRequestPermissionRationale(p),
+        )
         val askDictationPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+            res.keys.forEach { answered(it) }
             refresh()
             if (res.values.any { !it } && res.keys.any { !shouldShowRequestPermissionRationale(it) && !granted(it) }) {
                 // Refused for good: Android shows no dialog any more.
@@ -513,16 +524,23 @@ class MainActivity : ComponentActivity() {
         // Stopped from the notification, or saved: back home.
         LaunchedEffect(rec) { if (rec is RecState.Idle && screen == Screen.RECORDING) screen = Screen.HOME }
 
-        // A permission asked twice and refused: Android no longer shows the
-        // dialog, so the key opens the app's settings instead. What was asked
-        // is kept across restarts (#200).
-        val asked = app.settings.askedPermissions
-        val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+        var asking by rememberSaveable { mutableStateOf<String?>(null) }
+        val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            asking?.let { answered(it) }
+            asking = null
+            refresh()
+        }
         fun request(p: String) {
-            if (asked.opensSettings(p, rationale = shouldShowRequestPermissionRationale(p))) openAppSettings() else ask.launch(p)
-            asked.asked(p)
+            if (refused.opensSettings(p, rationale = shouldShowRequestPermissionRationale(p))) {
+                openAppSettings()
+            } else {
+                opening(p)
+                asking = p
+                ask.launch(p)
+            }
         }
         val askMicThenRecord = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            answered(Manifest.permission.RECORD_AUDIO)
             refresh()
             if (ok && !Space.canStart(freeBytes())) {
                 Toast.makeText(
@@ -598,7 +616,10 @@ class MainActivity : ComponentActivity() {
                     onRecord = {
                         when {
                             rec !is RecState.Idle -> screen = Screen.RECORDING
-                            !perms.mic -> askMicThenRecord.launch(Manifest.permission.RECORD_AUDIO)
+                            !perms.mic -> {
+                                opening(Manifest.permission.RECORD_AUDIO)
+                                askMicThenRecord.launch(Manifest.permission.RECORD_AUDIO)
+                            }
                             !Space.canStart(freeBytes()) -> Toast.makeText(
                                 this@MainActivity, getString(R.string.no_space_to_start, (freeBytes() / Space.MB).toInt()), Toast.LENGTH_LONG,
                             ).show()
@@ -724,6 +745,7 @@ class MainActivity : ComponentActivity() {
                     // Reached only from settings, so back goes there.
                     onBack = { screen = Screen.SETTINGS },
                     onMic = {
+                        opening(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
                         askDictationPerms.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
                     },
                     onOverlay = ::openOverlaySettings,
