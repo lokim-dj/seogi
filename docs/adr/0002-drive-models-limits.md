@@ -1,8 +1,8 @@
 # Drive, local models, limits and names
 
-Decided by: maintainer (2026-11-29)
+Decided by: maintainer · 2026-11-29
 
-Five decisions taken together, each "as written". Each says what holds and why; the line under it says where the code stood that day.
+Five decisions taken together, each "as written". They are kept in one file because the maintainer gave them together and they share their follow-up work. Each says what holds; the "Turned down" lines and the "지금 코드" lines are the agent's (checked against the code on that day), not the maintainer's words.
 
 ## 1. The upload record is kept per Google account
 
@@ -28,6 +28,8 @@ With Google connected, a new install puts only the meetings recorded on the phon
 
 When a plan or key hits a limit (usage limit, quota, rate limit), the minutes are written with the model on this computer if it is ready, otherwise they wait and are tried again later. They are not handed to another company's model: the user chose which company sees the text, and running out of a plan is not consent to send it elsewhere.
 
+Not decided: whether a limit on a plan may move to the same company's other way (for example a Claude plan, then the user's own Anthropic key). Ask the maintainer before changing that case.
+
 지금 코드: not yet. `cannot_use` counts a limit as a reason to move on (`src-tauri/src/seogi/llm.rs:228`), and `Ways::to_try` (`llm.rs:340`) puts the other signed-in plan and other saved keys before the local model, so `write_minutes` (`src-tauri/src/seogi/app/queue.rs:568`) goes from a Claude plan to ChatGPT and so on. The waiting and trying again already exist (`queue.rs:253`).
 
 ## 5. Attendee names still go to the summary model, and the screen says so
@@ -43,5 +45,5 @@ Turned down: keeping names back from a model off the computer. The minutes would
 1. Key `drive-uploads.json` by account (decision 1).
 2. Decide "local" by where the answer comes from, not by the address's text, and keep cloud models out of "내 컴퓨터" in minutes and dictation (decision 2).
 3. `drive_upload_own` off for new installs, on for an existing settings file without the key (decision 3).
-4. On a limit, try only the local model, otherwise wait; other reasons to move on stay as they are (decision 4).
+4. On a limit, do not move to another company's model: the local model if ready, otherwise wait; other reasons to move on stay as they are. The same-company case waits for the maintainer (decision 4).
 5. Rewrite the text under the attendee field, in `ko.ts` and `en.ts`, depending on whether the chosen service is local (decision 5).
