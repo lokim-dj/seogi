@@ -744,4 +744,86 @@ mod tests {
             MinutesNext::Stop
         );
     }
+
+    fn a_failure(code: &'static str, waits_out: bool) -> Trouble {
+        Trouble {
+            code,
+            detail: "it broke".to_string(),
+            retry: true,
+            waits_out,
+        }
+    }
+
+    /// What the queue writes when the minutes fail (#140): the cause is
+    /// kept, so the screen says why; within the tries they come back later;
+    /// on the twelfth failure they stop, parked with nothing to wait for
+    /// (the state the screens read as "stopped"), and the user is told once;
+    /// a plan's limit is waited out instead, said once, then tried hourly.
+    #[test]
+    fn a_failure_keeps_its_cause_and_the_twelfth_stops_and_says_so_once() {
+        let now = 1_000_000;
+        let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+        meeting.status = Status::Working;
+        meeting.stage = "writing_minutes".to_string();
+        meeting.minutes_attempts = 3;
+        let after = minutes_failed(&mut meeting, a_failure("summary_model_refused", false), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: false,
+                notice: None
+            }
+        );
+        assert_eq!(meeting.status, Status::Transcribed);
+        assert!(meeting.stage.is_empty());
+        assert_eq!(meeting.error, "summary_model_refused");
+        assert_eq!(meeting.error_detail, "it broke");
+        assert_eq!(meeting.retry_at_ms, now + backoff_ms(3));
+
+        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS;
+        let after = minutes_failed(&mut meeting, a_failure("summary_model_refused", false), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: true,
+                notice: Some(MinutesNotice::Stopped)
+            }
+        );
+        assert_eq!(meeting.status, Status::Transcribed);
+        assert_eq!(meeting.error, "summary_model_refused");
+        assert_eq!(meeting.retry_at_ms, 0);
+        // The list of meetings sees the same state.
+        let summary = meeting.summary(Path::new("회의"));
+        assert_eq!(summary.error, "summary_model_refused");
+        assert_eq!(summary.retry_at_ms, 0);
+
+        // A paid key's limit stops too, its cause kept.
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit", false), now);
+        assert!(after.parked);
+        assert_eq!(after.notice, Some(MinutesNotice::Stopped));
+        assert_eq!(meeting.error, "summary_limit");
+        assert_eq!(meeting.retry_at_ms, 0);
+
+        // A plan's limit: said once at the twelfth, then waited out hourly.
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit", true), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: false,
+                notice: Some(MinutesNotice::WaitingOutLimit)
+            }
+        );
+        assert_eq!(meeting.retry_at_ms, now + LIMIT_WAIT_MS);
+        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS + 1;
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit", true), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: false,
+                notice: None
+            }
+        );
+        assert_eq!(meeting.retry_at_ms, now + LIMIT_WAIT_MS);
+        assert_eq!(meeting.error, "summary_limit");
+    }
 }
