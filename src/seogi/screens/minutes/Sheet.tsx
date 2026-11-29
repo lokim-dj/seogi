@@ -36,11 +36,15 @@ export function Sheet({
   folder,
   player,
   jump,
+  onCard,
 }: {
   meeting: Meeting;
   folder: string;
   player: Player;
   jump: Jump | null;
+  /** Opens the one-page summary; its key sits right after the title, so
+   *  it is found where the meeting is named rather than in a corner. */
+  onCard?: () => void;
 }) {
   const { t, i18n } = useTranslation(NS);
   const gapText = useGapText();
@@ -136,13 +140,25 @@ export function Sheet({
   return (
     <article ref={sheet}>
       <div className="mb-1 text-[13px] t3">{t("minutes.thisIsMinutes")}</div>
-      <h1 className="a-h1" data-found={spot?.at === "title" ? "" : undefined}>
-        {spot?.at === "title" ? (
-          <Marked text={meeting.title} words={words} />
-        ) : (
-          meeting.title || t("untitled")
-        )}
-      </h1>
+      <div className="a-headline">
+        <h1 className="a-h1" data-found={spot?.at === "title" ? "" : undefined}>
+          {spot?.at === "title" ? (
+            <Marked text={meeting.title} words={words} />
+          ) : (
+            meeting.title || t("untitled")
+          )}
+        </h1>
+        {onCard ? (
+          <button
+            type="button"
+            className="ib"
+            data-card-open=""
+            onClick={onCard}
+          >
+            {t("card.open")}
+          </button>
+        ) : null}
+      </div>
       <div className="a-meta">
         <span>{`${fullDay(start, i18n.language)} ${hm(start)}`}</span>
         {meeting.duration_ms > 0 ? (
