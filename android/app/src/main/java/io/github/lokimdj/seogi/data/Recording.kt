@@ -13,6 +13,8 @@ enum class UploadError(val retriesByItself: Boolean) {
     SERVER(true),
     NEED_LOGIN(false),
     MISSING_ON_PHONE(false),
+    /** The Drive has no room left: tried again when the user asks, or when another upload goes through. */
+    DRIVE_FULL(false),
 }
 
 /**
