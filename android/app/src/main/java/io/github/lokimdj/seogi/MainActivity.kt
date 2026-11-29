@@ -92,6 +92,7 @@ import io.github.lokimdj.seogi.upload.Deleter
 import io.github.lokimdj.seogi.upload.DriveApi
 import io.github.lokimdj.seogi.upload.GoogleAuth
 import io.github.lokimdj.seogi.upload.UploadQueue
+import io.github.lokimdj.seogi.upload.tryAgain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
@@ -238,7 +239,7 @@ class MainActivity : ComponentActivity() {
                 login()
                 return@launch
             }
-            app.store.update(r.id) { it.copy(upload = UploadState.WAITING, error = null) }
+            app.store.tryAgain(r)
             UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.APPEND)
         }
     }

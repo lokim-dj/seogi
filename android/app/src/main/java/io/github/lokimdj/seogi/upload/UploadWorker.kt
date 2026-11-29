@@ -22,6 +22,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val app = applicationContext as SeogiApp
         val settings = app.settings
         val before = app.store.all.value.count { it.error == UploadError.MISSING_ON_PHONE }
+        val fullBefore = app.store.all.value.count { it.error == UploadError.DRIVE_FULL }
         val uploader = Uploader(
             store = app.store,
             drive = DriveApi(),
@@ -47,6 +48,13 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         return when (outcome) {
             Uploader.Outcome.DONE -> Result.success()
             Uploader.Outcome.RETRY -> Result.retry()
+            Uploader.Outcome.DRIVE_FULL -> {
+                // Said once for what it newly held up; no retries until there is room or the user asks.
+                if (app.store.all.value.count { it.error == UploadError.DRIVE_FULL } > fullBefore) {
+                    Notifications.uploadNeedsLook(app, app.getString(R.string.notice_drive_full))
+                }
+                Result.failure()
+            }
             Uploader.Outcome.NEED_LOGIN -> {
                 // Never signed in: the home's "로그인" line says it; no notice after every recording (#142).
                 if (outcome.needsLoginNotice(everSignedIn = settings.email.value != null)) {
