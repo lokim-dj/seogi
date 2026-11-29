@@ -15,7 +15,14 @@ impl Secretary {
             .map(super::transcript::Transcript::as_read)
             .ok_or_else(|| anyhow!("it has not been transcribed yet"))?;
         let keychain = |name: &str| super::secrets::get(name);
-        super::ask::answer(&transcript, question, &self.config().summary, &keychain)
+        let gaps_ms: Vec<u64> = meeting.gaps.iter().map(|gap| gap.at_ms).collect();
+        super::ask::answer(
+            &transcript,
+            &gaps_ms,
+            question,
+            &self.config().summary,
+            &keychain,
+        )
     }
 
     // ----- what the user tells the app --------------------------------------
