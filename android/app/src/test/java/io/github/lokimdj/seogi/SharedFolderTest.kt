@@ -45,6 +45,9 @@ class SharedFolderTest {
         val trashed = mutableListOf<String>()
         var offline = false
         var refuseMove: String? = null
+        /** Folders in the Drive trash: their files are found by no search. */
+        val trashedFolders = mutableSetOf<String>()
+        val cancelled = mutableListOf<String>()
 
         fun put(id: String, name: String, parent: String, rec: String?) {
             files[id] = DriveItem(id, name, parent, 1, null, 1, rec)
@@ -57,7 +60,8 @@ class SharedFolderTest {
             return roots.toList()
         }
         override fun folderUsable(token: String, folderId: String) = folderId in roots
-        override fun filesIn(token: String, parents: List<String>) = files.values.filter { it.parent in parents }
+        override fun filesIn(token: String, parents: List<String>) =
+            files.values.filter { it.parent in parents && it.parent !in trashedFolders }
         override fun move(token: String, fileId: String, from: String, to: String) {
             if (fileId == refuseMove) throw DriveHttpException(403, "cannotAddParent")
             val f = files.getValue(fileId)
@@ -77,6 +81,11 @@ class SharedFolderTest {
         // Drive: uploads land in the folder they were started in.
         private val sessionFolder = mutableMapOf<String, Pair<String, String>>()
         private val sessionRec = mutableMapOf<String, String?>()
+        /** An upload session opened before this run, into [folder]. */
+        fun openSession(s: String, folder: String, name: String, rec: String) {
+            sessionFolder[s] = folder to name
+            sessionRec[s] = rec
+        }
         override fun uploadSmall(token: String, folderId: String, name: String, mime: String, bytes: ByteArray, recordingId: String?): String {
             val id = "J${made.size + 1}"
             made += id
@@ -85,7 +94,7 @@ class SharedFolderTest {
         }
         override fun updateSmall(token: String, fileId: String, mime: String, bytes: ByteArray) = Unit
         override fun findByName(token: String, folderId: String, names: List<String>) =
-            files.values.filter { it.parent == folderId && it.name in names }.map { DriveFile(it.id, it.name, recordingId = it.recordingId) }
+            files.values.filter { it.parent == folderId && it.parent !in trashedFolders && it.name in names }.map { DriveFile(it.id, it.name, recordingId = it.recordingId) }
         override fun startSession(token: String, folderId: String, name: String, mime: String, size: Long, recordingId: String?): String {
             val s = "s${sessionFolder.size + 1}"
             sessionFolder[s] = folderId to name
@@ -101,7 +110,7 @@ class SharedFolderTest {
             return UploadStatus.Complete(id)
         }
         override fun email(token: String) = null
-        override fun cancelSession(session: String) = Unit
+        override fun cancelSession(session: String) { cancelled += session }
     }
 
     private class Cache(override var folderId: String?) : Uploader.FolderCache
@@ -217,5 +226,55 @@ class SharedFolderTest {
         }
         assertTrue(d.files.values.none { it.parent == "NEW" })
         assertEquals(listOf("a.json", "a.m4a", "b.json", "b.m4a"), d.files.values.map { it.name }.sorted())
+    }
+
+    private fun uploader(store: RecordingStore, d: TwoRoots, cache: Uploader.FolderCache) =
+        Uploader(store, d, { TokenResult.Ok("t") }, { Bytes() }, cache, "Phone X", "0.1.0", chunkSize = 1024)
+
+    /**
+     * An upload begun into the newer folder before the switch finishes there;
+     * the run moves it over at its end, so the recording and its JSON are in
+     * the oldest folder once each.
+     */
+    @Test fun anUploadBegunInTheNewerFolderEndsUpInTheOldest() = runBlocking {
+        val d = TwoRoots()
+        d.put("J-a", "a.json", "NEW", "a")
+        d.openSession("sOld", "NEW", "a.m4a", "a")
+        val store = RecordingStore(File(tmp.root, "r.json")).apply {
+            upsert(recording("a").copy(sidecarFileId = "J-a", sessionUri = "sOld"))
+        }
+        assertEquals(Uploader.Outcome.DONE, uploader(store, d, Cache("NEW")).runAll())
+        val r = store.get("a")!!
+        assertEquals("OLD", d.parentOf("J-a"))
+        assertEquals("OLD", d.parentOf(r.driveFileId!!))
+        assertEquals(listOf("a.json", "a.m4a"), d.files.values.map { it.name }.sorted())
+        assertEquals(emptyList<String>(), d.cancelled)
+    }
+
+    /**
+     * Review: the saved folder went to the trash with a recording's JSON in
+     * it, and the meetings list noticed first. The upload still puts the
+     * recording and a JSON in the shared folder; the one in the trash is not reused.
+     */
+    @Test fun aJsonLeftInATrashedFolderIsMadeAgainInTheShared() = runBlocking {
+        val d = TwoRoots().apply {
+            roots.remove("NEW")
+            trashedFolders += "NEW"
+        }
+        d.put("J-a", "a.json", "NEW", "a")
+        d.openSession("sOld", "NEW", "a.m4a", "a")
+        val store = RecordingStore(File(tmp.root, "r.json")).apply {
+            upsert(recording("a").copy(sidecarFileId = "J-a", sessionUri = "sOld"))
+        }
+        val cache = Cache("NEW")
+        library(d, cache).refresh()
+        assertEquals("OLD", cache.folderId)
+        assertEquals(Uploader.Outcome.DONE, uploader(store, d, cache).runAll())
+        val r = store.get("a")!!
+        assertEquals(UploadState.UPLOADED, r.upload)
+        assertEquals("OLD", d.parentOf(r.sidecarFileId!!))
+        assertEquals("OLD", d.parentOf(r.driveFileId!!))
+        assertEquals(listOf("sOld"), d.cancelled)
+        assertEquals(1, d.files.values.count { it.parent == "OLD" && it.name == "a.json" })
     }
 }

@@ -170,6 +170,7 @@ class Uploader(
 
     private suspend fun send(token: String, start: Recording, src: AudioSource) {
         val folderId = usableFolder(token)
+        store.get(start.id)?.let { leftBehind(token, folderId, it) }
         val r = store.get(start.id) ?: return // re-read: a new folder clears old sessions
         if (skip(r.id)) throw Skipped()
         if (r.sidecarFileId == null) {
@@ -266,6 +267,26 @@ class Uploader(
             }
         }
         return found.id
+    }
+
+    /**
+     * A JSON made earlier that is in neither the shared folder nor a newer
+     * marked one was left in a folder that went to the trash or was deleted
+     * (found by the meetings list before this run, so [usableFolder] did not
+     * see the change). Reusing it would leave the recording without its JSON
+     * where the computer looks, so the upload starts over in the shared
+     * folder: the open session is given up and the JSON made again (or a
+     * copy already there reused). A JSON in a newer marked folder that could
+     * not be moved is kept; the next move takes it with its recording.
+     */
+    private suspend fun leftBehind(token: String, root: String, r: Recording) {
+        val sidecarId = r.sidecarFileId ?: return
+        val name = Sidecar.fileName(r.fileName)
+        val folders = listOf(root) + checked?.others.orEmpty()
+        val there = folders.any { f -> io { drive.findByName(token, f, listOf(name)) }.any { it.id == sidecarId } }
+        if (there) return
+        r.sessionUri?.let { s -> runCatching { io { drive.cancelSession(s) } } }
+        store.update(r.id) { it.copy(sessionUri = null, sidecarFileId = null, progress = 0f) }
     }
 
     /** Network calls block; this lets a cancelled run stop at the next piece. */
