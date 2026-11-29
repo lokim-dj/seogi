@@ -190,7 +190,7 @@ export default function Onboarding() {
 
   const pull = async () => {
     setPulling(true);
-    await saveConfig({ ...config, summary: LOCAL });
+    await saveConfig(config, { ...config, summary: LOCAL });
     const result = await commands.seogiPullSummaryModel();
     setPulling(false);
     if (result.status === "error") setTrouble(result.error);
@@ -266,7 +266,7 @@ export default function Onboarding() {
       const checked = url.trim() ? await check() : null;
       if (checked?.ok) next.calendar_urls = [checked.address || url.trim()];
     }
-    const error = await saveConfig(next);
+    const error = await saveConfig(config, next);
     if (error) setTrouble(error);
     if (connect && inboxPath) {
       const watched = await commands.seogiWatchFolder(inboxPath);
