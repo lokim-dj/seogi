@@ -688,18 +688,52 @@ fn anthropic_at(
         "{}\n\nAnswer with one JSON object that fits this JSON Schema, and nothing else:\n{}\n\n{}",
         request.system, request.schema, request.user
     );
-    let answer = tauri::async_runtime::block_on(async {
-        crate::llm_client::send_anthropic_message(
+    let send = |max_tokens: u32| {
+        tauri::async_runtime::block_on(crate::llm_client::send_anthropic_message(
             &provider,
-            api_key,
+            api_key.clone(),
             model,
-            prompt,
-            KEY_ANSWER_TOKENS,
-        )
-        .await
-    })
+            prompt.clone(),
+            max_tokens,
+        ))
+    };
+    let answer = match send(KEY_ANSWER_TOKENS) {
+        Err(e) => match output_room(&e) {
+            Some(room) => {
+                warn!("{model} may answer with at most {room} tokens; asking again within that");
+                send(room)
+            }
+            None => Err(e),
+        },
+        answered => answered,
+    }
     .map_err(|e| anyhow!(e))?;
     answer.ok_or_else(|| anyhow!("Anthropic's answer has no text"))
+}
+
+/// The room a model behind an Anthropic key may answer within, when `error`
+/// says it refused [`KEY_ANSWER_TOKENS`] as more than its maximum (400
+/// "max_tokens: 16000 > 8192, which is the maximum allowed…"). 4,096, which
+/// every model allows, when the error names no number below the room asked.
+fn output_room(error: &str) -> Option<u32> {
+    let error = error.to_lowercase();
+    if !error.contains("status 400") || !error.contains("maximum") {
+        return None;
+    }
+    let after = &error[error.find("max_tokens")?..];
+    let named = after.split_once('>').and_then(|(_, rest)| {
+        let digits: String = rest
+            .trim_start()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u32>().ok()
+    });
+    Some(
+        named
+            .filter(|&room| room > 0 && room < KEY_ANSWER_TOKENS)
+            .unwrap_or(4_096),
+    )
 }
 
 /// The models the company behind `provider` offers to the user's key, from
