@@ -611,7 +611,7 @@ fn date_in_name(name: &str) -> Option<(i64, std::ops::Range<usize>)> {
     use std::sync::LazyLock;
     static FULL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})[-_ T]+(\d{2})[-_.:시 ]?(\d{2})(?:[-_.:분]?(\d{2}))?",
+            r"(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})[-_ T]+(\d{2})[-_.:시 ]?(\d{2})(?:[-_.:분]?(\d{2}))?(?:[^\p{L}\d]|[분초]|$)",
         )
         .expect("a valid pattern")
     });
@@ -622,6 +622,8 @@ fn date_in_name(name: &str) -> Option<(i64, std::ops::Range<usize>)> {
     // The phone's own form first. In every form a title that starts with a
     // number ("12월 계획") must not be read as the seconds, so seconds never
     // follow the minutes after a space: they would be cut out of the title.
+    // Nor as the hour and minutes ("2026년 계획" after a bare date): the
+    // last number read must not run on into a word or another digit.
     if let Some((at, rest)) = dated_prefix(name) {
         return Some((at, 0..name.len() - rest.len()));
     }
@@ -1302,6 +1304,13 @@ mod tests {
             title_in_name("동네 모임 2025-11-26 1335 12월"),
             "동네 모임 12월"
         );
+        // After a date with no time, a title's leading number is not a time:
+        // it stays whole, and the start comes from elsewhere.
+        assert_eq!(
+            title_in_name("2025-11-26 2026년 사업계획"),
+            "2025-11-26 2026년 사업계획"
+        );
+        assert_eq!(time_in_name("2025-11-26 1500명 집회.m4a"), None);
         assert_eq!(
             time_in_name("2025-11-26 13-35 12월 계획.m4a"),
             Local
