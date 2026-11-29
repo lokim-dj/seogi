@@ -68,6 +68,8 @@ export default function Onboarding() {
   const [drive, setDrive] = useState(0);
   const [made, setMade] = useState<string[]>([]);
   const [trouble, setTrouble] = useState("");
+  // Why the key was not saved, shown under it.
+  const [keyRefused, setKeyRefused] = useState("");
   const [busy, setBusy] = useState(false);
   // Seogi opens at login and dictation is on unless turned off; both are
   // said once, here, under what the computer has to allow.
@@ -277,6 +279,14 @@ export default function Onboarding() {
         if (key.trim()) {
           const saved = await commands.seogiSetKey(owner, key.trim());
           if (saved.status === "error") setTrouble(saved.error);
+          // A key its company refused is not saved: back to it, with why.
+          // Any other outcome shows in Settings' state row.
+          if (saved.status === "ok" && saved.data === "wrong") {
+            setKeyRefused(t("settings.keyCheck.wrong"));
+            setStep(0);
+            setBusy(false);
+            return;
+          }
         }
       }
     }
@@ -534,11 +544,19 @@ export default function Onboarding() {
                             type="password"
                             autoComplete="off"
                             value={key}
-                            onChange={(event) => setKey(event.target.value)}
+                            onChange={(event) => {
+                              setKey(event.target.value);
+                              setKeyRefused("");
+                            }}
                             placeholder={t("onboarding.keyField")}
                             aria-label={t("onboarding.keyField")}
                             className="field field-soft"
                           />
+                          {keyRefused ? (
+                            <span role="alert" className="rt text-[13px]">
+                              {keyRefused}
+                            </span>
+                          ) : null}
                           {owner === "gemini" ? (
                             <span className="rt text-[13px]">
                               {t("onboarding.geminiWarn")}

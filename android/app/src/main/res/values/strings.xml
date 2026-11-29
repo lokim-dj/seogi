@@ -122,6 +122,7 @@
     <string name="uploads">회의</string>
     <string name="upload_dest">올리는 곳</string>
     <string name="upload_dest_path">내 드라이브 › 서기</string>
+    <string name="upload_dest_open">열기</string>
     <string name="upload_dest_account">%1$s · 컴퓨터 서기가 이 폴더를 지켜보고 회의록을 여기에 둡니다</string>
     <string name="upload_not_logged_in">로그인 안 됨 · 로그인하면 올라가요</string>
     <string name="wifi_only">와이파이에서만 올리기</string>
@@ -165,10 +166,11 @@
     <string name="p_pause">멈춤</string>
     <string name="p_download">눌러서 녹음 내려받기 · %1$s</string>
     <string name="p_download_plain">눌러서 녹음 내려받기</string>
-    <string name="m_speaker_n">화자 %1$d</string>
+    <string name="m_speaker_n">말한 사람 %1$d</string>
     <string name="list_need_login">구글 로그인이 풀려 회의를 새로 받지 못해요 · 눌러서 로그인</string>
     <string name="p_downloading">녹음 내려받는 중 %1$d%%</string>
     <string name="p_no_audio">이 회의의 녹음은 드라이브에 없어요</string>
+    <string name="p_stop_download">멈추기</string>
     <string name="p_failed">녹음을 내려받지 못했어요 · 눌러서 다시</string>
     <string name="p_cannot_play">이 녹음을 열지 못했어요</string>
 
@@ -179,13 +181,13 @@
     <string name="set_wifi_why">켜면 와이파이가 잡힐 때까지 기다렸다가 올립니다.</string>
     <string name="set_quality">음질</string>
     <string name="set_quality_value">권장</string>
-    <string name="set_quality_why">회의 말소리에 맞춘 AAC 64 kbps 모노. 한 시간에 약 29 MB.</string>
+    <string name="set_quality_why">회의 말소리에 맞춘 음질이에요. 한 시간에 약 29 MB.</string>
     <string name="set_calendar_why">지금 일정 이름을 회의 이름으로 붙입니다. 폰 안에서만 읽어요.</string>
     <string name="set_dictation_setup">설정하기</string>
     <string name="set_dictation_why">떠 있는 서기 단추를 누르고 말하면 지금 쓰는 칸에 글자가 들어갑니다. 소리는 폰 밖으로 나가지 않아요.</string>
     <string name="set_privacy">개인정보처리방침</string>
     <string name="set_feedback">불편해요</string>
-    <string name="set_feedback_why">GitHub 이슈로 보내 주세요. 녹음이나 이름은 쓰지 마세요.</string>
+    <string name="set_feedback_why">서기의 GitHub 페이지에 글로 남겨 주세요. 녹음이나 이름은 쓰지 마세요.</string>
     <string name="set_version">버전</string>
     <string name="set_licenses">오픈소스 라이선스</string>
     <string name="set_computer_app">컴퓨터용 서기 받기</string>
@@ -264,13 +266,13 @@
     <string name="dict_a11y_skip">켜지 않고 쓰기 · 글자는 복사만</string>
     <string name="dict_model_title">글자로 바꾸는 모델을\n받을게요</string>
     <string name="dict_model_body">약 850 MB 입니다. 한 번만 받으면, 그 뒤로는 인터넷 없이 폰 안에서 말을 글자로 바꿉니다. 소리는 밖으로 나가지 않아요. 와이파이에서 받기를 권해요.</string>
-    <string name="dict_model_metered">지금 모바일 데이터에 연결돼 있어요. 받으면 약 850 MB 를 씁니다.</string>
-    <string name="dict_model_space">저장 공간이 모자라요. %1$d MB 를 더 비워 주세요.</string>
+    <string name="dict_model_metered">지금 모바일 데이터에 연결돼 있어요. 받으면 약 850 MB를 씁니다.</string>
+    <string name="dict_model_space">저장 공간이 모자라요. %1$d MB를 더 비워 주세요.</string>
     <string name="dict_model_get">받기 · 850 MB</string>
     <string name="dict_model_progress">받는 중 %1$d%%</string>
     <string name="dict_model_waiting">인터넷을 기다리는 중</string>
     <string name="dict_model_waiting_wifi">와이파이를 기다리는 중 · 와이파이에서 시작해 와이파이에서만 받아요</string>
-    <string name="dict_model_unavailable">모델을 받을 곳에 닿지 못했어요. 나중에 다시 받아 주세요. 계속 안 되면 GitHub 이슈로 알려 주세요.</string>
+    <string name="dict_model_unavailable">모델을 받을 곳에 닿지 못했어요. 나중에 다시 받아 주세요. 계속 안 되면 서기의 GitHub 페이지에 글로 알려 주세요.</string>
     <string name="dict_model_checking">받은 파일을 확인하는 중</string>
     <string name="dict_model_note">화면을 나가도 계속 받습니다. 끊기면 받은 곳부터 이어 받아요.</string>
     <string name="dict_model_stop">멈추기</string>
@@ -292,7 +294,7 @@
     <!-- login errors -->
     <string name="login_not_finished">로그인을 마치지 못했어요. 구글 화면에 \'액세스 차단됨\'이 떴다면 이 계정은 아직 쓸 수 없어요. 서기는 지금 시험 중이라 등록된 시험 계정만 연결됩니다.</string>
     <string name="login_offline">인터넷에 연결되지 않아 로그인하지 못했어요. 연결된 뒤 다시 눌러 주세요.</string>
-    <string name="login_app_setup">앱 설정 문제로 로그인할 수 없어요(오류 %1$d). GitHub 이슈로 알려 주세요.</string>
+    <string name="login_app_setup">앱 설정 문제로 로그인할 수 없어요(오류 %1$d). 서기의 GitHub 페이지에 글로 알려 주세요.</string>
     <string name="login_failed_code">%1$s (오류 %2$d)</string>
     <string name="login_done">%1$s 계정에 연결했어요</string>
     <string name="login_failed">로그인하지 못했어요. 잠시 뒤 다시 해 보세요. 계속 안 되면 다른 구글 계정으로 해 보세요.</string>

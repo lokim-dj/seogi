@@ -16,6 +16,9 @@ fun interface Http {
     /** Throws [IOException] when the network fails; any status code is returned. */
     fun send(method: String, url: String, headers: Map<String, String>, body: ByteArray?): HttpResponse
 
+    /** Stops the [download] running on [thread], closing its connection (#195). */
+    fun cancelDownload(thread: Thread) {}
+
     /**
      * GETs [url] into [to], asking only for what [to] does not hold yet.
      * Returns the status code; [to] is left as it is on any other than 2xx.
@@ -66,7 +69,27 @@ object OkHttpHttp : Http {
             .apply { if (have > 0) header("Range", "bytes=$have-") }
             .get()
             .build()
-        client.newCall(request).execute().use { r ->
+        val call = client.newCall(request)
+        val me = Thread.currentThread()
+        downloads[me] = call
+        try {
+            // A stop that came before the call was known here is heard now.
+            if (me.isInterrupted) throw java.io.InterruptedIOException("download stopped")
+            return readInto(call, have, to, onProgress)
+        } finally {
+            downloads.remove(me, call)
+        }
+    }
+
+    /** Downloads under way, by the thread running each, so a stop can close its connection (#195). */
+    private val downloads = java.util.concurrent.ConcurrentHashMap<Thread, okhttp3.Call>()
+
+    override fun cancelDownload(thread: Thread) {
+        downloads[thread]?.cancel()
+    }
+
+    private fun readInto(call: okhttp3.Call, have: Long, to: File, onProgress: (Long, Long) -> Unit): Int {
+        call.execute().use { r ->
             if (r.code !in 200..299) return r.code
             val body = r.body ?: return r.code
             // 206: Drive sends the rest; 200: it sends it all again.
@@ -77,6 +100,8 @@ object OkHttpHttp : Http {
                 var done = from
                 body.byteStream().use { input ->
                     while (true) {
+                        // Stopped by the user (#195): what came so far stays in [to].
+                        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("download stopped")
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)

@@ -52,11 +52,13 @@ import type {
   DriveStatus,
   Found,
   FoundPlace,
+  KeyCheck,
   Meeting,
   MeetingSummary,
   Misheard,
   Naming,
   PhoneStatus,
+  Provider,
   Readiness,
   RecordingState,
   Segment,
@@ -71,6 +73,7 @@ import type {
 import call from "../../../src-tauri/src/seogi/templates/call.json";
 import consult from "../../../src-tauri/src/seogi/templates/consult.json";
 import meetingTemplate from "../../../src-tauri/src/seogi/templates/meeting.json";
+import { isCloudModel } from "../lib/summary";
 import memo from "../../../src-tauri/src/seogi/templates/memo.json";
 import vendor from "../../../src-tauri/src/seogi/templates/vendor.json";
 import consultMeeting from "./fixtures/consult.json";
@@ -239,15 +242,26 @@ const config: Config = {
   diarize: true,
   speech_model: "",
   summary:
-    new URLSearchParams(window.location.search).get("summary") === "key"
-      ? { kind: "anthropic", model: "claude-opus-5-5", key: "anthropic" }
-      : new URLSearchParams(window.location.search).get("ollama") === "empty"
-        ? {
-            kind: "ollama",
-            model: "gemma3:12b",
-            base_url: "http://localhost:11434",
-          }
-        : { kind: "claude_cli", model: "claude-sonnet-5-5" },
+    {
+      key: {
+        kind: "anthropic",
+        model: "claude-opus-5-5",
+        key: "anthropic",
+      } as Provider,
+      // An Ollama cloud model saved before ADR 0002: shown, not used.
+      cloud: {
+        kind: "ollama",
+        base_url: "http://localhost:11434",
+        model: "gemma4:cloud",
+      } as Provider,
+    }[new URLSearchParams(window.location.search).get("summary") ?? ""] ??
+    (new URLSearchParams(window.location.search).get("ollama") === "empty"
+      ? {
+          kind: "ollama",
+          model: "gemma3:12b",
+          base_url: "http://localhost:11434",
+        }
+      : { kind: "claude_cli", model: "claude-sonnet-5-5" }),
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -409,6 +423,7 @@ const readiness: Readiness = {
   codex_cli: false,
   summary: "claude sonnet",
   summary_ready: true,
+  summary_key_check: null,
   summary_model_refused: false,
   summary_fallback: null,
   claude_models: [
@@ -894,6 +909,18 @@ const signInState = (name: string, fallback: SignIn): SignIn => {
 // The keys "saved" in the preview's keychain; `&key=anthropic` starts with
 // one.
 const savedKeys = new Set(query.getAll("key"));
+// What checking a saved key says: `&keycheck=wrong`, `no_credit` or
+// `unchecked`; it works otherwise.
+const keyCheckParam = query.get("keycheck");
+const keyCheck: KeyCheck =
+  keyCheckParam === "wrong" ||
+  keyCheckParam === "no_credit" ||
+  keyCheckParam === "unchecked"
+    ? keyCheckParam
+    : "works";
+const keyChecks = new Map<string, KeyCheck>(
+  [...savedKeys].map((name) => [name, keyCheck]),
+);
 const signIns: SignIns = {
   claude: signInState("claude", "signed_in"),
   codex: signInState("codex", "signed_out"),
@@ -902,21 +929,33 @@ const signIns: SignIns = {
 // With '내 API 키' chosen and no key saved, the backend names the way that
 // writes instead: the signed-in Claude, ChatGPT, or none.
 const readinessNow = (): Readiness => {
+  const keyChosen =
+    new URLSearchParams(window.location.search).get("summary") === "key";
+  const checked = keyChosen ? (keyChecks.get("anthropic") ?? null) : null;
   const keyMissing =
-    new URLSearchParams(window.location.search).get("summary") === "key" &&
-    !savedKeys.has("anthropic");
+    keyChosen && (!savedKeys.has("anthropic") || checked !== "works");
   if (config.summary.kind === "ollama")
     return {
       ...readiness,
       summary_ready: readiness.ollama_models.some(
         (name) => name === config.summary.model,
       ),
-      summary_fallback: null,
+      // A cloud model saved under Ollama gives way only to a model on this
+      // computer, as the backend's list of ways does (ADR 0002, decision 2).
+      summary_fallback:
+        isCloudModel(config.summary.model) && readiness.ollama_models[0]
+          ? {
+              kind: "ollama",
+              base_url: "http://localhost:11434",
+              model: readiness.ollama_models[0],
+            }
+          : null,
     };
   if (!keyMissing) return readiness;
   return {
     ...readiness,
     summary_ready: false,
+    summary_key_check: checked,
     summary_fallback:
       signIns.claude === "signed_in"
         ? { kind: "claude_cli", model: "" }
@@ -1038,6 +1077,25 @@ mockIPC(
         const tool = args.tool as Tool;
         window.setTimeout(() => (signIns[tool] = "signed_out"), 4000);
         return null;
+      }
+      case "seogi_ask": {
+        // Asking can fail: with a code the screen knows, or with English it
+        // must not show.
+        const question = String(args.question);
+        if (question.includes("방법"))
+          return Promise.reject(
+            "[seogi:no_way] the chosen way cannot be used and no model runs here",
+          );
+        if (question.includes("오류"))
+          return Promise.reject(
+            "Ollama is not running at http://localhost:11434",
+          );
+        return {
+          text: "다음 주 화요일 오전 10시에 다시 보기로 했습니다.",
+          found: true,
+          sources: [],
+          unsupported: true,
+        };
       }
       case "seogi_try_summary":
         return { ok: true, ms: 2100, model: "claude sonnet", trouble: "" };
@@ -1453,10 +1511,14 @@ mockIPC(
       case "seogi_has_key":
         return savedKeys.has(String(args.name));
       case "seogi_set_key":
-        savedKeys.add(String(args.name));
-        return null;
+        if (keyCheck !== "wrong") {
+          savedKeys.add(String(args.name));
+          keyChecks.set(String(args.name), keyCheck);
+        }
+        return keyCheck;
       case "seogi_remove_key":
         savedKeys.delete(String(args.name));
+        keyChecks.delete(String(args.name));
         return null;
       case "seogi_key_models":
         return [
