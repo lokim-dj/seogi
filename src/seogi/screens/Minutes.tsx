@@ -13,6 +13,7 @@ import { SummaryCardDialog } from "../components/SummaryCard";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
 import { joinPath, usePlayer } from "../lib/player";
+import { whatAgain } from "../lib/again";
 import { taskLine, titleNeeded } from "../lib/tasks";
 import { useSeogi } from "../store";
 import { headLine, peopleOf, PlayerLine } from "./minutes/Parts";
@@ -233,6 +234,23 @@ function MoreMenu({
           }}
         >
           {t("minutes.rewrite")}
+        </button>
+      ) : null}
+      {whatAgain(meeting).speech ? (
+        <button
+          type="button"
+          role="menuitem"
+          className={item}
+          onClick={() => {
+            onRedo("speech", () => {
+              void commands
+                .seogiRetranscribe(meeting.id)
+                .then(() => refreshDetail());
+            });
+            onClose();
+          }}
+        >
+          {t("minutes.retranscribe")}
         </button>
       ) : null}
       {meeting.minutes?.length ? (

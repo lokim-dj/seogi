@@ -17,6 +17,8 @@ const screens = [
   "minutes-edited",
   "minutes-editing",
   "minutes-fixed",
+  "minutes-failed",
+  "minutes-unwritten",
   "recording",
   "onboarding",
   "onboarding&step=2",
@@ -61,3 +63,49 @@ for (const screen of screens) {
     expect(problems).toEqual([]);
   });
 }
+
+// A recording that could not be transcribed, or whose minutes could not be
+// written, says so and offers the way to try again right there and in the
+// ··· menu (issue #139), not only under 자세히 › 이번 회의 정보.
+test("a failed recording offers to transcribe it again", async ({ page }) => {
+  await page.goto(`/src/seogi/preview/index.html?screen=minutes-failed`, {
+    waitUntil: "networkidle",
+  });
+  const sheet = page.locator("article");
+  await expect(sheet.getByText("받아쓰지 못했습니다.")).toBeVisible();
+  await expect(sheet.getByText("회의록이 아직 없습니다.")).toHaveCount(0);
+  await page.getByRole("button", { name: "더 보기" }).first().click();
+  await expect(
+    page.getByRole("menuitem", { name: "다시 받아쓰기" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "더 보기" }).first().click();
+  await sheet.getByRole("button", { name: "다시 받아쓰기" }).click();
+  await expect(sheet.getByText("다시 하도록 줄을 세웠습니다.")).toBeVisible();
+  await expect(
+    page.evaluate(() =>
+      (
+        window as unknown as { __seogiCalls: { command: string }[] }
+      ).__seogiCalls.map((call) => call.command),
+    ),
+  ).resolves.toContain("seogi_retranscribe");
+});
+
+test("a transcript without minutes offers to write them again", async ({
+  page,
+}) => {
+  await page.goto(`/src/seogi/preview/index.html?screen=minutes-unwritten`, {
+    waitUntil: "networkidle",
+  });
+  const sheet = page.locator("article");
+  await expect(sheet.getByText("회의록을 쓰지 못했습니다.")).toBeVisible();
+  await sheet.getByRole("button", { name: "받아쓴 글 보기" }).click();
+  await expect(page.locator("#transcript-fold")).toHaveAttribute("open", "");
+  await sheet.getByRole("button", { name: "회의록 다시 쓰기" }).click();
+  await expect(
+    page.evaluate(() =>
+      (
+        window as unknown as { __seogiCalls: { command: string }[] }
+      ).__seogiCalls.map((call) => call.command),
+    ),
+  ).resolves.toContain("seogi_retry");
+});
