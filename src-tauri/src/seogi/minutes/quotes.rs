@@ -17,9 +17,10 @@ pub(super) fn bare(text: &str) -> String {
 
 /// Where in the transcript `quote` was said: the start of the line it is
 /// in, and how closely it matches (1.0 for word for word). `None` when
-/// nothing like it was said.
-pub fn locate(transcript: &Transcript, quote: &str) -> Option<(u64, f32)> {
-    let index = Index::new(transcript);
+/// nothing like it was said. Never word for word across `gaps_ms`, where
+/// the microphone was away.
+pub fn locate(transcript: &Transcript, gaps_ms: &[u64], quote: &str) -> Option<(u64, f32)> {
+    let index = Index::new(transcript).cut_at(gaps_ms);
     let (lines, score) = index.find(quote, None)?;
     Some((transcript.segments.get(*lines.start())?.start_ms, score))
 }
@@ -405,8 +406,10 @@ mod tests {
         let index = Index::new(&transcript);
         assert_eq!(index.find(quote, None).map(|(_, s)| s), Some(1.0));
         let index = Index::new(&transcript).cut_at(&[5_100]);
-        assert!(
-            index.find(quote, None).is_none_or(|(_, score)| score < 1.0),
+        // Nothing the item could rest on: it is not taken as said.
+        assert_eq!(
+            index.find(quote, None),
+            None,
             "a quote across the gap is not taken as said"
         );
         // Each side is still quoted as said.

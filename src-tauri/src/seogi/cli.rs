@@ -134,7 +134,11 @@ fn run_inner(app: &AppHandle, args: &CliArgs) -> Result<(), Failure> {
 
     if let Some(question) = &args.seogi_ask {
         let no_secrets = |_: &str| None;
-        let answer = super::ask::answer(&transcript, question, &provider, &no_secrets)
+        let gaps_ms: Vec<u64> = meeting
+            .as_ref()
+            .map(|meeting| meeting.gaps.iter().map(|gap| gap.at_ms).collect())
+            .unwrap_or_default();
+        let answer = super::ask::answer(&transcript, &gaps_ms, question, &provider, &no_secrets)
             .map_err(Failure::Run)?;
         println!(
             "{}",

@@ -37,9 +37,11 @@ pub struct Answer {
     pub unsupported: bool,
 }
 
-/// Answers `question` from `transcript`.
+/// Answers `question` from `transcript`. `gaps_ms`: where the microphone
+/// was away, which no line the model reads and no quote runs across.
 pub fn answer(
     transcript: &Transcript,
+    gaps_ms: &[u64],
     question: &str,
     provider: &Provider,
     secrets: Secrets<'_>,
@@ -60,6 +62,7 @@ pub fn answer(
         "받아쓴 글:\n{}\n\n질문: {question}",
         lines_for(
             transcript,
+            gaps_ms,
             question,
             if provider.is_local() {
                 LOCAL_BUDGET_CHARS
@@ -87,11 +90,11 @@ pub fn answer(
         },
         secrets,
     )?;
-    Ok(checked(transcript, &reply))
+    Ok(checked(transcript, gaps_ms, &reply))
 }
 
 /// The model's reply with its quotes looked up in the transcript.
-fn checked(transcript: &Transcript, reply: &Value) -> Answer {
+fn checked(transcript: &Transcript, gaps_ms: &[u64], reply: &Value) -> Answer {
     let text = reply
         .get("answer")
         .and_then(Value::as_str)
@@ -107,7 +110,7 @@ fn checked(transcript: &Transcript, reply: &Value) -> Answer {
         .iter()
         .filter_map(Value::as_str)
     {
-        if let Some((ms, score)) = minutes::locate(transcript, quote) {
+        if let Some((ms, score)) = minutes::locate(transcript, gaps_ms, quote) {
             if score >= FOUND && !sources.iter().any(|source| source.ms == ms) {
                 sources.push(Source {
                     ms,
@@ -127,9 +130,9 @@ fn checked(transcript: &Transcript, reply: &Value) -> Answer {
 
 /// The transcript as lines for the model: all of it when it is short, else
 /// the lines that share words with the question and those around them.
-fn lines_for(transcript: &Transcript, question: &str, budget: usize) -> String {
+fn lines_for(transcript: &Transcript, gaps_ms: &[u64], question: &str, budget: usize) -> String {
     let lines: Vec<String> = transcript
-        .paragraphs()
+        .paragraphs_cut_at(gaps_ms)
         .iter()
         .map(|paragraph| {
             format!(
@@ -243,7 +246,7 @@ mod tests {
             "found": true,
             "quotes": ["착공은 12월 8일로 생각하고", "입주는 2월 말입니다"]
         });
-        let answer = checked(&transcript, &reply);
+        let answer = checked(&transcript, &[], &reply);
         assert!(answer.found && !answer.unsupported);
         // The quote that was never said is dropped.
         assert_eq!(answer.sources.len(), 1);
@@ -258,12 +261,12 @@ mod tests {
             "found": true,
             "quotes": ["계약금은 500만 원으로 하겠습니다"]
         });
-        let answer = checked(&transcript, &made_up);
+        let answer = checked(&transcript, &[], &made_up);
         assert!(answer.unsupported && answer.sources.is_empty());
 
         let not_there =
             json!({ "answer": "녹음에서 찾지 못했습니다.", "found": false, "quotes": [] });
-        let answer = checked(&transcript, &not_there);
+        let answer = checked(&transcript, &[], &not_there);
         assert!(!answer.found && !answer.unsupported);
     }
 
@@ -289,6 +292,7 @@ mod tests {
 
         let sent = lines_for(
             &transcript,
+            &[],
             "욕실 타일은 무엇으로 정했나요?",
             LOCAL_BUDGET_CHARS,
         );
@@ -300,6 +304,7 @@ mod tests {
         // A short recording is sent whole.
         let whole = lines_for(
             &self::transcript(&[(0, "짧은 녹음입니다.")]),
+            &[],
             "무엇",
             BUDGET_CHARS,
         );
