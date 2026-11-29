@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use super::store::Gap;
-use super::transcript::{clock, Transcript};
+use super::transcript::{clock, Segment, Transcript};
 
 /// The most places one claim's lines are taken from.
 pub const CLAIM_PLACES: usize = 4;
@@ -76,7 +76,7 @@ impl Judgement {
 /// The lines of `transcript` around `places` (start times of segments), as
 /// the checker reads them; overlapping stretches are shown once. `gaps`:
 /// where the microphone was away.
-pub fn lines_around(transcript: &Transcript, _gaps: &[Gap], places: &[u64]) -> String {
+pub fn lines_around(transcript: &Transcript, gaps: &[Gap], places: &[u64]) -> String {
     let segments = &transcript.segments;
     if segments.is_empty() {
         return String::new();
@@ -109,16 +109,44 @@ pub fn lines_around(transcript: &Transcript, _gaps: &[Gap], places: &[u64]) -> S
         if n > 0 {
             out.push_str("…\n");
         }
-        for segment in &segments[*first..=*last] {
-            out.push_str(&format!(
-                "[{}] {}: {}\n",
-                clock(segment.start_ms),
-                transcript.speaker_name(segment.speaker),
-                segment.text
-            ));
-        }
+        push_lines(&mut out, transcript, &segments[*first..=*last], gaps);
     }
     out
+}
+
+/// The line the model reads where the microphone was away, as the
+/// transcript windows carry it.
+pub fn gap_line(gap: &Gap) -> String {
+    format!(
+        "[마이크 끊김 {} {}: 이 사이의 말은 녹음에 없습니다]",
+        clock(gap.at_ms),
+        gap.note()
+    )
+}
+
+/// `segments` as the checker reads them, one per line (`[00:12:04] 이름:
+/// 말`), with [`gap_line`] between two of them wherever the microphone was
+/// away: the words on either side are not one sentence.
+pub fn push_lines(out: &mut String, transcript: &Transcript, segments: &[Segment], gaps: &[Gap]) {
+    let mut previous: Option<u64> = None;
+    for segment in segments {
+        if let Some(from) = previous {
+            for gap in gaps
+                .iter()
+                .filter(|gap| from < gap.at_ms && gap.at_ms <= segment.start_ms)
+            {
+                out.push_str(&gap_line(gap));
+                out.push('\n');
+            }
+        }
+        out.push_str(&format!(
+            "[{}] {}: {}\n",
+            clock(segment.start_ms),
+            transcript.speaker_name(segment.speaker),
+            segment.text
+        ));
+        previous = Some(segment.start_ms);
+    }
 }
 
 /// Groups claims into requests, in order: at most `BATCH_CLAIMS` claims and

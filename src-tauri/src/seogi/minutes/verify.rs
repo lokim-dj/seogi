@@ -233,7 +233,7 @@ pub(super) fn verify_block(
     entry: &Entry,
     index: &Index<'_>,
     transcript: &Transcript,
-    _gaps: &[crate::seogi::store::Gap],
+    gaps: &[crate::seogi::store::Gap],
 ) -> String {
     let mut block = format!("주장: {}", entry.text);
     if !entry.owner.is_empty() {
@@ -251,14 +251,7 @@ pub(super) fn verify_block(
             .unwrap_or(0);
         let first = at.saturating_sub(2);
         let last = (at + 3).min(index.segments.len() - 1);
-        for segment in &index.segments[first..=last] {
-            block.push_str(&format!(
-                "[{}] {}: {}\n",
-                clock(segment.start_ms),
-                transcript.speaker_name(segment.speaker),
-                segment.text
-            ));
-        }
+        claims::push_lines(&mut block, transcript, &index.segments[first..=last], gaps);
     }
     block
 }

@@ -217,16 +217,10 @@ pub(super) fn windows(
     }));
     // Where the microphone was away: the talk on either side of it is not
     // continuous, and nothing was heard in between.
-    marks.extend(gaps.iter().map(|gap| {
-        (
-            gap.at_ms,
-            format!(
-                "[마이크 끊김 {} {}: 이 사이의 말은 녹음에 없습니다]",
-                clock(gap.at_ms),
-                gap.note()
-            ),
-        )
-    }));
+    marks.extend(
+        gaps.iter()
+            .map(|gap| (gap.at_ms, crate::seogi::claims::gap_line(gap))),
+    );
     marks.sort_by_key(|(ms, _)| *ms);
     let mut marks = marks.into_iter().peekable();
 
