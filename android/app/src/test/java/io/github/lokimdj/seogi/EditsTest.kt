@@ -78,11 +78,15 @@ class EditsTest {
         val text = mutableMapOf<String, String>()
         val files = mutableListOf<DriveItem>()
         var writes = 0
+        var offline = false
         override fun ensureFolder(token: String) = "ROOT"
         override fun folderUsable(token: String, folderId: String) = true
         override fun folders(token: String, root: String) = listOf(DriveFolder("F", "회의", "m"))
         override fun filesIn(token: String, parents: List<String>) = files.toList()
-        override fun readText(token: String, fileId: String) = text.getValue(fileId)
+        override fun readText(token: String, fileId: String): String {
+            if (offline) throw java.io.IOException("offline")
+            return text.getValue(fileId)
+        }
         override fun download(token: String, fileId: String, to: File, onProgress: (Long, Long) -> Unit) = Unit
         override fun writeJson(token: String, folderId: String, name: String, text: String): String {
             writes++
@@ -155,10 +159,76 @@ class EditsTest {
         r.files += DriveItem("J", "회의.json", "F", 1, null, 1, null)
         val lib = library(r)
         lib.refresh()
+        r.text["OLD"] = EditsFile.phone("m", emptyList())
         r.files += DriveItem("OLD", "고친것-폰.json", "F", 1, null, 1, null)
         lib.edit("m", "done:t1", JsonPrimitive(true), nowMs = 1)
         lib.pushEdits()
         assertTrue(r.text["OLD"]!!.contains("done:t1"))
         assertFalse(r.text.containsKey("P"))
+    }
+
+    /** Issue #166: two phones' changes, each key's later one kept; at the same moment, this phone's. */
+    @Test fun bothPhonesChangesAreKept() {
+        val all = Edits.union(
+            theirs = mapOf("done:a" to e("done:a", true, 300), "line:0" to e("line:0", "가", 100), "speaker:1" to e("speaker:1", "갑", 5)),
+            mine = mapOf("done:a" to e("done:a", false, 200), "line:0" to e("line:0", "나", 150), "line:9" to e("line:9", "다", 1)),
+        )
+        assertEquals(setOf("done:a", "line:0", "speaker:1", "line:9"), all.keys)
+        assertEquals(JsonPrimitive(true), all["done:a"]!!.value)
+        assertEquals(JsonPrimitive("나"), all["line:0"]!!.value)
+        val tie = Edits.union(mapOf("done:a" to e("done:a", true, 7)), mapOf("done:a" to e("done:a", false, 7)))
+        assertEquals(JsonPrimitive(false), tie["done:a"]!!.value)
+    }
+
+    /** Issue #166: a new phone adds to what another phone left in Drive, and does not wipe it. */
+    @Test fun aNewPhoneKeepsWhatAnotherPhoneLeft() = runBlocking {
+        val r = Reader()
+        r.text["J"] = """{"id":"m","tasks":[{"id":"t1","text":"보내기"}],"lines":[{"start_ms":0,"text":"안녕"}]}"""
+        r.files += DriveItem("J", "회의.json", "F", 1, null, 1, null)
+        r.text["OLD"] = EditsFile.phone(
+            "m",
+            listOf(e("done:t1", false, 50), e("line:0", "안녕하세요", 500), e("speaker:1", "갑", 60)),
+        )
+        r.files += DriveItem("OLD", "고친것-폰.json", "F", 1, null, 1, null)
+        val lib = library(r)
+        lib.refresh()
+
+        lib.edit("m", "done:t1", JsonPrimitive(true), nowMs = 100)
+        lib.edit("m", "line:0", JsonPrimitive("안녕히"), nowMs = 400)
+        assertEquals(MeetingLibrary.Outcome.DONE, lib.pushEdits())
+
+        val sent = EditsFile.parse(r.text["OLD"]!!)!!.byKey()
+        assertEquals(setOf("done:t1", "line:0", "speaker:1"), sent.keys)
+        assertEquals(JsonPrimitive(true), sent["done:t1"]!!.value)
+        assertEquals(JsonPrimitive("안녕하세요"), sent["line:0"]!!.value)
+        // Kept here as well, so the next send does not wipe it either.
+        val here = lib.phoneEdits("m")
+        assertFalse(here.pending)
+        assertEquals(JsonPrimitive("갑"), here.edits["speaker:1"]!!.value)
+
+        lib.edit("m", "done:t1", JsonPrimitive(false), nowMs = 600)
+        lib.pushEdits()
+        assertEquals(setOf("done:t1", "line:0", "speaker:1"), EditsFile.parse(r.text["OLD"]!!)!!.byKey().keys)
+    }
+
+    /** Issue #166: Drive's file cannot be read: it is not written over, and the change waits. */
+    @Test fun aFileThatCannotBeReadIsNotWrittenOver() = runBlocking {
+        val r = Reader()
+        r.text["J"] = """{"id":"m","tasks":[{"id":"t1","text":"보내기"}]}"""
+        r.files += DriveItem("J", "회의.json", "F", 1, null, 1, null)
+        val before = EditsFile.phone("m", listOf(e("speaker:1", "갑", 60)))
+        r.text["OLD"] = before
+        r.files += DriveItem("OLD", "고친것-폰.json", "F", 1, null, 1, null)
+        val lib = library(r)
+        lib.refresh()
+        lib.edit("m", "done:t1", JsonPrimitive(true), nowMs = 100)
+        r.offline = true
+        assertEquals(MeetingLibrary.Outcome.OFFLINE, lib.pushEdits())
+        assertEquals(before, r.text["OLD"])
+        assertEquals(0, r.writes)
+        assertTrue(lib.phoneEdits("m").pending)
+        r.offline = false
+        assertEquals(MeetingLibrary.Outcome.DONE, lib.pushEdits())
+        assertEquals(setOf("done:t1", "speaker:1"), EditsFile.parse(r.text["OLD"]!!)!!.byKey().keys)
     }
 }
