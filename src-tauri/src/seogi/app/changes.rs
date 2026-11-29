@@ -27,7 +27,8 @@ impl Secretary {
                 ways.to_ask(&chosen, &here, llm::LOCAL_OLLAMA)
             }
         };
-        super::ask::answer_with_first(&transcript, question, &asking, &keychain)
+        let gaps_ms: Vec<u64> = meeting.gaps.iter().map(|gap| gap.at_ms).collect();
+        super::ask::answer_with_first(&transcript, &gaps_ms, question, &asking, &keychain)
     }
 
     // ----- what the user tells the app --------------------------------------

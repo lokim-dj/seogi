@@ -43,7 +43,6 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.CommonStatusCodes
 import io.github.lokimdj.seogi.data.Edits
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.MeetingLibrary
@@ -91,7 +90,9 @@ import io.github.lokimdj.seogi.upload.DeleteWindow
 import io.github.lokimdj.seogi.upload.Deleter
 import io.github.lokimdj.seogi.upload.DriveApi
 import io.github.lokimdj.seogi.upload.GoogleAuth
+import io.github.lokimdj.seogi.upload.LoginFailure
 import io.github.lokimdj.seogi.upload.UploadQueue
+import io.github.lokimdj.seogi.upload.tryAgain
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
@@ -187,12 +188,13 @@ class MainActivity : ComponentActivity() {
 
     private fun loginErrorText(e: Exception): String {
         val code = (e as? ApiException)?.statusCode
-        return when (code) {
-            CommonStatusCodes.CANCELED -> getString(R.string.login_not_finished)
-            CommonStatusCodes.NETWORK_ERROR -> getString(R.string.login_offline)
-            CommonStatusCodes.DEVELOPER_ERROR -> getString(R.string.login_app_setup, code)
-            null -> getString(R.string.login_failed)
-            else -> getString(R.string.login_failed_code, getString(R.string.login_failed), code)
+        return when (LoginFailure.of(code)) {
+            LoginFailure.NOT_FINISHED -> getString(R.string.login_not_finished)
+            LoginFailure.OFFLINE -> getString(R.string.login_offline)
+            LoginFailure.APP_SETUP -> getString(R.string.login_app_setup, code)
+            // Not guessed at (#188): try again, with Google's code when there is one.
+            LoginFailure.UNKNOWN ->
+                if (code == null) getString(R.string.login_failed) else getString(R.string.login_failed_code, getString(R.string.login_failed), code)
         }
     }
 
@@ -238,7 +240,7 @@ class MainActivity : ComponentActivity() {
                 login()
                 return@launch
             }
-            app.store.update(r.id) { it.copy(upload = UploadState.WAITING, error = null) }
+            app.store.tryAgain(r)
             UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.APPEND)
         }
     }
@@ -433,6 +435,7 @@ class MainActivity : ComponentActivity() {
         val saveProblem by app.saveProblem.collectAsState()
         val driveMeetings by app.meetings.all.collectAsState()
         val meetingsProblem by app.meetingsProblem.collectAsState()
+        val unsentEdits by app.meetings.unsent.collectAsState()
         val readingMeetings by app.readingMeetings.collectAsState()
         val editsChanged by app.meetings.editsChanged.collectAsState()
         val deletingMeetings by app.deletingMeetings.collectAsState()
@@ -536,6 +539,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Why the meetings could not be read again; the home and the list say it the same way.
+        val listProblem = when (meetingsProblem) {
+            MeetingLibrary.Outcome.OFFLINE -> stringResource(R.string.list_offline)
+            MeetingLibrary.Outcome.FAILED -> stringResource(R.string.list_failed)
+            MeetingLibrary.Outcome.NEED_LOGIN -> stringResource(R.string.list_need_login)
+            else -> null
+        }
+        fun readMeetingsAgain() {
+            if (meetingsProblem == MeetingLibrary.Outcome.NEED_LOGIN) login() else app.refreshMeetings(now = true)
+        }
+
         fun openMeeting(e: ListEntry) {
             openedFrom = if (screen == Screen.UPLOADS) Screen.UPLOADS else Screen.HOME
             openEntry = e.key
@@ -557,7 +571,7 @@ class MainActivity : ComponentActivity() {
 
         BackHandler(enabled = screen !in setOf(Screen.HOME, Screen.ONBOARDING)) {
             when (screen) {
-                Screen.LICENSES -> screen = Screen.SETTINGS
+                Screen.LICENSES, Screen.DICTATION -> screen = Screen.SETTINGS
                 Screen.MEETING -> closeMeeting()
                 else -> screen = Screen.HOME
             }
@@ -587,7 +601,7 @@ class MainActivity : ComponentActivity() {
                 )
                 Screen.HOME -> HomeScreen(
                     rec = rec,
-                    event = CalendarPick.next(events, now),
+                    event = CalendarPick.home(events, now),
                     now = now,
                     recordings = recordings,
                     entries = entries,
@@ -606,7 +620,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onDictation = { screen = Screen.DICTATION },
                     onSettings = { screen = Screen.SETTINGS },
                     onUploads = { screen = Screen.UPLOADS },
                     onRetry = ::retry,
@@ -619,6 +632,9 @@ class MainActivity : ComponentActivity() {
                     onFixA11y = ::openAccessibilitySettings,
                     reading = readingMeetings,
                     onPull = { app.refreshMeetings(now = true, pull = true) },
+                    // A pull on the home that failed says why here too, not only in the list (#186).
+                    listProblem = listProblem,
+                    onRefresh = { readMeetingsAgain() },
                 )
                 Screen.RECORDING -> RecordingScreen(
                     rec = rec,
@@ -643,15 +659,8 @@ class MainActivity : ComponentActivity() {
                     onDelete = { deleteTarget = it },
                     onOpen = ::openMeeting,
                     onDeleteMeeting = { deleteMeetingTarget = it },
-                    listProblem = when (meetingsProblem) {
-                        MeetingLibrary.Outcome.OFFLINE -> stringResource(R.string.list_offline)
-                        MeetingLibrary.Outcome.FAILED -> stringResource(R.string.list_failed)
-                        MeetingLibrary.Outcome.NEED_LOGIN -> stringResource(R.string.list_need_login)
-                        else -> null
-                    },
-                    onRefresh = {
-                        if (meetingsProblem == MeetingLibrary.Outcome.NEED_LOGIN) login() else app.refreshMeetings(now = true)
-                    },
+                    listProblem = listProblem,
+                    onRefresh = { readMeetingsAgain() },
                     reading = readingMeetings,
                     onPull = { app.refreshMeetings(now = true, pull = true) },
                 )
@@ -673,6 +682,7 @@ class MainActivity : ComponentActivity() {
                             fromPhone = m.origin == "phone",
                             doc = view?.first,
                             others = view?.second.orEmpty(),
+                            unsent = m.id in unsentEdits,
                             onTick = { task, done -> app.editMeeting(m.id, Edits.doneKey(task), JsonPrimitive(done)) },
                             onFixLine = { ms, text -> app.editMeeting(m.id, Edits.lineKey(ms), JsonPrimitive(text)) },
                             onNameSpeaker = { sp, name -> app.editMeeting(m.id, Edits.speakerKey(sp), JsonPrimitive(name)) },
@@ -720,7 +730,8 @@ class MainActivity : ComponentActivity() {
                     download = download,
                     metered = metered(),
                     shortOfSpaceMb = shortOfSpaceMb(),
-                    onBack = { screen = Screen.HOME },
+                    // Reached only from settings, so back goes there.
+                    onBack = { screen = Screen.SETTINGS },
                     onMic = {
                         askDictationPerms.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
                     },

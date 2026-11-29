@@ -5,6 +5,7 @@
 
 import type { Naming } from "@/bindings";
 import { sampleLines, sharedName, type SpokenLine } from "./speakers";
+import { particle, withParticle } from "@/lib/particles";
 
 /** How many of a speaker's lines are asked about, at most. */
 export const ASK_LINES = 5;
@@ -188,51 +189,18 @@ export function namingSteps<T extends { start_ms: number; end_ms: number }>(
   return v.kind === "decide" ? [...lines, { name: v.name, line: null }] : lines;
 }
 
-/** Whether a Korean word ends in a final consonant (and which: 8 is ㄹ);
- *  null when it does not end in Hangul or a digit (an English name). */
-function finalOf(word: string): number | null {
-  const last = word.trim().slice(-1);
-  // Digits as read in Korean: 0 영, 1 일, 3 삼, 6 육, 7 칠, 8 팔.
-  const digits: Record<string, number> = {
-    "0": 21,
-    "1": 8,
-    "3": 16,
-    "6": 1,
-    "7": 8,
-    "8": 8,
-  };
-  if (/[0-9]/.test(last)) return digits[last] ?? 0;
-  const code = last.charCodeAt(0) - 0xac00;
-  return code < 0 || code > 11171 ? null : code % 28;
-}
+/** A name with 로/으로 ("레이로", "회장님으로", "Alex로"). */
+export const withRo = (name: string) => withParticle(name, "으로");
 
-/** A name with 로/으로 ("레이로", "회장님으로"; "Alex(으)로"). */
-export function withRo(name: string): string {
-  const f = finalOf(name);
-  if (f === null) return `${name}(으)로`;
-  return `${name}${f === 0 || f === 8 ? "로" : "으로"}`;
-}
+/** A name with 는/은 ("레이는", "회장님은"). */
+export const withTopic = (name: string) => withParticle(name, "은는");
 
-/** A name with 는/은 ("레이는", "회장님은"; "Alex(은)는"). */
-export function withTopic(name: string): string {
-  const f = finalOf(name);
-  if (f === null) return `${name}(은)는`;
-  return `${name}${f === 0 ? "는" : "은"}`;
-}
+/** A name with 예요/이에요 ("레이예요", "회장님이에요"). */
+export const withIs = (name: string) => withParticle(name, "이에요");
 
-/** A name with 예요/이에요 ("레이예요", "회장님이에요"; "Alex(이)에요"). */
-export function withIs(name: string): string {
-  const f = finalOf(name);
-  if (f === null) return `${name}(이)에요`;
-  return `${name}${f === 0 ? "예요" : "이에요"}`;
-}
-
-/** A name in quotes with 와/과 ("'레이'와", "'회장님'과"; "'Alex'(와)과"). */
-export function quotedWithWa(name: string): string {
-  const f = finalOf(name);
-  const particle = f === null ? "(와)과" : f === 0 ? "와" : "과";
-  return `'${name}'${particle}`;
-}
+/** A name in quotes with 와/과 ("'레이'와", "'회장님'과"). */
+export const quotedWithWa = (name: string) =>
+  `'${name}'${particle(name, "와과")}`;
 
 /**
  * The other speaker that speaker `id` becomes one with when named `name`

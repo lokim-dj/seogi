@@ -72,6 +72,7 @@ class SeogiApp : Application() {
                     get() = settings.driveFolderId
                     set(v) { settings.driveFolderId = v }
             },
+            known = { store.all.value.flatMap { listOfNotNull(it.driveFileId, it.sidecarFileId) }.toSet() },
         )
     }
 

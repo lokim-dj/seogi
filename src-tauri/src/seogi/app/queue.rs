@@ -3,6 +3,16 @@
 
 use super::*;
 
+impl Slot {
+    /// Whether the queue may take this meeting up now: waiting its turn,
+    /// not set aside, and any wait before trying again over.
+    pub(super) fn due(&self, now: i64) -> bool {
+        matches!(self.summary.status, Status::Queued | Status::Transcribed)
+            && !self.parked
+            && self.retry_at_ms <= now
+    }
+}
+
 impl Secretary {
     // ----- restarting -------------------------------------------------------
 
@@ -106,15 +116,18 @@ impl Secretary {
 
     /// The meeting to work on next: recordings waiting to be transcribed
     /// first, in the order they arrived, then minutes waiting to be retried.
+    /// None while the app restarts for a new version, so no job starts
+    /// only to be cut off; looked at under the meetings' lock, the one the
+    /// restart is agreed under.
     fn next_job(&self) -> Option<String> {
         let now = now_ms();
-        lock(&self.slots)
+        let slots = lock(&self.slots);
+        if self.restart_gate.held() {
+            return None;
+        }
+        slots
             .iter()
-            .filter(|(_, slot)| {
-                matches!(slot.summary.status, Status::Queued | Status::Transcribed)
-                    && !slot.parked
-                    && slot.retry_at_ms <= now
-            })
+            .filter(|(_, slot)| slot.due(now))
             .min_by_key(|(_, slot)| (slot.summary.status != Status::Queued, slot.queued_at_ms))
             .map(|(id, _)| id.clone())
     }
@@ -189,9 +202,7 @@ impl Secretary {
                 Err(trouble) => return self.set_back(&mut meeting, &folder, trouble),
             }
             // The start time may be known better now; the folder is named by it.
-            folder = self
-                .library()
-                .retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
+            folder = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
             meeting.status = Status::Transcribed;
             meeting.stage.clear();
             meeting.retry_at_ms = 0;
@@ -220,17 +231,20 @@ impl Secretary {
             return Ok(());
         }
 
-        if meeting.minutes.is_empty() {
+        // Minutes asked for again replace the old ones only once written.
+        let rewriting = !meeting.minutes.is_empty() && meeting.rewrite_minutes;
+        if meeting.wants_minutes() {
             let to_try = self.ways_to_write();
             if to_try.is_empty() {
                 return self.wait_for_a_way(&mut meeting, &folder);
             }
             let minutes_started = Instant::now();
-            meeting.status = Status::Working;
-            meeting.stage = "writing_minutes".to_string();
-            meeting.percent = 80;
-            meeting.minutes_attempts += 1;
-            self.save(&meeting, &folder)?;
+            self.save_queue_fields(&mut meeting, &folder, |meeting| {
+                meeting.status = Status::Working;
+                meeting.stage = "writing_minutes".to_string();
+                meeting.percent = 80;
+                meeting.minutes_attempts += 1;
+            })?;
 
             match self.write_minutes(&mut meeting, &to_try, &cancel) {
                 Ok(true) => {}
@@ -246,23 +260,15 @@ impl Secretary {
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
-                    meeting.status = Status::Transcribed;
-                    meeting.stage.clear();
-                    meeting.error = trouble.code.to_string();
-                    meeting.error_detail = trouble.detail;
-                    let give_up =
-                        !trouble.retry || meeting.minutes_attempts >= MAX_MINUTES_ATTEMPTS;
-                    meeting.retry_at_ms = if give_up {
-                        0
-                    } else {
-                        now_ms() + backoff_ms(meeting.minutes_attempts)
-                    };
+                    let after = minutes_failed(&mut meeting, trouble, now_ms());
                     self.save(&meeting, &folder)?;
-                    if give_up {
+                    if after.parked {
                         if let Some(slot) = lock(&self.slots).get_mut(&meeting.id) {
                             slot.parked = true;
                         }
-                        self.notify(
+                    }
+                    match after.notice {
+                        Some(MinutesNotice::WaitingOutLimit) => self.notify(
                             say(
                                 &self.app,
                                 "회의록을 아직 쓰지 못했습니다",
@@ -270,10 +276,23 @@ impl Secretary {
                             ),
                             say(
                                 &self.app,
-                                "받아쓴 글은 저장했습니다. 회의록을 쓰는 모델에 연결되면 다시 씁니다.",
-                                "The transcript is saved. Minutes will be written once the model can be reached.",
+                                "받아쓴 글은 저장했습니다. AI 구독의 사용 한도가 풀리면 다시 씁니다.",
+                                "The transcript is saved. Minutes will be written once the plan's usage limit lifts.",
                             ),
-                        );
+                        ),
+                        Some(MinutesNotice::Stopped) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 쓰지 못했습니다",
+                                "The minutes could not be written",
+                            ),
+                            say(
+                                &self.app,
+                                "여러 번 해 봤지만 쓰지 못했습니다. 받아쓴 글은 저장했습니다. 회의록의 ··· 에서 회의록 다시 쓰기를 눌러 주세요.",
+                                "Tried several times without success. The transcript is saved. Open the minutes and choose Write the minutes again.",
+                            ),
+                        ),
+                        None => {}
                     }
                     return Ok(());
                 }
@@ -282,9 +301,7 @@ impl Secretary {
             meeting.total_ms += meeting.minutes_ms;
         }
 
-        folder = self
-            .library()
-            .retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
+        folder = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
         meeting.status = Status::Done;
         meeting.stage.clear();
         meeting.percent = 100;
@@ -292,6 +309,11 @@ impl Secretary {
         meeting.error_detail.clear();
         meeting.retry_at_ms = 0;
         self.save(&meeting, &folder)?;
+        if rewriting {
+            // New minutes, new tasks: changes made to the old ones, here and
+            // on the phone, are set aside now that the old ones are gone.
+            self.uploads.reset_edits(&meeting.id, now_ms());
+        }
         self.write_evidence(&meeting, &folder);
         self.leave_minutes_beside_source(&meeting, &folder);
 
@@ -451,6 +473,7 @@ impl Secretary {
         }
         mentions.extend(meeting.terms.iter().cloned());
 
+        let gaps_ms: Vec<u64> = meeting.gaps.iter().map(|gap| gap.at_ms).collect();
         let monitor = JobMonitor {
             secretary: self,
             id: &meeting.id,
@@ -464,6 +487,7 @@ impl Secretary {
                 mentions: &mentions,
                 diarize: config.diarize,
                 model_id: Some(model),
+                gaps_ms: &gaps_ms,
             };
             pipeline::transcribe(&self.app, &request, &monitor)
         });
@@ -497,6 +521,25 @@ impl Secretary {
         to_try
     }
 
+    /// Saves what the queue changes of a meeting the user may be changing
+    /// meanwhile: old minutes stay open to ticks while new ones wait to be
+    /// written (#157). The meeting is read again under the lock the user's
+    /// changes take, and `mark` sets only the queue's own fields on it, so
+    /// a tick made since [`process`](Self::process) read the meeting is
+    /// kept and later carried to the new minutes. The lock is held only
+    /// for the read and the save, never while a model works.
+    fn save_queue_fields(
+        &self,
+        meeting: &mut Meeting,
+        folder: &Path,
+        mark: impl FnOnce(&mut Meeting),
+    ) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        *meeting = Library::read(folder)?;
+        mark(meeting);
+        self.save(meeting, folder)
+    }
+
     /// Minutes that nothing on this computer can write: no key, no
     /// signed-in plan, no model here. They wait without using up their tries
     /// and are written as soon as a way appears; the user hears of it once.
@@ -509,15 +552,17 @@ impl Secretary {
                 self.config().summary.label()
             );
         }
-        meeting.status = Status::Transcribed;
-        meeting.stage.clear();
-        meeting.error = "summary_unavailable".to_string();
-        meeting.error_detail = format!(
+        let detail = format!(
             "{} cannot be used, and no other way to write minutes is ready",
             self.config().summary.label()
         );
-        meeting.retry_at_ms = now_ms() + LOOK_FOR_A_WAY_MS;
-        self.save(meeting, folder)?;
+        self.save_queue_fields(meeting, folder, |meeting| {
+            meeting.status = Status::Transcribed;
+            meeting.stage.clear();
+            meeting.error = "summary_unavailable".to_string();
+            meeting.error_detail = detail;
+            meeting.retry_at_ms = now_ms() + LOOK_FOR_A_WAY_MS;
+        })?;
         if first_time {
             self.notify(
                 say(
@@ -537,7 +582,8 @@ impl Secretary {
 
     /// Minutes waiting for another try are tried now: a way to write them
     /// may have appeared (a sign-in, a key, other settings). Only within
-    /// their tries: minutes that used them all up still wait for the user.
+    /// their tries: minutes that used them all up and stopped still wait for
+    /// the user; those waiting out a plan's limit are tried now too.
     pub fn minutes_may_go(&self) {
         let mut any = false;
         for slot in lock(&self.slots).values_mut() {
@@ -578,14 +624,18 @@ impl Secretary {
                 }
                 Err(e) => {
                     let code = llm::trouble_code(&format!("{e:#}"));
-                    return Err(Trouble::new(code, e, true));
+                    let mut trouble = Trouble::new(code, e, true);
+                    trouble.waits_out = llm::waits_out_limit(&to_try[..=index]);
+                    return Err(trouble);
                 }
                 Ok(written) => return Ok(written),
             }
         }
         let e = last.unwrap_or_else(|| anyhow!("there is no way to write minutes"));
         let code = llm::trouble_code(&format!("{e:#}"));
-        Err(Trouble::new(code, e, true))
+        let mut trouble = Trouble::new(code, e, true);
+        trouble.waits_out = llm::waits_out_limit(to_try);
+        Err(trouble)
     }
 
     fn write_minutes_with(
@@ -623,6 +673,7 @@ impl Secretary {
         };
         let input = minutes::Input {
             transcript: &transcript,
+            gaps: &meeting.gaps,
             templates: &all_templates,
             template_id: (!meeting.template_id.is_empty()).then_some(meeting.template_id.as_str()),
             marks_ms: &meeting.marks_ms,
@@ -652,7 +703,7 @@ impl Secretary {
                 }
                 let mut minutes = output.minutes;
                 minutes.give_ids();
-                meeting.minutes = vec![minutes];
+                meeting.take_minutes(minutes);
                 Ok(true)
             }
             Ok(None) => Ok(false),

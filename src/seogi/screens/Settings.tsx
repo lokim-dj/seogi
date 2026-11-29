@@ -21,11 +21,13 @@ import {
   type Config,
   type LoginItem,
   type MacCalendar,
+  type ShortcutKind,
   type Microphone,
   type SignIns,
   type SummaryTry,
 } from "@/bindings";
 import { BackIcon, RightIcon } from "../components/icons";
+import DownloadKey from "../components/DownloadKey";
 import DictationSettings from "./DictationSettings";
 import Permissions from "../components/Permissions";
 import PhoneRow from "../components/PhoneRow";
@@ -41,6 +43,7 @@ import {
   shortModel,
 } from "../lib/format";
 import { gigabytes, minutesToDownload, speechAbout } from "../lib/speech";
+import { keyChoices, MEETING_KEYS, sameKeys } from "../lib/keys";
 import SpeechDownload from "../components/SpeechDownload";
 import {
   KEY_OWNERS,
@@ -109,6 +112,8 @@ export default function Settings() {
   const [macUnreadable, setMacUnreadable] = useState(false);
   const [asking, setAsking] = useState(false);
   const [microphones, setMicrophones] = useState<Microphone[]>([]);
+  // The meeting shortcuts whose saved key the system does not hold.
+  const [keysNotWorking, setKeysNotWorking] = useState<ShortcutKind[]>([]);
   // Whether Seogi opens when the user logs in: what the setting wants, and
   // what the system has (it may be switched off in System Settings). Null
   // until read.
@@ -131,6 +136,7 @@ export default function Settings() {
     void commands.seogiMicrophones().then((result) => {
       if (result.status === "ok") setMicrophones(result.data);
     });
+    void commands.seogiShortcutsNotWorking().then(setKeysNotWorking);
   }, []);
 
   useEffect(() => {
@@ -242,8 +248,39 @@ export default function Settings() {
   };
 
   const save = async (next: Config) => {
-    const error = await saveConfig(next);
+    const error = await saveConfig(config, next);
     setNote(error ? t("failed", { reason: error }) : t("settings.saved"));
+  };
+
+  /** What a shortcut is used for, as the settings name it. */
+  const shortcutUse = (by: string) =>
+    by === "record"
+      ? t("settings.recordKey")
+      : by === "mark"
+        ? t("settings.markKey")
+        : t("dictation.title");
+
+  // A shortcut is registered by the app the moment it is picked; one the
+  // system will not take is said at once and the key before stays.
+  const setShortcut = async (kind: ShortcutKind, keys: string) => {
+    const result = await commands.seogiSetShortcut(kind, keys);
+    setKeysNotWorking(await commands.seogiShortcutsNotWorking());
+    if (result.status === "error") {
+      const [code, by] = result.error.split(":");
+      setNote(
+        code === "shortcut_refused"
+          ? t("settings.shortcutRefused")
+          : code === "shortcut_taken"
+            ? t("settings.shortcutTaken", { by: shortcutUse(by ?? "") })
+            : t("failed", { reason: result.error }),
+      );
+      return;
+    }
+    const field = kind === "record" ? "record_shortcut" : "mark_shortcut";
+    useSeogi.setState((s) =>
+      s.config ? { config: { ...s.config, [field]: keys } } : {},
+    );
+    setNote(t("settings.saved"));
   };
 
   const chooseMode = (next: Mode) => {
@@ -320,7 +357,7 @@ export default function Settings() {
     const address = result.data.address || source;
     setNewUrl("");
     if (config.calendar_urls.includes(address)) return;
-    const error = await saveConfig({
+    const error = await saveConfig(config, {
       ...config,
       calendar_urls: [...config.calendar_urls, address],
     });
@@ -347,7 +384,10 @@ export default function Settings() {
     const chosen = on
       ? [...config.mac_calendars.filter((other) => other !== id), id]
       : config.mac_calendars.filter((other) => other !== id);
-    const error = await saveConfig({ ...config, mac_calendars: chosen });
+    const error = await saveConfig(config, {
+      ...config,
+      mac_calendars: chosen,
+    });
     if (error) {
       setNote(t("failed", { reason: error }));
       return;
@@ -476,6 +516,73 @@ export default function Settings() {
           )?.aboutKey ?? "",
         )
       : t("settings.modelHint");
+
+  // The calendar's secret address, and the list of the ones connected. On
+  // the Mac it waits under "더 보기" behind the Calendar app; elsewhere it
+  // is the only way, so it sits right under the calendar row (#147).
+  const addressWay = (
+    <div className="full grid gap-1.5 text-[13.5px]">
+      {config.calendar_urls.map((address, index) => {
+        const line = calendarLine(index);
+        return (
+          <div key={address} className="flex items-start gap-3">
+            <span className="flex-1 min-w-0">
+              <span className={line.ok ? "" : "rt"}>{line.head}</span>
+              {line.body ? <span className="block t3">{line.body}</span> : null}
+            </span>
+            <button
+              type="button"
+              className="lnk"
+              onClick={() =>
+                void save({
+                  ...config,
+                  calendar_urls: config.calendar_urls.filter(
+                    (other) => other !== address,
+                  ),
+                })
+              }
+            >
+              {t("settings.remove")}
+            </button>
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-2.5">
+        <input
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          value={newUrl}
+          onChange={(event) => {
+            setNewUrl(event.target.value);
+            setCalendarTrouble("");
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void addCalendar();
+          }}
+          aria-label={t("onboarding.calendarField")}
+          placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
+          className="ul flex-1 w-auto"
+        />
+        <button
+          type="button"
+          className="btn"
+          disabled={!newUrl.trim() || connecting}
+          onClick={() => void addCalendar()}
+        >
+          {connecting
+            ? t("settings.calendarChecking")
+            : t("settings.calendarConnect")}
+        </button>
+      </div>
+      {calendarTrouble ? (
+        <p role="alert" className="m-0 rt">
+          {calendarTrouble}
+        </p>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="min-h-full pb-20">
@@ -761,17 +868,12 @@ export default function Settings() {
                     {mode === "local" &&
                     readiness?.ollama_running &&
                     !readiness.summary_ready ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() =>
-                          void commands
-                            .seogiPullSummaryModel()
-                            .then(() => refreshSetup())
-                        }
-                      >
-                        {t("onboarding.need.pull")}
-                      </button>
+                      <DownloadKey
+                        name="summary"
+                        label={t("onboarding.need.pull")}
+                        run={commands.seogiPullSummaryModel}
+                        onDone={() => void refreshSetup()}
+                      />
                     ) : null}
                   </div>
                 </div>
@@ -806,17 +908,12 @@ export default function Settings() {
                   </div>
                   <div className="v">
                     {readiness && !readiness.diarizer_ready ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() =>
-                          void commands
-                            .seogiDownloadDiarizer()
-                            .then(() => refreshSetup())
-                        }
-                      >
-                        {t("settings.download")}
-                      </button>
+                      <DownloadKey
+                        name="diarizer"
+                        label={t("settings.download")}
+                        run={commands.seogiDownloadDiarizer}
+                        onDone={() => void refreshSetup()}
+                      />
                     ) : null}
                     <input
                       type="checkbox"
@@ -959,35 +1056,67 @@ export default function Settings() {
                   ) : null}
                   {(
                     [
-                      ["record_shortcut", "settings.recordKey"],
-                      ["mark_shortcut", "settings.markKey"],
+                      ["record", "record_shortcut", "mark_shortcut"],
+                      ["mark", "mark_shortcut", "record_shortcut"],
                     ] as const
-                  ).map(([field, label]) => (
-                    <div key={field} className="srow">
-                      <div>
-                        <div className="l">{t(label)}</div>
-                        <div className="h">
-                          {keysLabel(config[field], mac)} ·{" "}
-                          {t("settings.shortcutHint")}
+                  ).map(([kind, field, other]) => {
+                    const label =
+                      kind === "record"
+                        ? "settings.recordKey"
+                        : "settings.markKey";
+                    const choices = keyChoices(
+                      MEETING_KEYS[kind],
+                      config[field],
+                    );
+                    return (
+                      <div key={field} className="srow">
+                        <div>
+                          <div className="l">{t(label)}</div>
+                          <div className="h">{t("settings.shortcutHint")}</div>
+                          {keysNotWorking.includes(kind) ? (
+                            <span className="block rt">
+                              {t("settings.shortcutNotWorking")}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="v">
+                          <select
+                            aria-label={t(label)}
+                            value={
+                              choices.find((k) => sameKeys(k, config[field])) ??
+                              ""
+                            }
+                            onChange={(event) =>
+                              void setShortcut(kind, event.target.value)
+                            }
+                            className="sel"
+                          >
+                            <option value="">
+                              {t("settings.shortcutNone")}
+                            </option>
+                            {choices.map((keys, index) => (
+                              <option key={keys} value={keys}>
+                                {keysLabel(keys, mac, {
+                                  left: t("keySides.left"),
+                                  right: t("keySides.right"),
+                                })}
+                                {index === 0
+                                  ? ` (${t("settings.shortcutDefault")})`
+                                  : ""}
+                                {sameKeys(keys, config[other])
+                                  ? ` — ${t("settings.shortcutTakenBy", {
+                                      by: shortcutUse(
+                                        kind === "record" ? "mark" : "record",
+                                      ),
+                                    })}`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </div>
-                      <div className="v">
-                        <input
-                          type="text"
-                          key={config[field]}
-                          defaultValue={config[field]}
-                          onBlur={(event) => {
-                            const value = event.target.value.trim();
-                            if (value !== config[field]) {
-                              void save({ ...config, [field]: value });
-                            }
-                          }}
-                          aria-label={t(label)}
-                          className="ul !w-[140px] text-right"
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </More>
               </>
             ) : null}
@@ -1117,9 +1246,16 @@ export default function Settings() {
                   <div>
                     <div className="l">{t("settings.calendar")}</div>
                     <div className="h">
-                      {mac
-                        ? t("settings.calendarHintMac")
-                        : t("settings.calendarHint")}
+                      {mac ? (
+                        <>
+                          {t("settings.calendarHintMac")}
+                          <span className="block">
+                            {t("settings.calendarAddressInMore")}
+                          </span>
+                        </>
+                      ) : (
+                        t("settings.calendarHint")
+                      )}
                     </div>
                   </div>
                   <div className="v">
@@ -1218,6 +1354,16 @@ export default function Settings() {
                     </div>
                   ) : null}
                 </div>
+                {!mac ? (
+                  <div className="srow !border-t-0">
+                    <div>
+                      <div className="l">{t("settings.calendarAddress")}</div>
+                      <div className="h">{t("onboarding.calendarHowText")}</div>
+                    </div>
+                    <div className="v" />
+                    {addressWay}
+                  </div>
+                ) : null}
                 <div className="srow">
                   <div>
                     <div className="l">{t("settings.remind")}</div>
@@ -1259,79 +1405,21 @@ export default function Settings() {
                   <MutedEvents uids={config.muted_events} />
                 ) : null}
                 <More>
-                  <div className="srow !border-t-0">
-                    <div>
-                      <div className="l">{t("settings.calendarAddress")}</div>
-                      <div className="h">{t("onboarding.calendarHowText")}</div>
-                    </div>
-                    <div className="v" />
-                    <div className="full grid gap-1.5 text-[13.5px]">
-                      {config.calendar_urls.map((address, index) => {
-                        const line = calendarLine(index);
-                        return (
-                          <div key={address} className="flex items-start gap-3">
-                            <span className="flex-1 min-w-0">
-                              <span className={line.ok ? "" : "rt"}>
-                                {line.head}
-                              </span>
-                              {line.body ? (
-                                <span className="block t3">{line.body}</span>
-                              ) : null}
-                            </span>
-                            <button
-                              type="button"
-                              className="lnk"
-                              onClick={() =>
-                                void save({
-                                  ...config,
-                                  calendar_urls: config.calendar_urls.filter(
-                                    (other) => other !== address,
-                                  ),
-                                })
-                              }
-                            >
-                              {t("settings.remove")}
-                            </button>
-                          </div>
-                        );
-                      })}
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="text"
-                          inputMode="url"
-                          autoComplete="off"
-                          spellCheck={false}
-                          value={newUrl}
-                          onChange={(event) => {
-                            setNewUrl(event.target.value);
-                            setCalendarTrouble("");
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") void addCalendar();
-                          }}
-                          aria-label={t("onboarding.calendarField")}
-                          placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
-                          className="ul flex-1 w-auto"
-                        />
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={!newUrl.trim() || connecting}
-                          onClick={() => void addCalendar()}
-                        >
-                          {connecting
-                            ? t("settings.calendarChecking")
-                            : t("settings.calendarConnect")}
-                        </button>
+                  {mac ? (
+                    <div className="srow !border-t-0">
+                      <div>
+                        <div className="l">
+                          {t("settings.calendarAddressOther")}
+                        </div>
+                        <div className="h">
+                          {t("onboarding.calendarHowText")}
+                        </div>
                       </div>
-                      {calendarTrouble ? (
-                        <p role="alert" className="m-0 rt">
-                          {calendarTrouble}
-                        </p>
-                      ) : null}
+                      <div className="v" />
+                      {addressWay}
                     </div>
-                  </div>
-                  <div className="srow">
+                  ) : null}
+                  <div className={mac ? "srow" : "srow !border-t-0"}>
                     <div>
                       <div className="l">{t("settings.rules")}</div>
                       <div className="h">{t("settings.rulesHint")}</div>

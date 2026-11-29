@@ -3,7 +3,9 @@ package io.github.lokimdj.seogi
 import io.github.lokimdj.seogi.record.CalendarEvent
 import io.github.lokimdj.seogi.record.CalendarPick
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CalendarPickTest {
@@ -37,5 +39,19 @@ class CalendarPickTest {
         val next = CalendarEvent("오후 회의", now + 90 * min, now + 120 * min)
         val after = CalendarEvent("저녁", now + 300 * min, now + 360 * min)
         assertEquals(next, CalendarPick.next(listOf(after, next), now))
+    }
+
+    /** #143: the home promises the event's name only when a recording started now would take it. */
+    @Test fun homePromisesTheNameOnlyWhenTheRecordingWouldTakeIt() {
+        val far = CalendarEvent("오후 회의", now + 30 * min, now + 90 * min)
+        val shown = CalendarPick.home(listOf(far), now)!!
+        assertEquals(far, shown.event)
+        assertFalse(shown.namesRecording)
+
+        val soon = CalendarEvent("상담", now + 5 * min, now + 60 * min)
+        assertTrue(CalendarPick.home(listOf(soon), now)!!.namesRecording)
+        // Ten minutes before, the far one starts naming recordings too.
+        assertTrue(CalendarPick.home(listOf(far), now + 20 * min)!!.namesRecording)
+        assertNull(CalendarPick.home(emptyList(), now))
     }
 }

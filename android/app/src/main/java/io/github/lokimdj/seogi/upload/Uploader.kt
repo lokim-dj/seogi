@@ -23,11 +23,41 @@ interface AudioSource : Closeable {
     fun read(offset: Long, buf: ByteArray, at: Int, length: Int): Int
 }
 
-/** An access token, or the user has to sign in again. */
+/** An access token, the user has to sign in (again), or Google could not be reached. */
 sealed interface TokenResult {
     data class Ok(val token: String) : TokenResult
     data object NeedLogin : TokenResult
+    /** No internet (or Google too slow) while asking for the token: try again later, quietly (#142). */
+    data object Offline : TokenResult
+
+    companion object {
+        /** Google's `CommonStatusCodes.NETWORK_ERROR` and `TIMEOUT`. */
+        private val OFFLINE_CODES = setOf(7, 15)
+
+        /** What a failed token request means, by Google's status code. */
+        fun afterError(statusCode: Int): TokenResult = if (statusCode in OFFLINE_CODES) Offline else NeedLogin
+    }
 }
+
+/**
+ * Whether a pass that ended needing a login says so with a notification:
+ * only to someone who signed in once (#142). Someone who skipped signing in
+ * has the home's "로그인" line, and the recordings wait on the phone.
+ */
+fun Uploader.Outcome.needsLoginNotice(everSignedIn: Boolean) = this == Uploader.Outcome.NEED_LOGIN && everSignedIn
+
+/**
+ * The user asked to try [r] again: it waits for the queue once more. A full
+ * Drive held up every recording, so all it held up wait again together.
+ */
+suspend fun RecordingStore.tryAgain(r: Recording) {
+    val again = if (r.error == UploadError.DRIVE_FULL) heldByFullDrive(this) else listOf(r.id)
+    again.forEach { id -> update(id) { it.copy(upload = UploadState.WAITING, error = null) } }
+}
+
+/** The recordings a full Drive stopped. */
+private fun heldByFullDrive(store: RecordingStore) =
+    store.all.value.filter { it.upload == UploadState.FAILED && it.error == UploadError.DRIVE_FULL }.map { it.id }
 
 /**
  * Uploads every recording that still needs it, oldest first, one at a time:
@@ -52,17 +82,26 @@ class Uploader(
     /** The user started deleting this recording while it was uploading. */
     private class Skipped : Exception()
 
+    /** The shared folder, decided as the computer does; the phone's own files known by id too. */
+    private val root = SharedRoot(drive, folder) {
+        store.all.value.flatMap { listOfNotNull(it.driveFileId, it.sidecarFileId) }.toSet()
+    }
+
     /** Remembers the Drive folder between runs. */
     interface FolderCache {
         var folderId: String?
     }
 
-    enum class Outcome { DONE, RETRY, NEED_LOGIN }
+    enum class Outcome { DONE, RETRY, NEED_LOGIN, DRIVE_FULL }
 
     /**
      * One pass over everything waiting, oldest first. A recording that fails
      * for a reason the queue handles itself does not hold up the ones after
      * it; the pass then ends with [Outcome.RETRY] so the queue comes back.
+     *
+     * A full Drive stops the pass: every recording waiting is marked as held
+     * up by it, and none is sent again until one goes through (a new
+     * recording after space was freed) or the user tries again.
      */
     suspend fun runAll(): Outcome {
         var outcome = Outcome.DONE
@@ -73,13 +112,38 @@ class Uploader(
                 .filter { it.needsUpload && it.id !in tried && !skip(it.id) }
                 .minByOrNull { it.startedAt } ?: break
             tried += next.id
+            val before = finished
             when (uploadOne(next)) {
-                Outcome.DONE -> Unit
+                Outcome.DONE -> if (finished > before) roomAgain()
                 Outcome.NEED_LOGIN -> return Outcome.NEED_LOGIN
                 Outcome.RETRY -> outcome = Outcome.RETRY
+                Outcome.DRIVE_FULL -> {
+                    holdForFullDrive()
+                    return Outcome.DRIVE_FULL
+                }
             }
         }
+        gatherLate()
         return outcome
+    }
+
+    /**
+     * An upload begun before the folders were sorted out finishes in the
+     * folder it began in. When there is a newer marked folder and something
+     * finished this run, the move is made once more, so it does not wait for
+     * the next run. Best effort: the next run makes it anyway.
+     */
+    private suspend fun gatherLate() {
+        val seen = checked ?: return
+        if (seen.others.isEmpty() || finished == 0) return
+        val token = (tokens() as? TokenResult.Ok)?.token ?: return
+        try {
+            io { root.resolve(token) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline or refused: the next run moves it.
+        }
     }
 
     private suspend fun uploadOne(start: Recording): Outcome {
@@ -99,6 +163,7 @@ class Uploader(
                         fail(id, UploadError.NEED_LOGIN)
                         return Outcome.NEED_LOGIN
                     }
+                    TokenResult.Offline -> return failRetry(id, UploadError.OFFLINE)
                 }
                 try {
                     store.update(id) { it.copy(upload = UploadState.UPLOADING, error = null) }
@@ -106,14 +171,19 @@ class Uploader(
                     return Outcome.DONE
                 } catch (e: DriveHttpException) {
                     when {
+                        e.driveFull -> {
+                            fail(id, UploadError.DRIVE_FULL)
+                            return Outcome.DRIVE_FULL
+                        }
                         e.code == 401 && !authRetried -> authRetried = true
                         e.code == 401 || (e.code == 403 && e.message.orEmpty().contains("insufficient", true)) -> {
                             fail(id, UploadError.NEED_LOGIN)
                             return Outcome.NEED_LOGIN
                         }
                         e.code == 404 && folder.folderId != null && !folderRetried -> {
-                            // The folder was deleted in Drive: make a new one, once.
+                            // The folder was deleted in Drive: find the shared one again (made when none), once.
                             folder.folderId = null
+                            checked = null
                             store.update(id) { it.copy(sidecarFileId = null, sessionUri = null) }
                             folderRetried = true
                         }
@@ -144,6 +214,14 @@ class Uploader(
 
     private suspend fun send(token: String, start: Recording, src: AudioSource) {
         val folderId = usableFolder(token)
+        // An upload Drive already finished (its answer lost) is done, wherever
+        // its files are now: the computer may have brought it in and moved
+        // them into a meeting's folder, where [leftBehind] cannot see them.
+        store.get(start.id)?.sessionUri?.let { open ->
+            val s = io { drive.status(token, open, src.size) }
+            if (s is UploadStatus.Complete) return done(start.id, s.fileId)
+        }
+        store.get(start.id)?.let { leftBehind(token, folderId, it) }
         val r = store.get(start.id) ?: return // re-read: a new folder clears old sessions
         if (skip(r.id)) throw Skipped()
         if (r.sidecarFileId == null) {
@@ -212,43 +290,79 @@ class Uploader(
         return keep.id
     }
 
+    /** Drive is full: everything waiting is held up by it, not sent only to be refused. */
+    private suspend fun holdForFullDrive() {
+        store.all.value.filter { it.needsUpload && !skip(it.id) }.forEach { r ->
+            store.update(r.id) { it.copy(upload = UploadState.FAILED, error = UploadError.DRIVE_FULL) }
+        }
+    }
+
+    /** An upload went through, so Drive has room: the ones a full Drive held up wait again. */
+    private suspend fun roomAgain() {
+        heldByFullDrive(store).forEach { id ->
+            store.update(id) { it.copy(upload = UploadState.WAITING, error = null) }
+        }
+    }
+
     private suspend fun backToWaiting(id: String) = withContext(NonCancellable) {
         store.update(id) { if (it.upload == UploadState.UPLOADING) it.copy(upload = UploadState.WAITING) else it }
     }
 
-    private var folderChecked: String? = null
+    /** The shared folder as found this run; asked of Drive once a run. */
+    private var checked: SharedRoot.Root? = null
+
+    /** Uploads finished this run. */
+    private var finished = 0
 
     /**
-     * The `서기 폰 녹음` folder to upload into, checked once a run: a saved
-     * folder the user trashed or deleted is replaced by a new one. Uploads
-     * that were half done in the old folder start over in the new one;
-     * finished uploads are left alone (the user removed them on purpose).
+     * The shared folder to upload into, found once a run the way the
+     * computer finds it: the oldest marked folder (issue #123). The phone's
+     * files in a newer marked folder are moved into it. When the saved
+     * folder was trashed or deleted, uploads half done in it start over in
+     * the shared one; finished uploads are left alone (the user removed them
+     * on purpose).
      */
     private suspend fun usableFolder(token: String): String {
-        val saved = folder.folderId
-        if (saved != null && saved == folderChecked) return saved
-        if (saved != null && io { drive.folderUsable(token, saved) }) {
-            folderChecked = saved
-            return saved
-        }
-        val made = io { drive.ensureFolder(token) }
-        folder.folderId = made
-        folderChecked = made
-        if (saved != null && saved != made) {
+        checked?.let { return it.id }
+        val found = io { root.resolve(token) }
+        checked = found
+        if (found.savedGone) {
             store.all.value.filter { it.upload != UploadState.UPLOADED }.forEach { r ->
                 store.update(r.id) { it.copy(sessionUri = null, sidecarFileId = null, progress = 0f) }
             }
         }
-        return made
+        return found.id
+    }
+
+    /**
+     * A JSON made earlier that is in neither the shared folder nor a newer
+     * marked one was left in a folder that went to the trash or was deleted
+     * (found by the meetings list before this run, so [usableFolder] did not
+     * see the change). Reusing it would leave the recording without its JSON
+     * where the computer looks, so the upload starts over in the shared
+     * folder: the open session is given up and the JSON made again (or a
+     * copy already there reused). A JSON in a newer marked folder that could
+     * not be moved is kept; the next move takes it with its recording.
+     */
+    private suspend fun leftBehind(token: String, root: String, r: Recording) {
+        val sidecarId = r.sidecarFileId ?: return
+        val name = Sidecar.fileName(r.fileName)
+        val folders = listOf(root) + checked?.others.orEmpty()
+        val there = folders.any { f -> io { drive.findByName(token, f, listOf(name)) }.any { it.id == sidecarId } }
+        if (there) return
+        r.sessionUri?.let { s -> runCatching { io { drive.cancelSession(s) } } }
+        store.update(r.id) { it.copy(sessionUri = null, sidecarFileId = null, progress = 0f) }
     }
 
     /** Network calls block; this lets a cancelled run stop at the next piece. */
     private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO) { block() }
 
-    private suspend fun done(id: String, fileId: String) =
+    private suspend fun done(id: String, fileId: String) {
+        finished++
         store.update(id) {
             it.copy(upload = UploadState.UPLOADED, progress = 1f, error = null, driveFileId = fileId, sessionUri = null, account = account)
         }
+    }
 
     private suspend fun fail(id: String, error: UploadError) =
         store.update(id) { it.copy(upload = UploadState.FAILED, error = error) }

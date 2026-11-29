@@ -8,13 +8,17 @@ import io.github.lokimdj.seogi.upload.AudioSource
 import io.github.lokimdj.seogi.upload.Drive
 import io.github.lokimdj.seogi.upload.DriveFile
 import io.github.lokimdj.seogi.upload.DriveHttpException
+import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.UploadStatus
+import io.github.lokimdj.seogi.upload.needsLoginNotice
+import io.github.lokimdj.seogi.upload.tryAgain
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -41,7 +45,16 @@ class UploaderTest {
         var usableChecks = 0
         val parents = mutableListOf<String>()
         override fun ensureFolder(token: String): String { folderCalls++; return "F$folderCalls".also { usable += it } }
-        override fun folderUsable(token: String, folderId: String): Boolean { usableChecks++; return folderId in usable }
+        override fun folderUsable(token: String, folderId: String): Boolean = folderId in usable
+        override fun markedFolders(token: String): List<String> { usableChecks++; return usable.toList() }
+        override fun filesIn(token: String, parents: List<String>) = files.values
+            .filter { (folder, f) -> folder in parents && f.id !in trashed }
+            .map { (folder, f) -> DriveItem(f.id, f.name, folder, null, null, null, f.recordingId) }
+        val moved = mutableListOf<String>()
+        override fun move(token: String, fileId: String, from: String, to: String) {
+            moved += fileId
+            files[fileId] = to to files.getValue(fileId).second
+        }
         /** Small files in Drive: id to (folder, file). */
         val files = linkedMapOf<String, Pair<String, DriveFile>>()
         val updated = mutableListOf<String>()
@@ -146,6 +159,28 @@ class UploaderTest {
         assertEquals(Uploader.Outcome.NEED_LOGIN, uploader(s, FakeDrive(), TokenResult.NeedLogin).runAll())
         assertEquals(UploadState.FAILED, s.get("a")!!.upload)
         assertEquals(UploadError.NEED_LOGIN, s.get("a")!!.error)
+    }
+
+    /** #142: no internet while asking Google for a token is not a lost login; the queue tries again. */
+    @Test fun noInternetForTheTokenIsRetriedNotALostLogin() = runTest {
+        val s = store().apply { upsert(recording("a")) }
+        assertEquals(Uploader.Outcome.RETRY, uploader(s, FakeDrive(), TokenResult.Offline).runAll())
+        assertEquals(UploadError.OFFLINE, s.get("a")!!.error)
+    }
+
+    /** #142: Google's network and timeout answers are "offline"; every other answer still asks for a login. */
+    @Test fun tokenErrorsAreSortedByWhatHappened() {
+        assertEquals(TokenResult.Offline, TokenResult.afterError(7)) // NETWORK_ERROR
+        assertEquals(TokenResult.Offline, TokenResult.afterError(15)) // TIMEOUT
+        assertEquals(TokenResult.NeedLogin, TokenResult.afterError(4)) // SIGN_IN_REQUIRED
+        assertEquals(TokenResult.NeedLogin, TokenResult.afterError(8)) // INTERNAL_ERROR
+    }
+
+    /** #142: someone who never signed in is not told their login "came off" after every recording. */
+    @Test fun aLoginNoticeOnlyForSomeoneWhoSignedIn() {
+        assertEquals(true, Uploader.Outcome.NEED_LOGIN.needsLoginNotice(everSignedIn = true))
+        assertEquals(false, Uploader.Outcome.NEED_LOGIN.needsLoginNotice(everSignedIn = false))
+        assertEquals(false, Uploader.Outcome.RETRY.needsLoginNotice(everSignedIn = true))
     }
 
     @Test fun oneExpiredTokenIsRetriedTwoAreALostLogin() = runTest {
@@ -353,5 +388,55 @@ class UploaderTest {
         uploader(s, d).runAll()
         assertEquals("a", d.files.getValue("J1").second.recordingId)
         assertEquals(listOf<String?>("a"), d.sessionRecordings)
+    }
+
+    /** A 403 from a Drive with no room left, as Drive words it. */
+    private fun fullDrive() = DriveHttpException(403, "storage quota", reason = "storageQuotaExceeded")
+
+    /** A full Drive is said so, and nothing more is sent until there is room or the user asks. */
+    @Test fun aFullDriveStopsTheQueueAndSaysSo() = runTest {
+        val s = store().apply {
+            upsert(recording("old", startedAt = 1))
+            upsert(recording("new", startedAt = 2))
+        }
+        val d = FakeDrive().apply { failAfterChunks = 0; chunkError = fullDrive() }
+        assertEquals(Uploader.Outcome.DRIVE_FULL, uploader(s, d).runAll())
+        assertEquals(1, d.sessions) // the newer one was not tried against a full Drive
+        for (id in listOf("old", "new")) {
+            assertEquals(UploadState.FAILED, s.get(id)!!.upload)
+            assertEquals(UploadError.DRIVE_FULL, s.get(id)!!.error)
+            assertFalse(s.get(id)!!.needsUpload)
+        }
+        // The next pass (a new recording, the system's retry) does not send them again.
+        val again = FakeDrive()
+        assertEquals(Uploader.Outcome.DONE, uploader(s, again).runAll())
+        assertEquals(0, again.sessions)
+    }
+
+    /** "지금 다시" on one recording held up by a full Drive lets them all try again. */
+    @Test fun tryingAgainAfterAFullDriveWakesEveryOneItHeldUp() = runTest {
+        val s = store().apply {
+            upsert(recording("a", startedAt = 1, upload = UploadState.FAILED, error = UploadError.DRIVE_FULL))
+            upsert(recording("b", startedAt = 2, upload = UploadState.FAILED, error = UploadError.DRIVE_FULL))
+            upsert(recording("c", startedAt = 3, upload = UploadState.FAILED, error = UploadError.MISSING_ON_PHONE))
+        }
+        s.tryAgain(s.get("a")!!)
+        assertEquals(UploadState.WAITING, s.get("a")!!.upload)
+        assertEquals(UploadState.WAITING, s.get("b")!!.upload)
+        assertEquals(UploadError.MISSING_ON_PHONE, s.get("c")!!.error)
+        // Any other recording tries again alone.
+        s.tryAgain(s.get("c")!!)
+        assertEquals(UploadState.WAITING, s.get("c")!!.upload)
+    }
+
+    /** Room again (a new recording went up): the ones a full Drive held up go too, in the same pass. */
+    @Test fun anUploadThatGoesThroughWakesTheOnesAFullDriveHeldUp() = runTest {
+        val s = store().apply {
+            upsert(recording("held", startedAt = 1, upload = UploadState.FAILED, error = UploadError.DRIVE_FULL))
+            upsert(recording("new", startedAt = 2))
+        }
+        assertEquals(Uploader.Outcome.DONE, uploader(s, FakeDrive()).runAll())
+        assertEquals(UploadState.UPLOADED, s.get("new")!!.upload)
+        assertEquals(UploadState.UPLOADED, s.get("held")!!.upload)
     }
 }

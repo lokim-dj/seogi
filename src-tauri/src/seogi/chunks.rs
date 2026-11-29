@@ -81,8 +81,34 @@ struct Run {
 
 /// Cuts `speech` (the stretches where someone talks, in order) into chunks,
 /// labelled from `turns`. `pcm` is only read to find the quietest place to
-/// cut speech that runs longer than a chunk may.
-pub fn plan(speech: &[Range<usize>], turns: &[Turn], pcm: &[f32], rules: &Rules) -> Vec<Chunk> {
+/// cut speech that runs longer than a chunk may. `cuts` are places in the
+/// recording where the talk is not continuous (the microphone was away).
+pub fn plan(
+    speech: &[Range<usize>],
+    turns: &[Turn],
+    pcm: &[f32],
+    rules: &Rules,
+    cuts: &[usize],
+) -> Vec<Chunk> {
+    let mut cuts = cuts.to_vec();
+    cuts.sort_unstable();
+    // Speech is cut at every cut first, so no run holds both sides of one.
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    for segment in speech {
+        let mut start = segment.start;
+        for &at in cuts
+            .iter()
+            .filter(|&&at| segment.start < at && at < segment.end)
+        {
+            pieces.push(start..at);
+            start = at;
+        }
+        pieces.push(start..segment.end);
+    }
+    let speech = &pieces;
+    // Whether a cut lies between two places of the recording.
+    let cut_between = |from: usize, to: usize| cuts.iter().any(|&at| from < at && at <= to);
+
     let mut sorted_turns = turns.to_vec();
     sorted_turns.sort_by_key(|turn| (turn.start, turn.speaker));
 
@@ -95,7 +121,7 @@ pub fn plan(speech: &[Range<usize>], turns: &[Turn], pcm: &[f32], rules: &Rules)
         }
         runs.extend(label_segment(segment, &sorted_turns, &mut first_live));
     }
-    fold_blips(&mut runs, rules.min_turn);
+    fold_blips(&mut runs, rules.min_turn, &cuts);
 
     // Group one speaker's runs across short pauses, up to the longest chunk.
     let mut chunks: Vec<Chunk> = Vec::new();
@@ -103,6 +129,7 @@ pub fn plan(speech: &[Range<usize>], turns: &[Turn], pcm: &[f32], rules: &Rules)
         if let Some(last) = chunks.last_mut() {
             let gap = run.range.start.saturating_sub(last.range.end);
             if last.speaker == run.speaker
+                && !cut_between(last.range.start, run.range.start)
                 && gap <= rules.join_gap
                 && run.range.end - last.range.start <= rules.max_chunk
             {
@@ -121,7 +148,7 @@ pub fn plan(speech: &[Range<usize>], turns: &[Turn], pcm: &[f32], rules: &Rules)
         split_long(chunk, pcm, rules, &mut cut);
     }
     cut.retain(|chunk| chunk.range.len() >= rules.min_chunk);
-    pad(&mut cut, rules.pad, pcm.len());
+    pad(&mut cut, rules.pad, pcm.len(), &cuts);
     cut
 }
 
@@ -199,17 +226,20 @@ fn label_segment(segment: &Range<usize>, turns: &[Turn], first_live: &mut usize)
 }
 
 /// Folds a brief change of speaker inside continuous speech into the speech
-/// around it, and joins the runs that then touch.
-fn fold_blips(runs: &mut Vec<Run>, min_turn: usize) {
+/// around it, and joins the runs that then touch. Runs that meet at a cut
+/// (sorted) do not touch: the talk is not continuous there.
+fn fold_blips(runs: &mut Vec<Run>, min_turn: usize, cuts: &[usize]) {
+    let meet = |end: usize, start: usize| end == start && cuts.binary_search(&end).is_err();
     let mut index = 0;
     while index < runs.len() {
         if runs[index].range.len() >= min_turn {
             index += 1;
             continue;
         }
-        let touches_previous = index > 0 && runs[index - 1].range.end == runs[index].range.start;
+        let touches_previous =
+            index > 0 && meet(runs[index - 1].range.end, runs[index].range.start);
         let touches_next =
-            index + 1 < runs.len() && runs[index + 1].range.start == runs[index].range.end;
+            index + 1 < runs.len() && meet(runs[index].range.end, runs[index + 1].range.start);
         let adopted = match (touches_previous, touches_next) {
             (true, true) => {
                 // The longer neighbour is the one being interrupted.
@@ -233,7 +263,7 @@ fn fold_blips(runs: &mut Vec<Run>, min_turn: usize) {
     let mut joined: Vec<Run> = Vec::with_capacity(runs.len());
     for run in runs.drain(..) {
         match joined.last_mut() {
-            Some(last) if last.speaker == run.speaker && last.range.end == run.range.start => {
+            Some(last) if last.speaker == run.speaker && meet(last.range.end, run.range.start) => {
                 last.range.end = run.range.end;
             }
             _ => joined.push(run),
@@ -283,14 +313,21 @@ fn quietest_point(pcm: &[f32], range: &Range<usize>) -> Option<usize> {
 }
 
 /// Widens each chunk into the silence around it, never into a neighbour.
-fn pad(chunks: &mut [Chunk], pad: usize, total: usize) {
+/// Never across a cut (sorted): the audio there belongs to other talk.
+fn pad(chunks: &mut [Chunk], pad: usize, total: usize, cuts: &[usize]) {
     let bounds: Vec<Range<usize>> = chunks.iter().map(|chunk| chunk.range.clone()).collect();
     for (index, chunk) in chunks.iter_mut().enumerate() {
         let floor = if index == 0 { 0 } else { bounds[index - 1].end };
         let ceiling = bounds.get(index + 1).map_or(total, |next| next.start);
         // Two chunks share the silence between them.
-        let before = (chunk.range.start - floor.min(chunk.range.start)) / 2;
-        let after = (ceiling.max(chunk.range.end) - chunk.range.end) / 2;
+        let mut before = (chunk.range.start - floor.min(chunk.range.start)) / 2;
+        let mut after = (ceiling.max(chunk.range.end) - chunk.range.end) / 2;
+        if let Some(&at) = cuts.iter().rev().find(|&&at| at <= chunk.range.start) {
+            before = before.min(chunk.range.start - at);
+        }
+        if let Some(&at) = cuts.iter().find(|&&at| at >= chunk.range.end) {
+            after = after.min(at - chunk.range.end);
+        }
         chunk.range.start -= pad.min(before);
         chunk.range.end = (chunk.range.end + pad.min(after)).min(total.max(chunk.range.end));
     }
@@ -327,10 +364,39 @@ mod tests {
         vec![0.0; secs(seconds)]
     }
 
+    /// #119: one speaker talks through a microphone gap at 5.1 s. The file
+    /// holds no silence for the gap, so the two sides touch; no chunk, no
+    /// run of the speech model, may hold words from both.
+    #[test]
+    fn a_chunk_does_not_run_across_a_microphone_gap() {
+        let gap_at = 5_100 * RATE / 1000;
+        let pcm = vec![0.1f32; 10 * RATE];
+        let spans = |plan: &[Chunk]| {
+            plan.iter()
+                .any(|c| c.range.start < gap_at && gap_at < c.range.end)
+        };
+        // As recorded: speech runs straight through the place of the gap.
+        let whole = 0..9 * RATE;
+        let plan_ = plan(
+            std::slice::from_ref(&whole),
+            &[],
+            &pcm,
+            &Rules::for_window(30.0),
+            &[gap_at],
+        );
+        assert!(!spans(&plan_), "a chunk spans the gap: {plan_:?}");
+        assert_eq!(plan_.len(), 2);
+        // With a breath on either side, and with the speaker model's turns.
+        let speech = [0..gap_at - RATE / 10, gap_at + RATE / 10..9 * RATE];
+        let turns = [turn(0.0, 9.0, 1)];
+        let plan_ = plan(&speech, &turns, &pcm, &Rules::for_window(30.0), &[gap_at]);
+        assert!(!spans(&plan_), "a chunk spans the gap: {plan_:?}");
+    }
+
     #[test]
     fn without_speakers_speech_joins_across_short_pauses() {
         let speech = [span(0.0, 5.0), span(5.5, 9.0), span(20.0, 22.0)];
-        let chunks = plan(&speech, &[], &silence(25.0), &rules());
+        let chunks = plan(&speech, &[], &silence(25.0), &rules(), &[]);
         assert_eq!(
             chunks,
             vec![
@@ -350,7 +416,7 @@ mod tests {
     fn a_change_of_speaker_inside_continuous_speech_cuts_the_chunk() {
         let speech = [span(0.0, 9.0)];
         let turns = [turn(0.0, 5.0, 1), turn(5.0, 9.0, 2)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].speaker, 1);
         assert_eq!(chunks[1].speaker, 2);
@@ -362,7 +428,7 @@ mod tests {
     fn a_word_said_over_someone_does_not_cut_their_sentence() {
         let speech = [span(0.0, 10.0)];
         let turns = [turn(0.0, 10.0, 1), turn(4.0, 4.3, 2)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(
             chunks,
             vec![Chunk {
@@ -376,7 +442,7 @@ mod tests {
     fn a_brief_switch_in_the_middle_of_speech_is_folded() {
         let speech = [span(0.0, 10.0)];
         let turns = [turn(0.0, 4.0, 1), turn(4.0, 4.4, 2), turn(4.4, 10.0, 1)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].speaker, 1);
     }
@@ -385,7 +451,7 @@ mod tests {
     fn a_short_answer_between_pauses_keeps_its_speaker() {
         let speech = [span(0.0, 4.0), span(4.6, 5.0), span(5.6, 9.0)];
         let turns = [turn(0.0, 4.0, 1), turn(4.6, 5.0, 2), turn(5.6, 9.0, 1)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(
             chunks.iter().map(|c| c.speaker).collect::<Vec<_>>(),
             vec![1, 2, 1]
@@ -397,7 +463,7 @@ mod tests {
         // The diarizer starts a turn late and ends it early.
         let speech = [span(0.0, 6.0)];
         let turns = [turn(1.0, 5.0, 2)];
-        let chunks = plan(&speech, &turns, &silence(6.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(6.0), &rules(), &[]);
         assert_eq!(
             chunks,
             vec![Chunk {
@@ -407,7 +473,7 @@ mod tests {
         );
         // And a stretch with no turn near it stays unknown.
         let far = [span(50.0, 52.0)];
-        let chunks = plan(&far, &turns, &silence(60.0), &rules());
+        let chunks = plan(&far, &turns, &silence(60.0), &rules(), &[]);
         assert_eq!(chunks[0].speaker, 0);
     }
 
@@ -420,7 +486,7 @@ mod tests {
             *sample = 0.0;
         }
         let rules = rules();
-        let chunks = plan(&speech, &[], &pcm, &rules);
+        let chunks = plan(&speech, &[], &pcm, &rules, &[]);
         assert!(chunks.len() >= 3);
         assert!(chunks.iter().all(|c| c.range.len() <= rules.max_chunk));
         assert_eq!(chunks.first().unwrap().range.start, 0);
@@ -435,7 +501,13 @@ mod tests {
     #[test]
     fn one_speaker_talking_long_is_cut_at_a_pause() {
         let speech = [span(0.0, 20.0), span(20.8, 45.0)];
-        let chunks = plan(&speech, &[turn(0.0, 45.0, 1)], &silence(46.0), &rules());
+        let chunks = plan(
+            &speech,
+            &[turn(0.0, 45.0, 1)],
+            &silence(46.0),
+            &rules(),
+            &[],
+        );
         assert_eq!(
             chunks,
             vec![
@@ -456,7 +528,7 @@ mod tests {
         let speech = [span(1.0, 3.0), span(3.1, 5.0), span(9.0, 10.0)];
         let turns = [turn(1.0, 3.0, 1), turn(3.1, 5.0, 2), turn(9.0, 10.0, 1)];
         let rules = Rules::for_window(30.0);
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules);
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules, &[]);
         assert_eq!(chunks.len(), 3);
         assert_eq!(chunks[0].range.start, secs(1.0) - rules.pad);
         // 0.1 s between the first two: each takes half.
@@ -470,7 +542,7 @@ mod tests {
     #[test]
     fn blips_of_sound_are_not_transcribed() {
         let speech = [span(1.0, 1.1), span(5.0, 7.0)];
-        let chunks = plan(&speech, &[], &silence(8.0), &rules());
+        let chunks = plan(&speech, &[], &silence(8.0), &rules(), &[]);
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].range, span(5.0, 7.0));
     }

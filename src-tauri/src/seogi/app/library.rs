@@ -486,9 +486,9 @@ impl Secretary {
             bail!(crate::seogi::refusal::Refusal::Busy);
         }
         if rewrite {
-            meeting.minutes.clear();
-            // New minutes, new tasks: changes made to the old ones are set aside.
-            self.uploads.reset_edits(id, now_ms());
+            // The old minutes, and the changes made to them, stay until the
+            // new ones are written (#157).
+            meeting.ask_for_new_minutes();
         }
         self.requeue(meeting, &folder, id)
     }

@@ -39,6 +39,11 @@ class MeetingLibraryTest {
 
         override fun ensureFolder(token: String): String { made++; return "ROOT" }
         override fun folderUsable(token: String, folderId: String) = usable && folderId == "ROOT"
+        override fun markedFolders(token: String): List<String> {
+            if (offline) throw IOException("offline")
+            return if (usable) listOf("ROOT") else emptyList()
+        }
+        override fun move(token: String, fileId: String, from: String, to: String) = error("not used")
         override fun folders(token: String, root: String): List<DriveFolder> {
             if (offline) throw IOException("offline")
             return if (root == "ROOT") folders.toList() else emptyList()
@@ -84,10 +89,15 @@ class MeetingLibraryTest {
 
     private class Folder(override var folderId: String? = null) : Uploader.FolderCache
 
-    private fun library(reader: FakeReader, folder: Folder = Folder(), signedIn: Boolean = true) = MeetingLibrary(
+    private fun library(
+        reader: FakeReader,
+        folder: Folder = Folder(),
+        signedIn: Boolean = true,
+        token: () -> TokenResult = { if (signedIn) TokenResult.Ok("t") else TokenResult.NeedLogin },
+    ) = MeetingLibrary(
         dir = File(tmp.root, "meetings"),
         reader = reader,
-        tokens = { if (signedIn) TokenResult.Ok("t") else TokenResult.NeedLogin },
+        tokens = { token() },
         folder = folder,
     )
 
@@ -106,6 +116,14 @@ class MeetingLibraryTest {
         assertEquals("A-m1", m1.audioFileId)
         assertEquals("견적서 보내기", lib.doc("m1")!!.tasks.single().text)
         assertEquals(61000L, lib.doc("m1")!!.tasks.single().sources.single().ms)
+    }
+
+    /** #142: no internet while asking Google for a token reads as "offline", not as a lost login. */
+    @Test fun noInternetForTheTokenIsOffline() = runBlocking {
+        val r = FakeReader()
+        r.meeting("m1", "견적 회의", 1000)
+        val lib = library(r, token = { TokenResult.Offline })
+        assertEquals(MeetingLibrary.Outcome.OFFLINE, lib.refresh())
     }
 
     /** A folder still being written (no 회의.json yet) and an ordinary folder are not meetings. */
@@ -189,10 +207,19 @@ class MeetingLibraryTest {
         assertEquals(MeetingLibrary.Outcome.NEED_LOGIN, library(FakeReader(), signedIn = false).refresh())
     }
 
-    /** A saved folder that went to the trash: the marked one is found (or made) again. */
+    /** A saved folder that went to the trash: the marked one is found again. */
     @Test fun aTrashedFolderIsFoundAgain() = runBlocking {
         val r = FakeReader()
         r.meeting("m1", "견적 회의", 1000)
+        val folder = Folder("OLD")
+        library(r, folder).refresh()
+        assertEquals("ROOT", folder.folderId)
+        assertEquals(0, r.made)
+    }
+
+    /** No marked folder at all: one is made, as uploading does. */
+    @Test fun noMarkedFolderMakesOne() = runBlocking {
+        val r = FakeReader().apply { usable = false }
         val folder = Folder("OLD")
         library(r, folder).refresh()
         assertEquals("ROOT", folder.folderId)

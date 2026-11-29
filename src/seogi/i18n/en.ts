@@ -27,6 +27,7 @@ const en: Strings = {
   },
   today: "Today",
   yesterday: "Yesterday",
+  keySides: { left: "Left", right: "Right" },
   dayToday: "{{day}} (today)",
   dayYesterday: "{{day}} (yesterday)",
   length: {
@@ -61,7 +62,7 @@ const en: Strings = {
   },
   context: {
     title: "This meeting",
-    lead: "Names and a note for this meeting only. With the vocabulary, which is for every meeting, they are used for the transcript and the minutes. They may be left empty; a calendar event fills in the people and the place.",
+    lead: "Names and a note for this meeting only. With the vocabulary, which is for every meeting, they are used for the transcript and the minutes. They may be left empty; a calendar event fills in the people and the place. Names go to the AI you chose too; with 'This computer' they stay here.",
     people: "People",
     peopleHint: "Separated by commas",
     place: "Site",
@@ -245,7 +246,7 @@ const en: Strings = {
     add: "Add",
     remove: "Remove {{name}}",
     typeHint:
-      "Type a name and press Enter to add it. Names stay on this computer and no one else sees them.",
+      "Type a name and press Enter to add it. Names are sent along to the AI you chose for the minutes. Choose 'This computer' and they never leave it.",
   },
   permissionLost: {
     typing: "To use dictation, allow Seogi again in Accessibility",
@@ -261,8 +262,9 @@ const en: Strings = {
   update: {
     available: "Version {{version}} is out",
     install: "Install",
-    busy: "It can be installed once the recording or the minutes are done",
+    busy: "Downloads now, installs when the work is done",
     downloading: "Downloading {{percent}}%",
+    waiting: "Installs and restarts when done",
     restarting: "Restarting",
     failed: "It could not be installed. Press again.",
   },
@@ -323,6 +325,7 @@ const en: Strings = {
     queued: "Waiting for its turn",
     waitingModel: "Getting the speech model",
     transcribed: "Transcribed · waiting for the minutes",
+    minutesStopped: "Minutes not written",
     failedShort: "Failed",
     stage: {
       decoding: "Reading the file",
@@ -368,12 +371,14 @@ const en: Strings = {
     speech_model: "The speech model could not be used. It will be tried again.",
     speech_model_missing: "The speech model is not here yet.",
     summary_model: "The AI that writes minutes cannot be reached.",
+    summary_cut_off: "The AI's answer was too long and was cut off.",
     summary_model_refused:
       "The chosen AI model cannot be used with this account. Pick another in Settings.",
     summary_limit:
       "The AI plan's usage limit was reached. Minutes are written once it resets.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
+    summary_limit_stopped: "The AI usage limit was reached.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",
   },
@@ -429,6 +434,7 @@ const en: Strings = {
     checkTitle: "{{n}} to check",
     checkLead:
       "Where people disagreed or left it vague. Five seconds of listening settles each.",
+    checkPast: "{{n}} more are marked 'check' in the minutes, shown faintly.",
     listen5: "Hear 5 s",
     listen5From: "Hear 5 seconds from {{time}}",
     reason: {
@@ -492,6 +498,11 @@ const en: Strings = {
       "It was short or quiet, so there was no story to write. The transcript is under 'More' below.",
     rewriting: "The minutes are being written again.",
     notReady: "There are no minutes yet.",
+    triedOften: "Tried several times.",
+    speechFailed: "The recording could not be transcribed.",
+    minutesFailed: "The minutes could not be written.",
+    retranscribe: "Transcribe again",
+    seeTranscript: "See the transcript",
     needsCheck: "To check",
     lookTabs: "Looking into the recording",
     ask: "Ask this recording",
@@ -527,6 +538,8 @@ const en: Strings = {
       "Tidied for reading. Numbers, names, dates and negations are left as said.",
     limit: "Some lines are not tidied: the plan's limit was reached.",
     failed: "Some lines are not tidied: the model could not be reached.",
+    cut_off:
+      "Some lines are not tidied: the AI's answer was too long and was cut off.",
   },
   edit: {
     fix: "Edit",
@@ -678,7 +691,7 @@ const en: Strings = {
     placeField: "Site",
     noteField: "Meeting note",
     contextHint:
-      "The names, site and note are used for the transcript and the minutes once the recording ends. They may be left empty.",
+      "The names, site and note are used for the transcript and the minutes once the recording ends. They may be left empty. Names go to the AI you chose too; with 'This computer' they stay here.",
   },
   onboarding: {
     steps: "First-run steps",
@@ -914,6 +927,7 @@ const en: Strings = {
     noSpace: "{{gb}} GB more space is needed",
     speechDefault: "default",
     speechNotHere: "not downloaded, {{gb}} GB",
+    downloadingNow: "Downloading…",
     downloadAgain: "Try again",
     downloadingLeft: "Downloading {{percent}}% · about {{minutes}} min left",
     download: "Download",
@@ -986,7 +1000,10 @@ const en: Strings = {
     remove: "Remove",
     none: "None",
     calendar: "Calendar",
-    calendarAddress: "Another way: iCal address",
+    calendarAddress: "Connect by Google Calendar address",
+    calendarAddressOther: "Another way: connect by Google Calendar address",
+    calendarAddressInMore:
+      "To connect by a Google Calendar address, open 'More' below.",
     calendarAdd: "Add address",
     calendarSaved: "Saved address {{n}}",
     macCalendar: "Mac Calendar app",
@@ -1049,7 +1066,15 @@ const en: Strings = {
     shortcuts: "Shortcuts",
     recordKey: "Start and stop recording",
     markKey: "Mark this",
-    shortcutHint: "Applied the next time the app starts.",
+    shortcutHint: "Works from any app. A new key takes effect at once.",
+    shortcutDefault: "default",
+    shortcutRefused:
+      "That key cannot be used. Another program may be using it. Pick another key.",
+    shortcutTaken: "That key is already used for '{{by}}'. Pick another key.",
+    shortcutTakenBy: "used for '{{by}}'",
+    shortcutNone: "None",
+    shortcutNotWorking:
+      "This key does not work right now. Another program may be using it. Pick another key.",
     microphone: "Microphone",
     micDefault: "The system's default",
     saved: "Saved.",
