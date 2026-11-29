@@ -337,6 +337,80 @@ pub fn keep(said: &str, polished: &str, names: &[String]) -> Option<String> {
     kept.then_some(polished)
 }
 
+/// Whether the numbers, amounts, dates and negations of `quoted`, words
+/// retyped from `line`, are the line's own: every number of the quote said
+/// in the line, no number or date word the line does not have as often,
+/// and the line's negations ([`negations`]) neither dropped nor added. The
+/// quote may be part of the line, so a negation elsewhere in the line
+/// counts against it: a retyped quote is trusted only when nothing of this
+/// kind could differ.
+pub fn quoted_from(quoted: &str, line: &str) -> bool {
+    let (q, l) = (squeezed(quoted), squeezed(line));
+    let at_most = |words: &[&str]| words.iter().all(|w| count(&q, w) <= count(&l, w));
+    super::amounts::backed(quoted, line)
+        && at_most(NUMBER_WORDS)
+        && at_most(DATE_WORDS)
+        && negations(quoted) == negations(line)
+}
+
+/// Whether every word of time and date in `stated` is also in `evidence`.
+pub fn dates_said(stated: &str, evidence: &str) -> bool {
+    let (s, e) = (squeezed(stated), squeezed(evidence));
+    DATE_WORDS
+        .iter()
+        .all(|w| count(&s, w) == 0 || count(&e, w) > 0)
+}
+
+/// Words that begin with 안 and say nothing is not so: a thing or a place
+/// (안건, 안쪽, 안전), or 안 as "inside" (안에, 안으로).
+const NOT_NEGATING_AN: &[&str] = &[
+    "안건",
+    "안전",
+    "안내",
+    "안쪽",
+    "안정",
+    "안녕",
+    "안경",
+    "안방",
+    "안심",
+    "안부",
+    "안팎",
+    "안목",
+    "안주",
+    "안과",
+    "안테나",
+    "안드로이드",
+    "안마",
+    "안면",
+    "안개",
+    "안에",
+    "안으로",
+    "안의",
+];
+
+/// How many times `text` says something is not so, word by word: 안 and
+/// 못 only where they begin a word ("안 돼요", "안보내요", "못 했어요"), so
+/// 제안, 방안, 대안 and 잘못 are not counted, nor a word of
+/// [`NOT_NEGATING_AN`]; the other words of [`NEGATIONS`] wherever they are.
+/// For checking quoted words; the polished lines keep their own stricter
+/// count.
+pub fn negations(text: &str) -> usize {
+    text.split_whitespace()
+        .map(|word| {
+            let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+            let starts = (word.starts_with('안')
+                && !NOT_NEGATING_AN.iter().any(|w| word.starts_with(w)))
+                || word.starts_with('못');
+            let inside: usize = NEGATIONS
+                .iter()
+                .filter(|w| !matches!(**w, "안" | "못"))
+                .map(|w| count(word, w))
+                .sum();
+            usize::from(starts) + inside
+        })
+        .sum()
+}
+
 // ----- asking the model ------------------------------------------------------
 
 /// The most lines, and characters, in one request.
@@ -871,5 +945,32 @@ mod tests {
         assert!(!wanted(None, None));
         // Tried, nothing to polish (or nothing could be): not again.
         assert!(!wanted(Some(&t), Some(&Polish::default())));
+    }
+
+    #[test]
+    fn a_retyped_quote_is_the_lines_only_with_its_numbers_dates_and_negations() {
+        let line = "계약금은 450만 원으로 하기로 했습니다.";
+        assert!(quoted_from("계약금은 450만원으로 하기로", line));
+        assert!(!quoted_from("계약금은 950만 원으로 하기로", line));
+        assert!(!quoted_from(
+            "계약은 이번 주에 하기로",
+            "계약은 이번 주에 하지 않기로 했습니다."
+        ));
+        assert!(!quoted_from(
+            "현장 점검은 다음 주 수요일에",
+            "현장 점검은 다음 주 화요일에 다시 합니다."
+        ));
+        // 제안, 안건 and 안쪽 say nothing is not so.
+        assert!(quoted_from(
+            "계약금은 450만 원이에요",
+            "제안서는 금요일까지 주시고 계약금은 450만 원입니다."
+        ));
+        assert!(quoted_from(
+            "안건은 예산을 4500만 원 안쪽으로",
+            "안건은 예산을 4500만 원 안쪽으로 맞추는 겁니다."
+        ));
+        // A negation said as a word of its own still counts.
+        assert!(!quoted_from("오늘은 보내 드려요", "오늘은 안 보내 드려요."));
+        assert!(!quoted_from("오늘은 보내요", "오늘은 안보내요."));
     }
 }

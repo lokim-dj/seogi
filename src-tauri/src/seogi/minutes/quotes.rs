@@ -15,13 +15,14 @@ pub(super) fn bare(text: &str) -> String {
         .collect()
 }
 
-/// Where in the transcript `quote` was said: the start of the line it is
-/// in, and how closely it matches (1.0 for word for word). `None` when
-/// nothing like it was said.
-pub fn locate(transcript: &Transcript, quote: &str) -> Option<(u64, f32)> {
+/// Where in the transcript `quote` was said: the start of the lines it is
+/// in, those lines' own words, and how closely it matches (1.0 for word
+/// for word). `None` when nothing like it was said.
+pub fn locate(transcript: &Transcript, quote: &str) -> Option<(u64, String, f32)> {
     let index = Index::new(transcript);
     let (lines, score) = index.find(quote, None)?;
-    Some((transcript.segments.get(*lines.start())?.start_ms, score))
+    let start_ms = transcript.segments.get(*lines.start())?.start_ms;
+    Some((start_ms, index.text_around(&lines, 0), score))
 }
 
 pub(super) struct Index<'a> {
