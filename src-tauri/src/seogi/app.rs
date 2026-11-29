@@ -227,6 +227,9 @@ struct Trouble {
     detail: String,
     /// Whether trying again could help.
     retry: bool,
+    /// Whether a limit it hit costs nothing to wait out by trying again
+    /// every hour ([`llm::waits_out_limit`]).
+    waits_out: bool,
 }
 
 impl Trouble {
@@ -235,6 +238,7 @@ impl Trouble {
             code,
             detail: format!("{error:#}"),
             retry,
+            waits_out: false,
         }
     }
 }
@@ -327,16 +331,18 @@ enum MinutesNext {
 }
 
 /// What follows the `attempts`-th failure to write minutes with `code`:
-/// within their tries they come back sooner each time; past them a plan's
-/// limit is waited out an hour at a time, and anything else stops (#140).
-fn minutes_next(code: &str, retry: bool, attempts: u32) -> MinutesNext {
+/// within their tries they come back sooner each time; past them a limit
+/// that costs nothing to wait out (`waits_out`: a signed-in plan's, with no
+/// paid key tried) is waited out an hour at a time, and anything else stops
+/// (#140).
+fn minutes_next(code: &str, retry: bool, waits_out: bool, attempts: u32) -> MinutesNext {
     if !retry {
         MinutesNext::Stop
     } else if attempts < MAX_MINUTES_ATTEMPTS {
         MinutesNext::Again {
             after_ms: backoff_ms(attempts),
         }
-    } else if code == "summary_limit" {
+    } else if code == "summary_limit" && waits_out {
         MinutesNext::Again {
             after_ms: LIMIT_WAIT_MS,
         }

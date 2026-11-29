@@ -250,7 +250,12 @@ impl Secretary {
                     meeting.stage.clear();
                     meeting.error = trouble.code.to_string();
                     meeting.error_detail = trouble.detail;
-                    let next = minutes_next(trouble.code, trouble.retry, meeting.minutes_attempts);
+                    let next = minutes_next(
+                        trouble.code,
+                        trouble.retry,
+                        trouble.waits_out,
+                        meeting.minutes_attempts,
+                    );
                     match next {
                         MinutesNext::Again { after_ms } => {
                             meeting.retry_at_ms = now_ms() + after_ms;
@@ -599,14 +604,18 @@ impl Secretary {
                 }
                 Err(e) => {
                     let code = llm::trouble_code(&format!("{e:#}"));
-                    return Err(Trouble::new(code, e, true));
+                    let mut trouble = Trouble::new(code, e, true);
+                    trouble.waits_out = llm::waits_out_limit(&to_try[..=index]);
+                    return Err(trouble);
                 }
                 Ok(written) => return Ok(written),
             }
         }
         let e = last.unwrap_or_else(|| anyhow!("there is no way to write minutes"));
         let code = llm::trouble_code(&format!("{e:#}"));
-        Err(Trouble::new(code, e, true))
+        let mut trouble = Trouble::new(code, e, true);
+        trouble.waits_out = llm::waits_out_limit(to_try);
+        Err(trouble)
     }
 
     fn write_minutes_with(

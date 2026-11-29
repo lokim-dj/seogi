@@ -139,6 +139,29 @@ impl Provider {
             _ => false,
         }
     }
+
+    /// Whether each request is paid for: a saved key for a service
+    /// elsewhere. A signed-in plan and a model on this computer cost nothing
+    /// per call.
+    pub fn costs_per_call(&self) -> bool {
+        match self {
+            Provider::Anthropic { .. } => true,
+            Provider::OpenAiCompatible { key, .. } => !key.is_empty() && !self.is_local(),
+            _ => false,
+        }
+    }
+}
+
+/// Whether minutes that hit a limit after trying the ways in `tried`, in
+/// order, may wait it out by trying again every hour: the last way, the one
+/// whose error came back, is a signed-in plan, and no way tried costs per
+/// call. A key's limit (a per-minute one can be hit partway through a long
+/// meeting) would make every hour pay again for the calls before it (#140).
+pub fn waits_out_limit(tried: &[Provider]) -> bool {
+    matches!(
+        tried.last(),
+        Some(Provider::ClaudeCli { .. } | Provider::CodexCli { .. })
+    ) && !tried.iter().any(Provider::costs_per_call)
 }
 
 /// One request: instructions, the material, and the shape of the answer.
