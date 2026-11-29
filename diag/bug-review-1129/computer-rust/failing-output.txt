@@ -1,0 +1,272 @@
+
+running 9 tests
+test gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it ... FAILED
+test cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing ... FAILED
+test chunks::tests::a_chunk_does_not_run_across_a_microphone_gap ... FAILED
+test names::tests::dashed_time_in_front_is_read_twice ... FAILED
+test names::tests::date_after_the_title_is_read_twice ... FAILED
+test names::tests::issue_82_exact_phone_form_is_fixed ... ok
+test names::tests::compact_recorder_date_in_front_is_read_twice ... FAILED
+test names::tests::date_with_seconds_in_front_is_read_twice ... FAILED
+test decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript ... FAILED
+
+failures:
+
+---- gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it stdout ----
+
+thread 'gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it' (2818) panicked at src/gaps.rs:157:9:
+assertion `left == right` failed
+  left: "[00:00:00] 계약은 그대로 하고 다음 주에 취소합니다.\n[00:00:05] (40초 끊김)\n"
+ right: "[00:00:00] 계약은 그대로 하고\n[00:00:05] (40초 끊김)\n[00:00:05] 다음 주에 취소합니다.\n"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:394:5
+   4: diag::gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it
+             at ./src/gaps.rs:157:9
+   5: diag::gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it::{closure#0}
+             at ./src/gaps.rs:148:66
+   6: <diag::gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing stdout ----
+
+thread 'cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing' (2815) panicked at src/cal.rs:86:9:
+assertion `left == right` failed
+  left: Unread(Missing)
+ right: Unread(Empty)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<diag::cal::Verdict, diag::cal::Verdict>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:394:5
+   4: diag::cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing
+             at ./src/cal.rs:86:9
+   5: diag::cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing::{closure#0}
+             at ./src/cal.rs:82:75
+   6: <diag::cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- chunks::tests::a_chunk_does_not_run_across_a_microphone_gap stdout ----
+
+thread 'chunks::tests::a_chunk_does_not_run_across_a_microphone_gap' (2816) panicked at src/chunks.rs:308:9:
+a chunk spans the gap: [Chunk { range: 0..146400, speaker: 0 }]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: diag::chunks::tests::a_chunk_does_not_run_across_a_microphone_gap
+             at ./src/chunks.rs:308:9
+   3: diag::chunks::tests::a_chunk_does_not_run_across_a_microphone_gap::{closure#0}
+             at ./src/chunks.rs:303:54
+   4: <diag::chunks::tests::a_chunk_does_not_run_across_a_microphone_gap::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- names::tests::dashed_time_in_front_is_read_twice stdout ----
+
+thread 'names::tests::dashed_time_in_front_is_read_twice' (2820) panicked at src/names.rs:162:9:
+assertion `left == right` failed
+  left: "2025-11-26 1335 2025-11-26 13-35 동네 모임"
+ right: "2025-11-26 1335 동네 모임"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:394:5
+   4: diag::names::tests::dashed_time_in_front_is_read_twice
+             at ./src/names.rs:162:9
+   5: diag::names::tests::dashed_time_in_front_is_read_twice::{closure#0}
+             at ./src/names.rs:161:44
+   6: <diag::names::tests::dashed_time_in_front_is_read_twice::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- names::tests::date_after_the_title_is_read_twice stdout ----
+
+thread 'names::tests::date_after_the_title_is_read_twice' (2821) panicked at src/names.rs:167:9:
+assertion `left == right` failed
+  left: "2025-11-26 1335 동네 모임 2025-11-26 1335"
+ right: "2025-11-26 1335 동네 모임"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:394:5
+   4: diag::names::tests::date_after_the_title_is_read_twice
+             at ./src/names.rs:167:9
+   5: diag::names::tests::date_after_the_title_is_read_twice::{closure#0}
+             at ./src/names.rs:166:44
+   6: <diag::names::tests::date_after_the_title_is_read_twice::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- names::tests::compact_recorder_date_in_front_is_read_twice stdout ----
+
+thread 'names::tests::compact_recorder_date_in_front_is_read_twice' (2819) panicked at src/names.rs:157:9:
+assertion `left == right` failed
+  left: "2025-11-26 1335 20251126_133512 동네 모임"
+ right: "2025-11-26 1335 동네 모임"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:394:5
+   4: diag::names::tests::compact_recorder_date_in_front_is_read_twice
+             at ./src/names.rs:157:9
+   5: diag::names::tests::compact_recorder_date_in_front_is_read_twice::{closure#0}
+             at ./src/names.rs:156:54
+   6: <diag::names::tests::compact_recorder_date_in_front_is_read_twice::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- names::tests::date_with_seconds_in_front_is_read_twice stdout ----
+
+thread 'names::tests::date_with_seconds_in_front_is_read_twice' (2822) panicked at src/names.rs:152:9:
+assertion `left == right` failed
+  left: "2025-11-26 1335 2025-11-26 133512 동네 모임"
+ right: "2025-11-26 1335 동네 모임"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:439:17
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:394:5
+   4: diag::names::tests::date_with_seconds_in_front_is_read_twice
+             at ./src/names.rs:152:9
+   5: diag::names::tests::date_with_seconds_in_front_is_read_twice::{closure#0}
+             at ./src/names.rs:151:50
+   6: <diag::names::tests::date_with_seconds_in_front_is_read_twice::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript stdout ----
+
+thread 'decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript' (2817) panicked at src/decode.rs:179:9:
+1 of 30 chunks failed, yet: Some(the speech model failed on 4 parts of the recording; the last error is in the log
+
+Stack backtrace:
+   0: <anyhow::Error>::msg::<alloc::string::String>
+             at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/anyhow-1.0.105/src/backtrace.rs:10:14
+   1: diag::decode::decode_all
+             at ./src/decode.rs:154:24
+   2: diag::decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript
+             at ./src/decode.rs:178:22
+   3: diag::decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript::{closure#0}
+             at ./src/decode.rs:169:61
+   4: <diag::decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   6: test::__rust_begin_short_backtrace::<core::result::Result<(), alloc::string::String>, fn() -> core::result::Result<(), alloc::string::String>>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/test/src/lib.rs:724:18
+   7: test::run_test_in_process::{closure#0}
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/test/src/lib.rs:747:74
+   8: <core::panic::unwind_safe::AssertUnwindSafe<test::run_test_in_process::{closure#0}> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panic/unwind_safe.rs:275:9
+   9: std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<test::run_test_in_process::{closure#0}>, core::result::Result<(), alloc::string::String>>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:581:40
+  10: std::panicking::catch_unwind::<core::result::Result<(), alloc::string::String>, core::panic::unwind_safe::AssertUnwindSafe<test::run_test_in_process::{closure#0}>>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:544:19
+  11: std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<test::run_test_in_process::{closure#0}>, core::result::Result<(), alloc::string::String>>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panic.rs:359:14
+  12: test::run_test_in_process
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/test/src/lib.rs:747:27
+  13: test::run_test::{closure#0}
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/test/src/lib.rs:668:43
+  14: test::run_test::{closure#1}
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/test/src/lib.rs:698:41
+  15: std::sys::backtrace::__rust_begin_short_backtrace::<test::run_test::{closure#1}, ()>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/backtrace.rs:166:18
+  16: std::thread::lifecycle::spawn_unchecked::<test::run_test::{closure#1}, ()>::{closure#1}::{closure#0}
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/thread/lifecycle.rs:70:13
+  17: <core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<test::run_test::{closure#1}, ()>::{closure#1}::{closure#0}> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panic/unwind_safe.rs:275:9
+  18: std::panicking::catch_unwind::do_call::<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<test::run_test::{closure#1}, ()>::{closure#1}::{closure#0}>, ()>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:581:40
+  19: std::panicking::catch_unwind::<(), core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<test::run_test::{closure#1}, ()>::{closure#1}::{closure#0}>>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:544:19
+  20: std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<std::thread::lifecycle::spawn_unchecked<test::run_test::{closure#1}, ()>::{closure#1}::{closure#0}>, ()>
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panic.rs:359:14
+  21: std::thread::lifecycle::spawn_unchecked::<test::run_test::{closure#1}, ()>::{closure#1}
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/thread/lifecycle.rs:68:26
+  22: <std::thread::lifecycle::spawn_unchecked<test::run_test::{closure#1}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+  23: <alloc::boxed::Box<dyn core::ops::function::FnOnce<(), Output = ()> + core::marker::Send> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/alloc/src/boxed.rs:2275:9
+  24: <std::sys::thread::unix::Thread>::new::thread_start
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/sys/thread/unix.rs:118:17
+  25: start_thread
+             at ./nptl/pthread_create.c:447:8
+  26: clone3
+             at ./misc/../sysdeps/unix/sysv/linux/x86_64/clone3.S:78:0) (failed_chunks = 4)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/panicking.rs:80:14
+   2: diag::decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript
+             at ./src/decode.rs:179:9
+   3: diag::decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript::{closure#0}
+             at ./src/decode.rs:169:61
+   4: <diag::decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+   5: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/2d8144b7880597b6e6d3dfd63a9a9efae3f533d3/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    cal::tests::a_stale_partial_answer_without_a_fresh_look_is_not_called_missing
+    chunks::tests::a_chunk_does_not_run_across_a_microphone_gap
+    decode::tests::one_hard_stretch_does_not_fail_the_whole_transcript
+    gaps::tests::the_gap_line_sits_between_the_words_on_either_side_of_it
+    names::tests::compact_recorder_date_in_front_is_read_twice
+    names::tests::dashed_time_in_front_is_read_twice
+    names::tests::date_after_the_title_is_read_twice
+    names::tests::date_with_seconds_in_front_is_read_twice
+
+test result: FAILED. 1 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `--lib`

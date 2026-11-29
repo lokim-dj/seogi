@@ -1,0 +1,20 @@
+TRACE (not isolated: needs two threads and the real Secretary/AppHandle)
+
+Thread "seogi-drive" (upload::Uploads::run -> pull_phone_edits -> take_phone_edits, upload.rs:831)
+  -> Secretary::phone_edits_arrived  src-tauri/src/seogi/app/linked.rs:257
+     linked.rs:265  let mut meeting = Library::read(&folder)?;       <- NO edit_lock
+Tauri command thread (user ticks a task / fixes a line / names a speaker on the computer)
+  -> app/changes.rs:35 etc.  let _editing = lock(&self.edit_lock); editable(); save_edit()
+     library.rs:137-143 save() writes meeting.json with the tick;
+                        uploads.edited() records done:<id>=true in drive-uploads.json
+Thread "seogi-drive" resumes
+     linked.rs:269-287 apply phone's winning changes to the copy read before the tick
+     linked.rs:288     self.save(&meeting, &folder)  <- overwrites meeting.json without the tick
+
+Result: the computer's meeting no longer has the user's tick/fix/name; its 고친것-컴퓨터.json
+still says it was made (upload.rs:993), so the phone shows it while the computer does not,
+and nothing re-applies the computer's own edit. Same unlocked read-modify-write can also
+write back a meeting that retranscribe/retry (library.rs:485-513) just cleared and requeued.
+Every other writer of a meeting (changes.rs, library.rs:161/219/238, queue.rs:336) holds
+self.edit_lock; phone_edits_arrived (and upload::Library::meeting's give_ids save,
+linked.rs:204-217) do not.

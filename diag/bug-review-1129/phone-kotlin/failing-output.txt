@@ -1,0 +1,11 @@
+    next sentence failed: EngineGone: the engine is not running
+EngineAfterDeathTest > afterAndroidRestartsTheEngineTheHeldConnectionReachesIt FAILED
+    java.lang.AssertionError: expected:<TYPE> but was:<FAILED>
+    chosen: title EditText refocus=true (focused field takes no text, using the remembered field)
+InsertTargetOrderTest > theFieldInsideTheFrameTheUserJustTappedWinsOverAnOlderRememberedOne FAILED
+    java.lang.AssertionError: expected:<Node(name=body EditText, editable=true, kids=[], focused=false, cursor=true)> but was:<Node(name=title EditText, editable=true, kids=[], focused=false, cursor=true)>
+    KeyWork.turns(inFlight = 1) = false; second sentence = null
+StuckEngineTest > aSentenceAfterTheCapHasLetGoOfAStuckRunIsStillWritten FAILED
+    java.lang.AssertionError: the second sentence never got the engine: it waits behind a call that never returns
+> Task :test FAILED
+BUILD FAILED in 19s
