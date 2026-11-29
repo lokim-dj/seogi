@@ -625,6 +625,7 @@ impl Secretary {
         };
         let input = minutes::Input {
             transcript: &transcript,
+            gaps: &meeting.gaps,
             templates: &all_templates,
             template_id: (!meeting.template_id.is_empty()).then_some(meeting.template_id.as_str()),
             marks_ms: &meeting.marks_ms,

@@ -88,8 +88,27 @@ pub fn plan(
     turns: &[Turn],
     pcm: &[f32],
     rules: &Rules,
-    _cuts: &[usize],
+    cuts: &[usize],
 ) -> Vec<Chunk> {
+    let mut cuts = cuts.to_vec();
+    cuts.sort_unstable();
+    // Speech is cut at every cut first, so no run holds both sides of one.
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    for segment in speech {
+        let mut start = segment.start;
+        for &at in cuts
+            .iter()
+            .filter(|&&at| segment.start < at && at < segment.end)
+        {
+            pieces.push(start..at);
+            start = at;
+        }
+        pieces.push(start..segment.end);
+    }
+    let speech = &pieces;
+    // Whether a cut lies between two places of the recording.
+    let cut_between = |from: usize, to: usize| cuts.iter().any(|&at| from < at && at <= to);
+
     let mut sorted_turns = turns.to_vec();
     sorted_turns.sort_by_key(|turn| (turn.start, turn.speaker));
 
@@ -110,6 +129,7 @@ pub fn plan(
         if let Some(last) = chunks.last_mut() {
             let gap = run.range.start.saturating_sub(last.range.end);
             if last.speaker == run.speaker
+                && !cut_between(last.range.start, run.range.start)
                 && gap <= rules.join_gap
                 && run.range.end - last.range.start <= rules.max_chunk
             {
@@ -128,7 +148,7 @@ pub fn plan(
         split_long(chunk, pcm, rules, &mut cut);
     }
     cut.retain(|chunk| chunk.range.len() >= rules.min_chunk);
-    pad(&mut cut, rules.pad, pcm.len());
+    pad(&mut cut, rules.pad, pcm.len(), &cuts);
     cut
 }
 
@@ -290,14 +310,21 @@ fn quietest_point(pcm: &[f32], range: &Range<usize>) -> Option<usize> {
 }
 
 /// Widens each chunk into the silence around it, never into a neighbour.
-fn pad(chunks: &mut [Chunk], pad: usize, total: usize) {
+/// Never across a cut (sorted): the audio there belongs to other talk.
+fn pad(chunks: &mut [Chunk], pad: usize, total: usize, cuts: &[usize]) {
     let bounds: Vec<Range<usize>> = chunks.iter().map(|chunk| chunk.range.clone()).collect();
     for (index, chunk) in chunks.iter_mut().enumerate() {
         let floor = if index == 0 { 0 } else { bounds[index - 1].end };
         let ceiling = bounds.get(index + 1).map_or(total, |next| next.start);
         // Two chunks share the silence between them.
-        let before = (chunk.range.start - floor.min(chunk.range.start)) / 2;
-        let after = (ceiling.max(chunk.range.end) - chunk.range.end) / 2;
+        let mut before = (chunk.range.start - floor.min(chunk.range.start)) / 2;
+        let mut after = (ceiling.max(chunk.range.end) - chunk.range.end) / 2;
+        if let Some(&at) = cuts.iter().rev().find(|&&at| at <= chunk.range.start) {
+            before = before.min(chunk.range.start - at);
+        }
+        if let Some(&at) = cuts.iter().find(|&&at| at >= chunk.range.end) {
+            after = after.min(at - chunk.range.end);
+        }
         chunk.range.start -= pad.min(before);
         chunk.range.end = (chunk.range.end + pad.min(after)).min(total.max(chunk.range.end));
     }
