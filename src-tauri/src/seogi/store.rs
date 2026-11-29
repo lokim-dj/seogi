@@ -800,8 +800,13 @@ impl Library {
     /// Renames a meeting's folder once its title or its start time is known
     /// better. The folder keeps its name if the new one is taken or the
     /// rename fails: a name is not worth losing track of a meeting for.
-    pub fn retitle_folder(&self, folder: &Path, started_at_ms: i64, title: &str) -> PathBuf {
-        let wanted = self.root.join(Self::folder_name(started_at_ms, title));
+    /// The folder stays in the folder that holds it, not in whichever library is
+    /// set now: the library may be changed while a meeting is being written.
+    pub fn retitle_folder(folder: &Path, started_at_ms: i64, title: &str) -> PathBuf {
+        let Some(parent) = folder.parent() else {
+            return folder.to_path_buf();
+        };
+        let wanted = parent.join(Self::folder_name(started_at_ms, title));
         if wanted == folder || wanted.exists() {
             return folder.to_path_buf();
         }
@@ -1128,13 +1133,13 @@ mod tests {
         assert_eq!(untitled.file_name().unwrap(), "2026-11-24 1400");
 
         // A title learned later renames the folder, unless the name is taken.
-        let renamed = library.retitle_folder(&untitled, at, "한빛아파트 상담");
+        let renamed = Library::retitle_folder(&untitled, at, "한빛아파트 상담");
         assert_eq!(
             renamed.file_name().unwrap(),
             "2026-11-24 1400 한빛아파트 상담"
         );
         assert!(renamed.is_dir() && !untitled.exists());
-        assert_eq!(library.retitle_folder(&second, at, "주간 회의"), second);
+        assert_eq!(Library::retitle_folder(&second, at, "주간 회의"), second);
     }
 
     #[test]
@@ -1143,7 +1148,6 @@ mod tests {
         // minutes are being written; the meeting stays where it was (#158).
         let dir = tempfile::tempdir().unwrap();
         let old = Library::new(dir.path().join("예전"));
-        let new = Library::new(dir.path().join("새"));
         let at = Local
             .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
             .unwrap()
@@ -1151,7 +1155,7 @@ mod tests {
         let untitled = old.create_folder(at, "").unwrap();
         std::fs::write(untitled.join("녹음.wav"), b"original").unwrap();
 
-        let renamed = new.retitle_folder(&untitled, at, "주간 회의");
+        let renamed = Library::retitle_folder(&untitled, at, "주간 회의");
         assert_eq!(
             renamed,
             dir.path().join("예전").join("2026-11-24 1400 주간 회의")
@@ -1161,7 +1165,6 @@ mod tests {
             std::fs::read(renamed.join("녹음.wav")).unwrap(),
             b"original"
         );
-        assert!(!dir.path().join("새").exists());
     }
 
     #[test]

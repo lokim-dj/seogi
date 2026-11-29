@@ -189,9 +189,7 @@ impl Secretary {
                 Err(trouble) => return self.set_back(&mut meeting, &folder, trouble),
             }
             // The start time may be known better now; the folder is named by it.
-            folder = self
-                .library()
-                .retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
+            folder = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
             meeting.status = Status::Transcribed;
             meeting.stage.clear();
             meeting.retry_at_ms = 0;
@@ -282,9 +280,7 @@ impl Secretary {
             meeting.total_ms += meeting.minutes_ms;
         }
 
-        folder = self
-            .library()
-            .retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
+        folder = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
         meeting.status = Status::Done;
         meeting.stage.clear();
         meeting.percent = 100;
