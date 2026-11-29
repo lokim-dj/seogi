@@ -203,6 +203,7 @@ pub fn refuses_model(error: &str) -> bool {
             "invalid model",
             "unrecognized_model",
             "model_not_found",
+            "not_found_error",
         ]
         .iter()
         .any(|sign| error.contains(sign))
@@ -393,12 +394,81 @@ impl Ways {
     }
 }
 
+/// Whether `error` says any of `signs`, in any case.
+fn says(error: &str, signs: &[&str]) -> bool {
+    let error = error.to_lowercase();
+    signs.iter().any(|sign| error.contains(sign))
+}
+
+/// Whether a provider refused the API key itself.
+fn wrong_key(error: &str) -> bool {
+    says(
+        error,
+        &[
+            "status 401",
+            "authentication_error",
+            "invalid x-api-key",
+            "invalid api key",
+            "invalid_api_key",
+            "incorrect api key",
+            "api key not valid",
+        ],
+    )
+}
+
+/// Whether the API key has no money or quota left.
+fn out_of_credit(error: &str) -> bool {
+    says(
+        error,
+        &[
+            "status 402",
+            "credit balance",
+            "insufficient_quota",
+            "insufficient balance",
+            "exceeded your current quota",
+        ],
+    )
+}
+
+/// Whether a provider turned the request away for too many at once.
+fn too_many_requests(error: &str) -> bool {
+    says(
+        error,
+        &["status 429", "rate_limit_error", "rate_limit_exceeded"],
+    )
+}
+
+/// Whether the provider could not be reached at all: no internet, or a
+/// server that does not answer.
+fn offline(error: &str) -> bool {
+    says(
+        error,
+        &[
+            "kind: connect",
+            "kind: request, connect",
+            "dns error",
+            "failed to lookup address",
+            "network is unreachable",
+            "connection error",
+        ],
+    )
+}
+
 /// The code a failed minutes run is shown with: why, in the user's words.
+/// The screen has words for each (`trouble.*` in `src/seogi/i18n`).
 pub fn trouble_code(error: &str) -> &'static str {
-    if refuses_model(error) {
+    if wrong_key(error) {
+        "summary_key"
+    } else if out_of_credit(error) {
+        "summary_credit"
+    } else if refuses_model(error) {
         "summary_model_refused"
+    } else if too_many_requests(error) {
+        "summary_rate_limit"
     } else if hit_limit(error) {
         "summary_limit"
+    } else if offline(error) {
+        "summary_offline"
     } else {
         "summary_model"
     }
