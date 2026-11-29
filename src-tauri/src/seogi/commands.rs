@@ -932,6 +932,7 @@ pub struct Readiness {
     /// ffmpeg is installed. Needed only for file kinds the built-in decoder
     /// cannot read (3gp, amr, wma).
     pub ffmpeg: bool,
+    /// Ollama answers, whether or not it has any model yet.
     pub ollama_running: bool,
     pub ollama_models: Vec<String>,
     pub claude_cli: bool,
@@ -1000,7 +1001,11 @@ pub async fn seogi_readiness(
             Provider::Ollama { base_url, .. } => base_url.clone(),
             _ => "http://localhost:11434".to_string(),
         };
-        let ollama_models = llm::ollama_models(&ollama_url);
+        // Whether Ollama answers and which models it has are two things:
+        // a fresh Ollama answers with none, and then the first is offered.
+        let ollama_listing = llm::ollama_listing(&ollama_url);
+        let ollama_running = ollama_listing.is_some();
+        let ollama_models = ollama_listing.unwrap_or_default();
         let claude_cli = llm::find_claude_cli().is_some();
         let codex_cli = llm::find_codex_cli().is_some();
         let summary_ready = match &config.summary {
@@ -1049,7 +1054,7 @@ pub async fn seogi_readiness(
             speech_models,
             diarizer_ready: models.diarizer_path().is_some(),
             ffmpeg: audio_in::find_ffmpeg().is_some(),
-            ollama_running: !ollama_models.is_empty(),
+            ollama_running,
             ollama_models,
             claude_cli,
             codex_cli,

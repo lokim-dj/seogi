@@ -1120,8 +1120,15 @@ pub fn ollama_pull(base_url: &str, model: &str) -> Result<()> {
 }
 
 /// The models an Ollama server has, the largest first, for the settings
-/// screen. Empty when it is not running.
+/// screen. Empty when it is not running, or when it runs with none yet.
 pub fn ollama_models(base_url: &str) -> Vec<String> {
+    ollama_listing(base_url).unwrap_or_default()
+}
+
+/// What an Ollama server lists: `None` when it does not answer, its models
+/// (the largest first, possibly none) when it does. A fresh Ollama answers
+/// with none, and that is when the first one is offered.
+pub fn ollama_listing(base_url: &str) -> Option<Vec<String>> {
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let listed: Result<Value> = tauri::async_runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1130,10 +1137,15 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
             .build()?;
         Ok(client.get(&url).send().await?.json::<Value>().await?)
     });
-    let mut models: Vec<(u64, String)> = listed
-        .ok()
-        .and_then(|value| value.get("models").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    listed_models(listed.ok())
+}
+
+/// The models in an answer from `/api/tags`, the largest first; `None` when
+/// there was no answer, or it is not Ollama's list.
+fn listed_models(listed: Option<Value>) -> Option<Vec<String>> {
+    let mut models: Vec<(u64, String)> = listed?
+        .get("models")?
+        .as_array()?
         .iter()
         .filter_map(|model| {
             let name = model.get("name").and_then(Value::as_str)?.to_string();
@@ -1143,12 +1155,34 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
         .collect();
     // The largest first: on this computer it writes the best minutes.
     models.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
-    models.into_iter().map(|(_, name)| name).collect()
+    Some(models.into_iter().map(|(_, name)| name).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_with_no_models_still_answers() {
+        // A fresh Ollama: running, nothing pulled yet. The settings must
+        // offer the first model rather than say Ollama is not running.
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "models": [] }))),
+            Some(Vec::new())
+        );
+        assert_eq!(listed_models(None), None);
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "error": "x" }))),
+            None
+        );
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "models": [
+                { "name": "small", "size": 1 },
+                { "name": "large", "size": 9 }
+            ] }))),
+            Some(vec!["large".to_string(), "small".to_string()])
+        );
+    }
 
     #[test]
     fn json_is_found_inside_fences_thinking_and_prose() {

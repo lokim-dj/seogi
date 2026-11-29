@@ -3551,7 +3551,11 @@ diarizer_ready: boolean;
  * ffmpeg is installed. Needed only for file kinds the built-in decoder
  * cannot read (3gp, amr, wma).
  */
-ffmpeg: boolean; ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli: boolean; 
+ffmpeg: boolean; 
+/**
+ * Ollama answers, whether or not it has any model yet.
+ */
+ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli: boolean; 
 /**
  * The model that writes minutes, and whether it can be reached.
  */

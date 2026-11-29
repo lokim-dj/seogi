@@ -26,6 +26,7 @@ import {
   type SummaryTry,
 } from "@/bindings";
 import { BackIcon, RightIcon } from "../components/icons";
+import DownloadKey from "../components/DownloadKey";
 import DictationSettings from "./DictationSettings";
 import Permissions from "../components/Permissions";
 import PhoneRow from "../components/PhoneRow";
@@ -761,17 +762,12 @@ export default function Settings() {
                     {mode === "local" &&
                     readiness?.ollama_running &&
                     !readiness.summary_ready ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() =>
-                          void commands
-                            .seogiPullSummaryModel()
-                            .then(() => refreshSetup())
-                        }
-                      >
-                        {t("onboarding.need.pull")}
-                      </button>
+                      <DownloadKey
+                        name="summary"
+                        label={t("onboarding.need.pull")}
+                        run={commands.seogiPullSummaryModel}
+                        onDone={() => void refreshSetup()}
+                      />
                     ) : null}
                   </div>
                 </div>
@@ -806,17 +802,12 @@ export default function Settings() {
                   </div>
                   <div className="v">
                     {readiness && !readiness.diarizer_ready ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() =>
-                          void commands
-                            .seogiDownloadDiarizer()
-                            .then(() => refreshSetup())
-                        }
-                      >
-                        {t("settings.download")}
-                      </button>
+                      <DownloadKey
+                        name="diarizer"
+                        label={t("settings.download")}
+                        run={commands.seogiDownloadDiarizer}
+                        onDone={() => void refreshSetup()}
+                      />
                     ) : null}
                     <input
                       type="checkbox"
