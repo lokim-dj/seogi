@@ -1738,6 +1738,8 @@ mod tests {
             codex: true,
             keys: vec!["anthropic".into(), "openai".into()],
             ollama: gemma.clone(),
+            ollama_here: true,
+            ollama_remote: Vec::new(),
         };
         // A plan chosen: that plan, then the model here; never the other
         // plan or a key, not even the same company's.
