@@ -417,6 +417,7 @@ const en: Strings = {
     checkTitle: "{{n}} to check",
     checkLead:
       "Where people disagreed or left it vague. Five seconds of listening settles each.",
+    checkPast: "{{n}} more are marked 'check' in the minutes, shown faintly.",
     listen5: "Hear 5 s",
     listen5From: "Hear 5 seconds from {{time}}",
     reason: {
