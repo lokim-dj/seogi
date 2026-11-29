@@ -305,6 +305,7 @@ const ko = {
     queued: "차례 기다리는 중",
     waitingModel: "받아쓰기 모델 받는 중",
     transcribed: "받아쓰기 끝 · 회의록 기다리는 중",
+    minutesStopped: "회의록 쓰지 못함",
     failedShort: "하지 못함",
     stage: {
       decoding: "파일 읽는 중",
@@ -357,6 +358,7 @@ const ko = {
       "AI 구독의 사용 한도에 걸렸습니다. 한도가 풀리면 알아서 다시 씁니다.",
     summary_unavailable:
       "회의록을 정리할 방법이 없습니다. 로그인하거나 키를 넣으면 바로 씁니다.",
+    summary_limit_stopped: "AI 사용 한도에 걸렸습니다.",
     no_speech: "말소리를 찾지 못했습니다.",
     too_short: "너무 짧은 녹음입니다.",
   },
@@ -475,6 +477,7 @@ const ko = {
       "짧거나 말이 적어서 정리할 이야기가 없었어요. 받아쓴 글은 아래 '자세히'에 있어요.",
     rewriting: "회의록을 다시 쓰는 중입니다.",
     notReady: "회의록이 아직 없습니다.",
+    triedOften: "여러 번 해 봤습니다.",
     speechFailed: "받아쓰지 못했습니다.",
     minutesFailed: "회의록을 쓰지 못했습니다.",
     retranscribe: "다시 받아쓰기",

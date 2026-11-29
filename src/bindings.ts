@@ -3027,8 +3027,10 @@ stage?: string; percent?: number;
 /**
  * Why it is not done, as a short code the screen has words for:
  * `cannot_decode`, `speech_model`, `speech_model_missing`,
- * `summary_model`, `summary_model_refused`, `summary_limit`, `summary_cut_off`,
- * `summary_unavailable`, `no_speech`, `too_short`.
+ * `summary_model`, `summary_model_refused`, `summary_limit`,
+ * `summary_cut_off`, `summary_unavailable`, `no_speech`, `too_short`.
+ * Minutes that failed keep theirs; with `retry_at_ms` 0 nothing
+ * tries them again.
  */
 error?: string; 
 /**
@@ -3170,7 +3172,12 @@ to_check: number;
 /**
  * Tasks ticked off.
  */
-done: number; speakers: number; folder: string }
+done: number; speakers: number; folder: string;
+/**
+ * When it is next tried again after a failure; 0 when it is not
+ * waiting. Transcribed with an error and 0: the minutes stopped.
+ */
+retry_at_ms?: number }
 /**
  * A microphone the system offers.
  */

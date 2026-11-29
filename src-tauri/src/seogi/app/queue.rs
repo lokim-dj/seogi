@@ -260,23 +260,15 @@ impl Secretary {
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
-                    meeting.status = Status::Transcribed;
-                    meeting.stage.clear();
-                    meeting.error = trouble.code.to_string();
-                    meeting.error_detail = trouble.detail;
-                    let give_up =
-                        !trouble.retry || meeting.minutes_attempts >= MAX_MINUTES_ATTEMPTS;
-                    meeting.retry_at_ms = if give_up {
-                        0
-                    } else {
-                        now_ms() + backoff_ms(meeting.minutes_attempts)
-                    };
+                    let after = minutes_failed(&mut meeting, trouble, now_ms());
                     self.save(&meeting, &folder)?;
-                    if give_up {
+                    if after.parked {
                         if let Some(slot) = lock(&self.slots).get_mut(&meeting.id) {
                             slot.parked = true;
                         }
-                        self.notify(
+                    }
+                    match after.notice {
+                        Some(MinutesNotice::WaitingOutLimit) => self.notify(
                             say(
                                 &self.app,
                                 "회의록을 아직 쓰지 못했습니다",
@@ -284,10 +276,23 @@ impl Secretary {
                             ),
                             say(
                                 &self.app,
-                                "받아쓴 글은 저장했습니다. 회의록을 쓰는 모델에 연결되면 다시 씁니다.",
-                                "The transcript is saved. Minutes will be written once the model can be reached.",
+                                "받아쓴 글은 저장했습니다. AI 구독의 사용 한도가 풀리면 다시 씁니다.",
+                                "The transcript is saved. Minutes will be written once the plan's usage limit lifts.",
                             ),
-                        );
+                        ),
+                        Some(MinutesNotice::Stopped) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 쓰지 못했습니다",
+                                "The minutes could not be written",
+                            ),
+                            say(
+                                &self.app,
+                                "여러 번 해 봤지만 쓰지 못했습니다. 받아쓴 글은 저장했습니다. 회의록의 ··· 에서 회의록 다시 쓰기를 눌러 주세요.",
+                                "Tried several times without success. The transcript is saved. Open the minutes and choose Write the minutes again.",
+                            ),
+                        ),
+                        None => {}
                     }
                     return Ok(());
                 }
@@ -577,7 +582,8 @@ impl Secretary {
 
     /// Minutes waiting for another try are tried now: a way to write them
     /// may have appeared (a sign-in, a key, other settings). Only within
-    /// their tries: minutes that used them all up still wait for the user.
+    /// their tries: minutes that used them all up and stopped still wait for
+    /// the user; those waiting out a plan's limit are tried now too.
     pub fn minutes_may_go(&self) {
         let mut any = false;
         for slot in lock(&self.slots).values_mut() {
@@ -618,14 +624,18 @@ impl Secretary {
                 }
                 Err(e) => {
                     let code = llm::trouble_code(&format!("{e:#}"));
-                    return Err(Trouble::new(code, e, true));
+                    let mut trouble = Trouble::new(code, e, true);
+                    trouble.waits_out = llm::waits_out_limit(&to_try[..=index]);
+                    return Err(trouble);
                 }
                 Ok(written) => return Ok(written),
             }
         }
         let e = last.unwrap_or_else(|| anyhow!("there is no way to write minutes"));
         let code = llm::trouble_code(&format!("{e:#}"));
-        Err(Trouble::new(code, e, true))
+        let mut trouble = Trouble::new(code, e, true);
+        trouble.waits_out = llm::waits_out_limit(to_try);
+        Err(trouble)
     }
 
     fn write_minutes_with(
