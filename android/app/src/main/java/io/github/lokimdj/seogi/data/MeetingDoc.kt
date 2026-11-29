@@ -74,16 +74,17 @@ data class MeetingDoc(
      * The tasks in the groups the minutes wrote them in, in their order
      * ("우리 할 일", then "상대 할 일"), as the computer shows them (issue
      * #170). A group's title is shown when there is more than one, or when
-     * the only one is called something else than "할 일". Without sections
-     * (an older `회의.json`), all tasks in one group.
+     * the only one says whose tasks they are ("우리 할 일"), the same rule as
+     * `titleNeeded` in the computer's `src/seogi/lib/tasks.ts`. Without
+     * sections (an older `회의.json`), all tasks in one group.
      */
     val taskGroups: List<TaskGroup>
         get() {
             val groups = sections.filter { it.kind == "tasks" }
             if (groups.isEmpty()) return listOf(TaskGroup(null, tasks))
             return groups.map { s ->
-                val plain = s.title.isBlank() || s.title.replace(" ", "") == "할일"
-                TaskGroup(if (groups.size > 1 || !plain) s.title.ifBlank { null } else null, s.entries)
+                val shown = groups.size > 1 || namesASide(s.title)
+                TaskGroup(if (shown) s.title.ifBlank { null } else null, s.entries)
             }
         }
 
@@ -95,6 +96,11 @@ data class MeetingDoc(
         id?.let { n -> speakers.firstOrNull { it.id == n }?.name?.takeIf { it.isNotBlank() } }
 
     companion object {
+        /** A title that says whose tasks they are, as `sideOf` in the computer's `src/seogi/lib/tasks.ts`. */
+        private val SIDE_TITLE = Regex("^(?:우리|저희|고객|상대\\s*업체|상대방|상대|업체)(?:\\s*(?:쪽|측))?\\s*(?:숙제|할\\s*일)$")
+
+        fun namesASide(title: String): Boolean = SIDE_TITLE.matches(title.trim())
+
         private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
 
         /** Null when the text is not a meeting the phone can read. */
