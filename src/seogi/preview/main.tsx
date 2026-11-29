@@ -237,7 +237,7 @@ const config: Config = {
   mark_shortcut: "Ctrl+Alt+M",
   muted_events: ["weekly"],
   minutes_beside_source: true,
-  drive_upload_own: true,
+  drive_upload_own: false,
   drive_upload_audio: true,
   polish: screen === "settings-polish",
   dictation: {

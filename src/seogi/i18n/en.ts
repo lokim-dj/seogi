@@ -959,7 +959,7 @@ const en: Strings = {
     phoneOffline: "No internet. Seogi looks again in a few minutes.",
     phoneDrive:
       "Google Drive did not answer. Seogi looks again in a few minutes.",
-    driveOwn: "Also put up meetings recorded on this computer",
+    driveOwn: "Also put up this computer's meetings (recorded and brought in)",
     driveOwnHint:
       "When the minutes are ready, the recording, the transcript and the minutes go into the Seogi folder in Drive. Meetings recorded on the phone always go up.",
     driveAudio: "Put up recordings too",
