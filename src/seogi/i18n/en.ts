@@ -360,8 +360,7 @@ const en: Strings = {
       "The AI plan's usage limit was reached. Minutes are written once it resets.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
-    summary_stopped:
-      "The minutes could not be written after several tries. Choose Write the minutes again under ···.",
+    summary_limit_stopped: "The AI usage limit was reached.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",
   },
@@ -480,6 +479,7 @@ const en: Strings = {
       "It was short or quiet, so there was no story to write. The transcript is under 'More' below.",
     rewriting: "The minutes are being written again.",
     notReady: "There are no minutes yet.",
+    triedOften: "Tried several times.",
     needsCheck: "To check",
     lookTabs: "Looking into the recording",
     ask: "Ask this recording",

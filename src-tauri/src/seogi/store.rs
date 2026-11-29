@@ -168,7 +168,8 @@ pub struct Meeting {
     /// Why it is not done, as a short code the screen has words for:
     /// `cannot_decode`, `speech_model`, `speech_model_missing`,
     /// `summary_model`, `summary_model_refused`, `summary_limit`,
-    /// `summary_unavailable`, `summary_stopped`, `no_speech`, `too_short`.
+    /// `summary_unavailable`, `no_speech`, `too_short`. Minutes that failed
+    /// keep theirs; with `retry_at_ms` 0 nothing tries them again.
     #[serde(default)]
     pub error: String,
     /// The error as the failing part reported it, for the log and for help.
@@ -324,6 +325,10 @@ pub struct MeetingSummary {
     pub done: u32,
     pub speakers: u32,
     pub folder: String,
+    /// When it is next tried again after a failure; 0 when it is not
+    /// waiting. Transcribed with an error and 0: the minutes stopped.
+    #[serde(default)]
+    pub retry_at_ms: i64,
 }
 
 impl Meeting {
@@ -409,6 +414,7 @@ impl Meeting {
                 .as_ref()
                 .map_or(0, |t| t.speakers.len() as u32),
             folder: folder.display().to_string(),
+            retry_at_ms: self.retry_at_ms,
         }
     }
 

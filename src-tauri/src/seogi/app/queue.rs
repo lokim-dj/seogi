@@ -246,59 +246,39 @@ impl Secretary {
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
-                    meeting.status = Status::Transcribed;
-                    meeting.stage.clear();
-                    meeting.error = trouble.code.to_string();
-                    meeting.error_detail = trouble.detail;
-                    let next = minutes_next(
-                        trouble.code,
-                        trouble.retry,
-                        trouble.waits_out,
-                        meeting.minutes_attempts,
-                    );
-                    match next {
-                        MinutesNext::Again { after_ms } => {
-                            meeting.retry_at_ms = now_ms() + after_ms;
-                            self.save(&meeting, &folder)?;
-                            // Their tries are used up and a limit holds them:
-                            // said once, then tried every hour until it lifts.
-                            if meeting.minutes_attempts == MAX_MINUTES_ATTEMPTS {
-                                self.notify(
-                                    say(
-                                        &self.app,
-                                        "회의록을 아직 쓰지 못했습니다",
-                                        "The minutes are not written yet",
-                                    ),
-                                    say(
-                                        &self.app,
-                                        "받아쓴 글은 저장했습니다. AI 구독의 사용 한도가 풀리면 다시 씁니다.",
-                                        "The transcript is saved. Minutes will be written once the plan's usage limit lifts.",
-                                    ),
-                                );
-                            }
+                    let after = minutes_failed(&mut meeting, trouble, now_ms());
+                    self.save(&meeting, &folder)?;
+                    if after.parked {
+                        if let Some(slot) = lock(&self.slots).get_mut(&meeting.id) {
+                            slot.parked = true;
                         }
-                        MinutesNext::Stop => {
-                            // Nothing tries again: the meeting says it stopped
-                            // instead of waiting, and the user is told what to press.
-                            meeting.error = "summary_stopped".to_string();
-                            meeting.retry_at_ms = 0;
-                            self.save(&meeting, &folder)?;
-                            if let Some(slot) = lock(&self.slots).get_mut(&meeting.id) {
-                                slot.parked = true;
-                            }
-                            self.notify(
-                                say(
-                                    &self.app,
-                                    "회의록을 쓰지 못했습니다",
-                                    "The minutes could not be written",
-                                ),
-                                say(
-                                    &self.app,
-                                    "여러 번 해 봤지만 쓰지 못했습니다. 받아쓴 글은 저장했습니다. 회의록의 ··· 에서 회의록 다시 쓰기를 눌러 주세요.",
-                                    "Tried several times without success. The transcript is saved. Open the minutes and choose Write the minutes again.",
-                                ),
-                            );
-                        }
+                    }
+                    match after.notice {
+                        Some(MinutesNotice::WaitingOutLimit) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 아직 쓰지 못했습니다",
+                                "The minutes are not written yet",
+                            ),
+                            say(
+                                &self.app,
+                                "받아쓴 글은 저장했습니다. AI 구독의 사용 한도가 풀리면 다시 씁니다.",
+                                "The transcript is saved. Minutes will be written once the plan's usage limit lifts.",
+                            ),
+                        ),
+                        Some(MinutesNotice::Stopped) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 쓰지 못했습니다",
+                                "The minutes could not be written",
+                            ),
+                            say(
+                                &self.app,
+                                "여러 번 해 봤지만 쓰지 못했습니다. 받아쓴 글은 저장했습니다. 회의록의 ··· 에서 회의록 다시 쓰기를 눌러 주세요.",
+                                "Tried several times without success. The transcript is saved. Open the minutes and choose Write the minutes again.",
+                            ),
+                        ),
+                        None => {}
                     }
                     return Ok(());
                 }

@@ -325,8 +325,7 @@ fn backoff_ms(attempts: u32) -> i64 {
 enum MinutesNext {
     /// Tried again after this long.
     Again { after_ms: i64 },
-    /// Not tried again until the user asks or the app starts again; the
-    /// meeting says so (`summary_stopped`).
+    /// Not tried again until the user asks or the app starts again.
     Stop,
 }
 
@@ -348,6 +347,58 @@ fn minutes_next(code: &str, retry: bool, waits_out: bool, attempts: u32) -> Minu
         }
     } else {
         MinutesNext::Stop
+    }
+}
+
+/// What the user is told when minutes fail, besides the meeting itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MinutesNotice {
+    /// Their tries are used up and a plan's limit holds them: they are
+    /// written once it lifts.
+    WaitingOutLimit,
+    /// Nothing tries again until the user asks.
+    Stopped,
+}
+
+/// What the queue does besides saving the meeting after minutes failed.
+#[derive(Debug, PartialEq, Eq)]
+struct AfterFailure {
+    /// Kept out of the queue until the user asks or the app starts again.
+    parked: bool,
+    notice: Option<MinutesNotice>,
+}
+
+/// Writes into `meeting` that its minutes failed with `trouble` at `now`,
+/// and says what else to do. The cause stays in `error`, so the screen says
+/// why; minutes that stopped are told by their state alone: transcribed,
+/// an error, and `retry_at_ms` 0 (#140). The user hears once: when they stop,
+/// or when their tries run out and a plan's limit is waited out.
+fn minutes_failed(meeting: &mut Meeting, trouble: Trouble, now: i64) -> AfterFailure {
+    meeting.status = Status::Transcribed;
+    meeting.stage.clear();
+    meeting.error = trouble.code.to_string();
+    meeting.error_detail = trouble.detail;
+    match minutes_next(
+        trouble.code,
+        trouble.retry,
+        trouble.waits_out,
+        meeting.minutes_attempts,
+    ) {
+        MinutesNext::Again { after_ms } => {
+            meeting.retry_at_ms = now + after_ms;
+            AfterFailure {
+                parked: false,
+                notice: (meeting.minutes_attempts == MAX_MINUTES_ATTEMPTS)
+                    .then_some(MinutesNotice::WaitingOutLimit),
+            }
+        }
+        MinutesNext::Stop => {
+            meeting.retry_at_ms = 0;
+            AfterFailure {
+                parked: true,
+                notice: Some(MinutesNotice::Stopped),
+            }
+        }
     }
 }
 

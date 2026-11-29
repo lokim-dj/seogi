@@ -15,6 +15,7 @@ import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { type Player } from "../../lib/player";
 import { titleNeeded } from "../../lib/tasks";
+import { minutesStopped, troubleWord } from "../../lib/waiting";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
 import { useSeogi, type Jump } from "../../store";
@@ -173,9 +174,10 @@ export function Sheet({
       {!minutes ? (
         <p className="mt-8 mb-0 max-w-[60ch] text-[15px] leading-[1.7] t2">
           {working ? t("minutes.rewriting") : t("minutes.notReady")}{" "}
-          {meeting.error
-            ? t(`trouble.${meeting.error}`, { defaultValue: "" })
+          {troubleWord(meeting)
+            ? t(`trouble.${troubleWord(meeting)}`, { defaultValue: "" })
             : null}
+          {minutesStopped(meeting) ? ` ${t("minutes.triedOften")}` : null}
         </p>
       ) : (
         <>
