@@ -77,10 +77,10 @@ fun MeetingScreen(
     onFixLine: (startMs: Long, text: String) -> Unit = { _, _ -> },
     onNameSpeaker: (id: Int, name: String) -> Unit = { _, _ -> },
     onTake: (OtherEdit) -> Unit = {},
-    /** Where "←" goes back to, by name (#197); the home when null. */
-    backTo: String? = null,
     /** Changes made here that could not reach Drive yet (#186). */
     unsent: Boolean = false,
+    /** Where "←" goes back to, by name (#197); the home when null. */
+    backTo: String? = null,
 ) {
     val zone = ZoneId.systemDefault()
     var more by rememberSaveable { mutableStateOf(false) }
