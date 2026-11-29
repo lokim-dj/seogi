@@ -308,6 +308,7 @@ const en: Strings = {
     queued: "Waiting for its turn",
     waitingModel: "Getting the speech model",
     transcribed: "Transcribed · waiting for the minutes",
+    minutesStopped: "Minutes not written",
     failedShort: "Failed",
     stage: {
       decoding: "Reading the file",
@@ -359,6 +360,8 @@ const en: Strings = {
       "The AI plan's usage limit was reached. Minutes are written once it resets.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
+    summary_stopped:
+      "The minutes could not be written after several tries. Choose Write the minutes again under ···.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",
   },

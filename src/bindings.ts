@@ -2983,7 +2983,7 @@ stage?: string; percent?: number;
  * Why it is not done, as a short code the screen has words for:
  * `cannot_decode`, `speech_model`, `speech_model_missing`,
  * `summary_model`, `summary_model_refused`, `summary_limit`,
- * `summary_unavailable`, `no_speech`, `too_short`.
+ * `summary_unavailable`, `summary_stopped`, `no_speech`, `too_short`.
  */
 error?: string; 
 /**

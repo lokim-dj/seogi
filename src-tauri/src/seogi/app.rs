@@ -64,9 +64,14 @@ pub use tray::{tray_action, tray_menu};
 const BACKOFF_SECS: [i64; 6] = [60, 120, 300, 600, 1_200, 1_800];
 /// A recording that cannot be transcribed after this many tries is failed.
 const MAX_TRANSCRIBE_ATTEMPTS: u32 = 4;
-/// Minutes that cannot be written after this many tries wait for the user
-/// or the next start; the transcript is kept meanwhile.
+/// Minutes that cannot be written after this many tries stop and wait for
+/// the user or the next start ([`minutes_next`]); the transcript is kept
+/// meanwhile.
 const MAX_MINUTES_ATTEMPTS: u32 = 12;
+/// How often minutes held up by a plan's limit are tried once their tries
+/// are used up: a weekly limit can outlast them, and the screen promises
+/// they are written once it lifts (#140).
+const LIMIT_WAIT_MS: i64 = 60 * 60_000;
 /// How often minutes with no way to be written look again for one (a
 /// sign-in, a saved key, a model on this computer). Waiting does not use up
 /// their tries.
@@ -309,6 +314,35 @@ fn transcribe_now<E>(
 fn backoff_ms(attempts: u32) -> i64 {
     let index = (attempts.saturating_sub(1) as usize).min(BACKOFF_SECS.len() - 1);
     BACKOFF_SECS[index] * 1_000
+}
+
+/// What follows minutes that could not be written.
+#[derive(Debug, PartialEq, Eq)]
+enum MinutesNext {
+    /// Tried again after this long.
+    Again { after_ms: i64 },
+    /// Not tried again until the user asks or the app starts again; the
+    /// meeting says so (`summary_stopped`).
+    Stop,
+}
+
+/// What follows the `attempts`-th failure to write minutes with `code`:
+/// within their tries they come back sooner each time; past them a plan's
+/// limit is waited out an hour at a time, and anything else stops (#140).
+fn minutes_next(code: &str, retry: bool, attempts: u32) -> MinutesNext {
+    if !retry {
+        MinutesNext::Stop
+    } else if attempts < MAX_MINUTES_ATTEMPTS {
+        MinutesNext::Again {
+            after_ms: backoff_ms(attempts),
+        }
+    } else if code == "summary_limit" {
+        MinutesNext::Again {
+            after_ms: LIMIT_WAIT_MS,
+        }
+    } else {
+        MinutesNext::Stop
+    }
 }
 
 impl Secretary {

@@ -23,6 +23,9 @@ assert.equal(
   minutesStopped({ status: "transcribed", error: "summary_stopped" }),
   true,
 );
-assert.equal(minutesStopped({ status: "done", error: "summary_stopped" }), false);
+assert.equal(
+  minutesStopped({ status: "done", error: "summary_stopped" }),
+  false,
+);
 
 console.log("waiting: ok");
