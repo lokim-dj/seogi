@@ -1395,6 +1395,43 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_that_lapsed_asks_to_sign_in_again_not_for_a_key() {
+        // Claude Code signed out: its own words, with the API's 401 inside.
+        assert_eq!(
+            trouble_code(
+                r#"Claude Code: Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}}"#
+            ),
+            "summary_login"
+        );
+        // Claude Code with no login at all.
+        assert_eq!(
+            trouble_code("Claude Code: Invalid API key · Please run /login"),
+            "summary_login"
+        );
+        // Codex signed out.
+        assert_eq!(
+            trouble_code(
+                "Codex failed: ERROR: unexpected status 401 Unauthorized: Your authentication token has expired. Please try signing in again."
+            ),
+            "summary_login"
+        );
+        // A key provider's 401 still asks for the key.
+        assert_eq!(
+            trouble_code(
+                r#"API request failed with status 401 Unauthorized: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
+            ),
+            "summary_key"
+        );
+    }
+
+    #[test]
+    fn a_free_tier_burst_is_too_many_requests_not_an_empty_balance() {
+        // Gemini's free tier answers a burst with "quota" words and a 429.
+        let burst = r#"API request failed with status 429 Too Many Requests: [{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.","status":"RESOURCE_EXHAUSTED"}}]"#;
+        assert_eq!(trouble_code(burst), "summary_rate_limit");
+    }
+
+    #[test]
     fn a_command_line_tool_falls_back_to_its_own_choice_of_model() {
         let chosen = Provider::CodexCli {
             model: "Astra".into(),
