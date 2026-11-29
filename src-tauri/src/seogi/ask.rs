@@ -248,6 +248,74 @@ mod tests {
         // The quote that was never said is dropped.
         assert_eq!(answer.sources.len(), 1);
         assert_eq!(answer.sources[0].ms, 9_000);
+        // The words shown are the line's own, not the model's.
+        assert_eq!(
+            answer.sources[0].quote,
+            "착공은 12월 8일로 생각하고 있습니다."
+        );
+    }
+
+    #[test]
+    fn a_quote_whose_amount_is_not_the_lines_is_not_taken_as_support() {
+        let transcript = transcript(&[(1_000, "계약금은 450만 원으로 하기로 했습니다.")]);
+        let retyped = json!({
+            "answer": "계약금은 950만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 950만 원으로 하기로 했습니다"]
+        });
+        let answer = checked(&transcript, &retyped);
+        assert!(answer.unsupported);
+        assert!(answer
+            .sources
+            .iter()
+            .all(|source| !source.quote.contains("950")));
+
+        // The quote is the line's, but the answer's amount is not.
+        let misread = json!({
+            "answer": "계약금은 950만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 450만 원으로 하기로 했습니다"]
+        });
+        let answer = checked(&transcript, &misread);
+        assert!(answer.unsupported);
+        // The line is still shown, so the right amount can be read.
+        assert_eq!(
+            answer.sources[0].quote,
+            "계약금은 450만 원으로 하기로 했습니다."
+        );
+
+        let right = json!({
+            "answer": "계약금은 450만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 450만원으로 하기로"]
+        });
+        let answer = checked(&transcript, &right);
+        assert!(!answer.unsupported);
+        assert_eq!(
+            answer.sources[0].quote,
+            "계약금은 450만 원으로 하기로 했습니다."
+        );
+    }
+
+    #[test]
+    fn a_quote_that_drops_a_negation_or_changes_a_date_is_not_taken_as_support() {
+        let transcript = transcript(&[
+            (1_000, "계약은 이번 주에 하지 않기로 했습니다."),
+            (9_000, "현장 점검은 다음 주 화요일에 다시 합니다."),
+        ]);
+        let dropped = json!({
+            "answer": "계약은 이번 주에 하기로 했다.",
+            "found": true,
+            "quotes": ["계약은 이번 주에 하기로 했습니다"]
+        });
+        assert!(checked(&transcript, &dropped).unsupported);
+
+        let moved = json!({
+            "answer": "현장 점검은 다음 주 수요일에 다시 한다.",
+            "found": true,
+            "quotes": ["현장 점검은 다음 주 수요일에 다시 합니다"]
+        });
+        assert!(checked(&transcript, &moved).unsupported);
     }
 
     #[test]
