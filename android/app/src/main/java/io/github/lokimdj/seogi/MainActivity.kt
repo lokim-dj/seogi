@@ -557,7 +557,7 @@ class MainActivity : ComponentActivity() {
 
         BackHandler(enabled = screen !in setOf(Screen.HOME, Screen.ONBOARDING)) {
             when (screen) {
-                Screen.LICENSES -> screen = Screen.SETTINGS
+                Screen.LICENSES, Screen.DICTATION -> screen = Screen.SETTINGS
                 Screen.MEETING -> closeMeeting()
                 else -> screen = Screen.HOME
             }
@@ -606,7 +606,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onDictation = { screen = Screen.DICTATION },
                     onSettings = { screen = Screen.SETTINGS },
                     onUploads = { screen = Screen.UPLOADS },
                     onRetry = ::retry,
@@ -720,7 +719,8 @@ class MainActivity : ComponentActivity() {
                     download = download,
                     metered = metered(),
                     shortOfSpaceMb = shortOfSpaceMb(),
-                    onBack = { screen = Screen.HOME },
+                    // Reached only from settings, so back goes there.
+                    onBack = { screen = Screen.SETTINGS },
                     onMic = {
                         askDictationPerms.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
                     },
