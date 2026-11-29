@@ -9,7 +9,22 @@ const en: Strings = {
   speaker: "Speaker {{n}}",
   ownerUnknown: "No owner yet",
   dueUnknown: "No due date",
-  failed: "That did not work: {{reason}}",
+  failed: "{{reason, trouble}}",
+  refused: {
+    unknown: "That did not work. Try again.",
+    korean: "That did not work: {{reason}}",
+    no_way:
+      "The way you chose for minutes cannot be used now and no model runs on this computer, so nothing was asked. Check Settings › Minutes.",
+    no_answer:
+      "The way you chose for minutes is not answering. It was not sent anywhere else off this computer. Try again soon.",
+    here_no_answer:
+      "The way you chose for minutes cannot be used now, and the model on this computer did not answer. Check Settings › Minutes.",
+    busy: "It is being transcribed or written right now. Try again when it is done.",
+    changed:
+      "The meeting changed in the meantime, so nothing was done. Try again.",
+    not_transcribed: "There is no transcript yet.",
+    recording: "A recording is already under way.",
+  },
   today: "Today",
   yesterday: "Yesterday",
   keySides: { left: "Left", right: "Right" },
@@ -343,7 +358,7 @@ const en: Strings = {
     waitingModelLong:
       "The speech model is being downloaded. It starts on its own after that.",
     transcribedLong:
-      "The transcript is done. The AI that writes minutes could not be reached and will be tried again. The transcript can be read now.",
+      "The transcript is done. No minutes came back from the AI that writes them; it will be tried again. The transcript can be read now.",
     transcribedWhy:
       "The transcript is done. {{why}} The transcript can be read now.",
     noSpeechLong: "No speech was found in this recording.",
@@ -355,12 +370,19 @@ const en: Strings = {
     cannot_decode: "This file cannot be read.",
     speech_model: "The speech model could not be used. It will be tried again.",
     speech_model_missing: "The speech model is not here yet.",
-    summary_model: "The AI that writes minutes cannot be reached.",
+    summary_model: "No minutes came back from the AI that writes them.",
     summary_cut_off: "The AI's answer was too long and was cut off.",
     summary_model_refused:
       "The chosen AI model cannot be used with this account. Pick another in Settings.",
     summary_limit:
       "The AI plan's usage limit was reached. Minutes are written once it resets.",
+    summary_key: "The API key is not right. Paste it again in Settings.",
+    summary_credit:
+      "This API key has no balance or quota left. Top it up or raise its limit.",
+    summary_login: "You were signed out. Sign in again in Settings.",
+    summary_rate_limit: "The AI is taking too many requests right now.",
+    summary_offline:
+      "The internet is down or the AI's server cannot be reached.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
     summary_limit_stopped: "The AI usage limit was reached.",
@@ -884,6 +906,7 @@ const en: Strings = {
       keyGeminiTop: "The most accurate. Not available with a free key",
       keyGeminiFree: "Fast, and works with a free key",
       notInstalled: "not on this computer",
+      cloud: "runs on a server, not on this computer, so not used",
       notListed: "a name not on the list",
     },
     modelNoOllama: "No summary model has been downloaded to this computer.",
@@ -906,6 +929,22 @@ const en: Strings = {
     },
     removeKey: "Remove key",
     saveKey: "Save key",
+    keyCheck: {
+      works: "The key works. Saved.",
+      wrong:
+        "The API key is not right, so it was not saved. Copy it again and paste it here.",
+      no_credit:
+        "Saved. This key has no balance or quota left, though. Top it up or raise its limit.",
+      unchecked:
+        "Saved. Whether the key is right could not be checked just now. Check the internet and press Try it.",
+    },
+    keyState: {
+      wrong: "The API key is not right. Paste it again.",
+      no_credit:
+        "This API key has no balance or quota left. Top it up or raise its limit, then press Try it.",
+      unchecked:
+        "Whether the key is right is not checked yet. Minutes are tried with it first. Press Try it to check.",
+    },
     speech: "Recording",
     speechModel: "Meeting speech model",
     speechAbout: {

@@ -103,6 +103,15 @@ data class MeetingDoc(
 
         private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; isLenient = true }
 
+        private val UNNAMED = Regex("""^화자 (\d+)$""")
+
+        /**
+         * The number of a speaker the computer could not name: it stores the
+         * name "화자 N" (#197), which the screens show as "말한 사람 N", as
+         * the computer does. Null for a name the user gave.
+         */
+        fun unnamedNumber(name: String): Int? = UNNAMED.find(name)?.groupValues?.get(1)?.toIntOrNull()
+
         /** Null when the text is not a meeting the phone can read. */
         fun parse(text: String): MeetingDoc? =
             runCatching { json.decodeFromString(serializer(), text) }.getOrNull()?.takeIf { it.id.isNotEmpty() }

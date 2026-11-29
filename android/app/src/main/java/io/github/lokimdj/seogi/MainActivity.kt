@@ -378,22 +378,28 @@ class MainActivity : ComponentActivity() {
                 val m = e.meeting ?: return
                 audioState = AudioState.Downloading(0f)
                 val key = e.key
-                lifecycleScope.launch {
+                downloadJob = lifecycleScope.launch {
+                    val me = coroutineContext[kotlinx.coroutines.Job]
                     val file = try {
                         withContext(Dispatchers.IO) {
                             app.meetings.audio(m.id, cacheDir) { p ->
                                 lifecycleScope.launch(Dispatchers.Main) {
-                                    if (openKey == key && audioState is AudioState.Downloading) audioState = AudioState.Downloading(p)
+                                    // Not from a download already stopped (#195).
+                                    if (me?.isActive == true && openKey == key && audioState is AudioState.Downloading) {
+                                        audioState = AudioState.Downloading(p)
+                                    }
                                 }
                             }
                         }
                     } catch (x: MeetingLibrary.NeedLogin) {
                         login()
                         null
+                    } catch (x: kotlinx.coroutines.CancellationException) {
+                        throw x // stopped by the user: [stopDownload] already put the line back
                     } catch (x: Exception) {
                         null
                     }
-                    if (openKey != key) return@launch
+                    if (openKey != key || me?.isActive != true) return@launch
                     if (file == null) {
                         audioState = AudioState.Failed
                     } else {
@@ -405,6 +411,16 @@ class MainActivity : ComponentActivity() {
             }
             is AudioState.Downloading, AudioState.None -> Unit
         }
+    }
+
+    /** The download under way, so "멈추기" can stop it (#195). */
+    private var downloadJob: kotlinx.coroutines.Job? = null
+
+    /** Stops the download; the piece that came stays for the next time. */
+    private fun stopDownload(e: ListEntry) {
+        downloadJob?.cancel()
+        downloadJob = null
+        if (openKey == e.key && audioState is AudioState.Downloading) audioState = AudioState.InDrive(e.meeting?.audioSize)
     }
 
     override fun onStop() {
@@ -714,7 +730,10 @@ class MainActivity : ComponentActivity() {
                             audio = audioState,
                             play = playState,
                             onBack = ::closeMeeting,
+                            // Opened from the meetings list, back goes there and says so (#197).
+                            backTo = if (openedFrom == Screen.UPLOADS) stringResource(R.string.uploads) else null,
                             onPlayAt = { ms -> playAt(e, ms) },
+                            onStopDownload = { stopDownload(e) },
                             onPause = {
                                 player.pause()
                                 playState = playState.copy(playing = false)

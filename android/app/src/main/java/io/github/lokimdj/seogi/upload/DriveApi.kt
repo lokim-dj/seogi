@@ -132,6 +132,8 @@ interface DriveReader : RootDrive {
      * [onProgress] gets the bytes so far and the whole size (0 when unknown).
      */
     fun download(token: String, fileId: String, to: java.io.File, onProgress: (Long, Long) -> Unit)
+    /** Stops the [download] running on [thread] at once, even in a stalled read (#195); it then throws. */
+    fun stopDownload(thread: Thread) {}
     /** Makes a small JSON file in [folderId]; returns its id. */
     fun writeJson(token: String, folderId: String, name: String, text: String): String
     /** Replaces a small JSON file's content. */
@@ -295,6 +297,8 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
 
     override fun readText(token: String, fileId: String): String =
         call("GET", "$API/files/${enc(fileId)}?alt=media", token).body
+
+    override fun stopDownload(thread: Thread) = http.cancelDownload(thread)
 
     override fun download(token: String, fileId: String, to: java.io.File, onProgress: (Long, Long) -> Unit) {
         val code = http.download("$API/files/${enc(fileId)}?alt=media", auth(token), to, onProgress)

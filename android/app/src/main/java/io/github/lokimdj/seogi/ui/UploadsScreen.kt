@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
@@ -55,10 +57,19 @@ fun UploadsScreen(
                 item {
                     Column {
                         T(stringResource(R.string.upload_dest), size = 12.5.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 22.dp))
-                        T(
-                            stringResource(R.string.upload_dest_path), size = 17.sp,
-                            modifier = Modifier.padding(top = 2.dp).clickable(enabled = account != null, onClick = onOpenFolder),
-                        )
+                        // Opens the folder in Drive; "열기" says it can be tapped (#197).
+                        Row(
+                            Modifier.padding(top = 2.dp).clickable(enabled = account != null, role = Role.Button, onClick = onOpenFolder),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            T(stringResource(R.string.upload_dest_path), size = 17.sp)
+                            if (account != null) {
+                                T(
+                                    stringResource(R.string.upload_dest_open), size = 12.5.sp, color = pal.t3, quiet = true,
+                                    modifier = Modifier.padding(start = 10.dp, bottom = 2.dp),
+                                )
+                            }
+                        }
                         if (account != null) {
                             T(stringResource(R.string.upload_dest_account, account.ifEmpty { "Google" }), size = 12.5.sp, color = pal.t3, quiet = true)
                         } else {

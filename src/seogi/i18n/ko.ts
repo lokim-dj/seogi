@@ -6,7 +6,22 @@ const ko = {
   speaker: "말한 사람 {{n}}",
   ownerUnknown: "담당 미정",
   dueUnknown: "기한 미정",
-  failed: "하지 못했습니다: {{reason}}",
+  // 백엔드 오류를 받아 아래 refused 의 한 문장으로 바꿉니다(i18n/index.ts).
+  failed: "{{reason, trouble}}",
+  refused: {
+    unknown: "하지 못했습니다. 다시 해 보세요.",
+    korean: "하지 못했습니다: {{reason}}",
+    no_way:
+      "고른 정리 방법을 지금 쓸 수 없고, 이 컴퓨터에서 도는 모델도 없어 묻지 않았습니다. 설정 › 회의록 정리에서 확인해 주세요.",
+    no_answer:
+      "고른 정리 방법이 지금 답하지 않습니다. 이 컴퓨터 밖 다른 곳에는 보내지 않았습니다. 잠시 뒤 다시 해 보세요.",
+    here_no_answer:
+      "고른 정리 방법을 지금 쓸 수 없고, 이 컴퓨터의 모델도 답하지 않았습니다. 설정 › 회의록 정리에서 확인해 주세요.",
+    busy: "지금 받아쓰거나 정리하는 중입니다. 끝난 뒤 다시 해 보세요.",
+    changed: "그 사이에 회의가 바뀌어 하지 않았습니다. 다시 해 보세요.",
+    not_transcribed: "아직 받아쓴 글이 없습니다.",
+    recording: "이미 녹음하고 있습니다.",
+  },
   today: "오늘",
   yesterday: "어제",
   keySides: { left: "왼쪽", right: "오른쪽" },
@@ -338,7 +353,7 @@ const ko = {
     waitingModelLong:
       "받아쓰기 모델을 내려받는 중입니다. 다 받으면 알아서 시작합니다.",
     transcribedLong:
-      "받아쓰기는 끝났습니다. 회의록을 쓰는 AI에 연결되지 않아 잠시 뒤 다시 씁니다. 받아쓴 글은 지금 볼 수 있습니다.",
+      "받아쓰기는 끝났습니다. 회의록을 쓰는 AI에게서 회의록을 받지 못해 잠시 뒤 다시 씁니다. 받아쓴 글은 지금 볼 수 있습니다.",
     transcribedWhy:
       "받아쓰기는 끝났습니다. {{why}} 받아쓴 글은 지금 볼 수 있습니다.",
     noSpeechLong: "이 녹음에서는 말소리를 찾지 못했습니다.",
@@ -350,12 +365,18 @@ const ko = {
     cannot_decode: "이 파일은 읽을 수 없습니다.",
     speech_model: "받아쓰기 모델을 쓸 수 없었습니다. 잠시 뒤 다시 합니다.",
     speech_model_missing: "받아쓰기 모델이 아직 없습니다.",
-    summary_model: "회의록을 쓰는 AI에 연결되지 않습니다.",
+    summary_model: "회의록을 쓰는 AI에게서 회의록을 받지 못했습니다.",
     summary_cut_off: "AI의 답이 너무 길어 중간에 끊겼습니다.",
     summary_model_refused:
       "고른 AI 모델을 이 계정에서 쓸 수 없습니다. 설정에서 모델을 다시 골라 주세요.",
     summary_limit:
       "AI 구독의 사용 한도에 걸렸습니다. 한도가 풀리면 알아서 다시 씁니다.",
+    summary_key: "API 키가 맞지 않습니다. 설정에서 키를 다시 붙여 넣어 주세요.",
+    summary_credit:
+      "이 API 키의 잔액이나 사용 한도가 다 됐습니다. 충전하거나 한도를 늘려 주세요.",
+    summary_login: "로그인이 풀렸습니다. 설정에서 다시 로그인해 주세요.",
+    summary_rate_limit: "AI에 요청이 몰려 잠시 받지 않습니다.",
+    summary_offline: "인터넷이 끊겼거나 AI 서버에 닿지 않습니다.",
     summary_unavailable:
       "회의록을 정리할 방법이 없습니다. 로그인하거나 키를 넣으면 바로 씁니다.",
     summary_limit_stopped: "AI 사용 한도에 걸렸습니다.",
@@ -870,6 +891,7 @@ const ko = {
       keyGeminiTop: "가장 정확합니다. 무료 키로는 쓸 수 없어요",
       keyGeminiFree: "빠르고, 무료 키로도 쓸 수 있어요",
       notInstalled: "이 컴퓨터에 없음",
+      cloud: "컴퓨터 밖 서버에서 도는 모델이라 쓰지 않음",
       notListed: "목록에 없는 이름",
     },
     modelNoOllama: "이 컴퓨터에 받아 둔 정리용 모델이 없습니다.",
@@ -892,6 +914,22 @@ const ko = {
     },
     removeKey: "키 지우기",
     saveKey: "키 저장",
+    keyCheck: {
+      works: "키가 맞습니다. 저장했습니다.",
+      wrong:
+        "API 키가 맞지 않아 저장하지 않았습니다. 키를 다시 복사해 붙여 넣어 주세요.",
+      no_credit:
+        "저장했습니다. 다만 이 키의 잔액이나 사용 한도가 다 됐습니다. 충전하거나 한도를 늘려 주세요.",
+      unchecked:
+        "저장했습니다. 다만 지금은 키가 맞는지 확인하지 못했습니다. 인터넷을 확인하고 '시험해 보기'를 눌러 주세요.",
+    },
+    keyState: {
+      wrong: "API 키가 맞지 않습니다. 키를 다시 붙여 넣어 주세요.",
+      no_credit:
+        "이 API 키의 잔액이나 사용 한도가 다 됐습니다. 충전하거나 한도를 늘린 뒤 '시험해 보기'를 눌러 주세요.",
+      unchecked:
+        "키가 맞는지 아직 확인하지 못했습니다. 회의록은 이 키로 먼저 써 봅니다. '시험해 보기'로 확인할 수 있습니다.",
+    },
     speech: "녹음",
     speechModel: "회의 받아쓰기 모델",
     speechAbout: {

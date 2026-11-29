@@ -2,6 +2,7 @@
 //! lines, words and speakers' names, and questions about it.
 
 use super::*;
+use crate::seogi::refusal::Refusal;
 
 impl Secretary {
     /// Answers a question about a meeting from its transcript, with the
@@ -13,16 +14,21 @@ impl Secretary {
             .transcript
             .as_ref()
             .map(super::transcript::Transcript::as_read)
-            .ok_or_else(|| anyhow!("it has not been transcribed yet"))?;
+            .ok_or(Refusal::NotTranscribed)?;
         let keychain = |name: &str| super::secrets::get(name);
+        // The chosen way, then a model on this computer; never another
+        // company's plan or a paid key in its place (ADR 0002).
+        let chosen = self.config().summary;
+        let ways = Ways::look(&chosen, &|name| super::secrets::has(name));
+        let asking = match ways.models_here(&chosen) {
+            Some((here, url)) => ways.to_ask(&chosen, here, &url),
+            None => {
+                let here = llm::ollama_models(llm::LOCAL_OLLAMA);
+                ways.to_ask(&chosen, &here, llm::LOCAL_OLLAMA)
+            }
+        };
         let gaps_ms: Vec<u64> = meeting.gaps.iter().map(|gap| gap.at_ms).collect();
-        super::ask::answer(
-            &transcript,
-            &gaps_ms,
-            question,
-            &self.config().summary,
-            &keychain,
-        )
+        super::ask::answer_with_first(&transcript, &gaps_ms, question, &asking, &keychain)
     }
 
     // ----- what the user tells the app --------------------------------------
@@ -31,7 +37,7 @@ impl Secretary {
         let folder = self.folder(id)?;
         let meeting = Library::read(&folder)?;
         if meeting.status == Status::Working {
-            bail!("it is being worked on right now");
+            bail!(Refusal::Busy);
         }
         Ok((meeting, folder))
     }
@@ -525,7 +531,7 @@ fn naming_of(meeting: &Meeting) -> Naming {
 /// undone is that naming and nothing else. Nothing changes otherwise.
 pub(super) fn put_back_naming(meeting: &mut Meeting, kept: &Naming, now: &Naming) -> Result<()> {
     if naming_of(meeting) != *now {
-        bail!("who said what has changed since");
+        bail!(Refusal::Changed);
     }
     let same_task = |a: &KeptTask, b: &KeptTask| a.text == b.text && a.at_ms == b.at_ms;
     if kept.tasks.len() != now.tasks.len()
@@ -535,7 +541,7 @@ pub(super) fn put_back_naming(meeting: &mut Meeting, kept: &Naming, now: &Naming
             .zip(&now.tasks)
             .any(|(a, b)| !same_task(a, b))
     {
-        bail!("the minutes have changed since");
+        bail!(Refusal::Changed);
     }
     let mut transcript = meeting
         .transcript

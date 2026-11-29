@@ -17,6 +17,7 @@ use super::calendar::{self, Event, TitleRule};
 use super::config::{self, Config};
 use super::dictation::{self, Dictation, DictationStatus};
 use super::edits::Conflict;
+use super::key_check::{self, KeyCheck};
 use super::llm::{self, Provider};
 use super::mac_calendar::{self, MacCalendar};
 use super::phone::PhoneStatus;
@@ -780,21 +781,76 @@ pub async fn seogi_audio_snippet(
     .await
 }
 
+/// The way a key called `name` is checked with: the one chosen in the
+/// settings when it uses that key, otherwise the model first offered for it.
+fn key_provider(chosen: &Provider, name: &str) -> Option<Provider> {
+    match chosen {
+        Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. } if key == name => {
+            Some(chosen.clone())
+        }
+        _ => llm::key_way(name),
+    }
+}
+
+/// The key a way uses, when it uses one.
+fn key_of(provider: &Provider) -> Option<&str> {
+    match provider {
+        Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. }
+            if !key.is_empty() =>
+        {
+            Some(key)
+        }
+        _ => None,
+    }
+}
+
 /// Saves the user's own API key under `name` (`openai`, `anthropic`,
-/// `gemini`) in the operating system's keychain.
+/// `gemini`) in the operating system's keychain, after asking its company
+/// one tiny question with it. A key the company refuses is not saved; one
+/// with no balance left, or one that could not be checked (no internet), is
+/// saved and said so. Returns what the check said.
 #[tauri::command]
 #[specta::specta]
 pub async fn seogi_set_key(
     secretary: State<'_, Arc<Secretary>>,
     name: String,
     value: String,
-) -> Result<(), String> {
+) -> Result<KeyCheck, String> {
     let secretary = secretary.inner().clone();
     off_screen(move || {
+        let value = value.trim().to_string();
+        if value.is_empty() {
+            return Err("the key is empty".to_string());
+        }
+        let check = match key_provider(&secretary.config().summary, &name) {
+            Some(provider) => {
+                let secrets = |asked: &str| {
+                    if asked == name {
+                        Some(value.clone())
+                    } else {
+                        super::secrets::get(asked)
+                    }
+                };
+                match ask_tiny(&provider, &secrets) {
+                    Ok(()) => KeyCheck::Works,
+                    Err(reason) => {
+                        // The provider's own message; the key travels in a
+                        // header and never goes into it.
+                        log::warn!("checking the {name} key failed: {reason}");
+                        KeyCheck::from_trouble(Some(llm::trouble_code(&reason)))
+                    }
+                }
+            }
+            None => KeyCheck::Unchecked,
+        };
+        if !check.keeps() {
+            return Ok(check);
+        }
         super::secrets::set(&name, &value).map_err(text)?;
+        key_check::Checks::new(secretary.data_dir()).record(&name, check);
         // Minutes waiting for a way to be written may have one now.
         secretary.minutes_may_go();
-        Ok(())
+        Ok(check)
     })
     .await
 }
@@ -809,8 +865,17 @@ pub async fn seogi_has_key(name: String) -> Result<bool, String> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn seogi_remove_key(name: String) -> Result<(), String> {
-    off_screen(move || super::secrets::remove(&name).map_err(text)).await
+pub async fn seogi_remove_key(
+    secretary: State<'_, Arc<Secretary>>,
+    name: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        super::secrets::remove(&name).map_err(text)?;
+        key_check::Checks::new(secretary.data_dir()).forget(&name);
+        Ok(())
+    })
+    .await
 }
 
 /// Asks a meeting's recording a question. The answer comes with the words
@@ -993,6 +1058,9 @@ pub struct Readiness {
     /// The model that writes minutes, and whether it can be reached.
     pub summary: String,
     pub summary_ready: bool,
+    /// What checking the chosen way's key said; `None` when the way uses no
+    /// key, or its key was saved before keys were checked.
+    pub summary_key_check: Option<KeyCheck>,
     /// The chosen model was refused, so the tool's own choice writes the
     /// minutes until another is picked.
     pub summary_model_refused: bool,
@@ -1061,6 +1129,8 @@ pub async fn seogi_readiness(
         let ollama_models = ollama_listing.unwrap_or_default();
         let claude_cli = llm::find_claude_cli().is_some();
         let codex_cli = llm::find_codex_cli().is_some();
+        let checks = key_check::Checks::new(secretary.data_dir());
+        let summary_key_check = key_of(&config.summary).and_then(|key| checks.get(key));
         let summary_ready = match &config.summary {
             Provider::Ollama { model, .. } => ollama_models
                 .iter()
@@ -1072,13 +1142,20 @@ pub async fn seogi_readiness(
             Provider::CodexCli { .. } => {
                 codex_cli && sign_in::status(Tool::Codex) == SignIn::SignedIn
             }
-            // A key is needed; whether it works shows when it is used.
+            // A key is needed, and one its company refused, or that could
+            // not be checked, is not ready.
             Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. } => {
-                key.is_empty() || super::secrets::has(key)
+                key.is_empty() || (super::secrets::has(key) && key_check::ready(checks.get(key)))
             }
         };
 
-        let summary_fallback = if summary_ready {
+        // A saved key that was not refused is still tried first, as the
+        // queue does (`Ways::can_use` asks only that it is saved): no other
+        // way is named while it is not known to be wrong.
+        let key_still_tried = key_of(&config.summary).is_some_and(|key| {
+            super::secrets::has(key) && checks.get(key) != Some(KeyCheck::Wrong)
+        });
+        let summary_fallback = if summary_ready || key_still_tried {
             None
         } else {
             llm::Ways::look(&config.summary, &|name| super::secrets::has(name))
@@ -1113,6 +1190,7 @@ pub async fn seogi_readiness(
             codex_cli,
             summary: config.summary.label(),
             summary_ready,
+            summary_key_check,
             summary_model_refused: llm::model_refused(&config.summary),
             summary_fallback,
             claude_models: llm::claude_models(),
@@ -1642,23 +1720,45 @@ fn try_summary_schema() -> serde_json::Value {
     })
 }
 
+/// Asks `provider` one tiny question; the error as it reported it when it
+/// did not answer.
+fn ask_tiny(provider: &Provider, secrets: llm::Secrets<'_>) -> Result<(), String> {
+    let schema = try_summary_schema();
+    let request = llm::Request {
+        system: "Answer with the JSON object {\"ok\": true}.",
+        user: "ok?",
+        schema: &schema,
+    };
+    llm::complete(provider, &request, secrets)
+        .map(|_| ())
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// Asks the minutes model one tiny question, to show that the chosen model
 /// answers and how quickly.
 #[tauri::command]
 #[specta::specta]
 pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<SummaryTry, String> {
+    let secretary = secretary.inner().clone();
     let provider = secretary.config().summary;
     off_screen(move || {
-        let schema = try_summary_schema();
-        let request = llm::Request {
-            system: "Answer with the JSON object {\"ok\": true}.",
-            user: "ok?",
-            schema: &schema,
-        };
         let started = std::time::Instant::now();
         let secrets = |name: &str| super::secrets::get(name);
-        let answer = llm::complete(&provider, &request, &secrets);
+        let answer = ask_tiny(&provider, &secrets);
         let ms = started.elapsed().as_millis() as u32;
+        // A try with a key is a check of it too: one that was refused, or
+        // could not be checked when it was saved, says so again here.
+        if let Some(key) = key_of(&provider) {
+            let check = KeyCheck::from_trouble(
+                answer
+                    .as_ref()
+                    .err()
+                    .map(|reason| llm::trouble_code(reason)),
+            );
+            if check != KeyCheck::Unchecked {
+                key_check::Checks::new(secretary.data_dir()).record(key, check);
+            }
+        }
         Ok(match answer {
             Ok(_) => SummaryTry {
                 ok: true,
@@ -1666,8 +1766,7 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
                 model: llm::in_use(&provider).label(),
                 trouble: String::new(),
             },
-            Err(e) => {
-                let reason = format!("{e:#}");
+            Err(reason) => {
                 let model = llm::in_use(&provider).label();
                 // The reason is the provider's own message; the key never
                 // goes into it (it travels in a header or the tool's login).

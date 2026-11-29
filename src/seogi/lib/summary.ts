@@ -12,6 +12,19 @@ export function modeOf(provider: Provider): Mode {
   return "key";
 }
 
+/**
+ * Whether an Ollama model is one of Ollama's cloud models, which answer from
+ * Ollama's servers even through this computer: the `cloud` tag or a tag
+ * ending in `-cloud` (https://docs.ollama.com/cloud/models). The same rule
+ * as `llm::is_cloud_model`.
+ */
+export function isCloudModel(model: string): boolean {
+  const at = model.lastIndexOf(":");
+  if (at < 0) return false;
+  const tag = model.slice(at + 1).toLowerCase();
+  return tag === "cloud" || tag.endsWith("-cloud");
+}
+
 export const LOCAL: Provider = {
   kind: "ollama",
   base_url: "http://localhost:11434",
@@ -227,9 +240,11 @@ export function modelOptions(
       id: saved,
       label: saved,
       aboutKey:
-        provider.kind === "ollama"
-          ? "settings.models.notInstalled"
-          : "settings.models.notListed",
+        provider.kind !== "ollama"
+          ? "settings.models.notListed"
+          : isCloudModel(saved)
+            ? "settings.models.cloud"
+            : "settings.models.notInstalled",
       recommended: false,
     });
   }
