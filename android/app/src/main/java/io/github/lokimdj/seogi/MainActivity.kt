@@ -514,11 +514,12 @@ class MainActivity : ComponentActivity() {
 
         // A permission asked twice and refused: Android no longer shows the
         // dialog, so the key opens the app's settings instead.
-        var asked by rememberSaveable { mutableStateOf(setOf<String>()) }
+        // Remembered across starts (#184): after the app is opened again the
+        // first tap still opens the settings, not a dialog Android keeps hidden.
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
         fun request(p: String) {
-            if (p in asked && !shouldShowRequestPermissionRationale(p)) openAppSettings() else ask.launch(p)
-            asked = asked + p
+            if (p in settings.askedPermissions && !shouldShowRequestPermissionRationale(p)) openAppSettings() else ask.launch(p)
+            settings.markAsked(p)
         }
         val askMicThenRecord = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             refresh()

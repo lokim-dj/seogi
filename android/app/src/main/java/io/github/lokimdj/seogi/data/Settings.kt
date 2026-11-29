@@ -30,6 +30,20 @@ class Settings(context: Context) {
         get() = prefs.getString(KEY_FOLDER, null)
         set(v) = prefs.edit().putString(KEY_FOLDER, v).apply()
 
+    /**
+     * Permissions asked for at least once on this install. Android stops
+     * showing a permission's dialog after it was refused twice, so the
+     * screens open the app's settings instead; kept here, not only on the
+     * screen, so that holds after the app is opened again (#184).
+     */
+    val askedPermissions: Set<String>
+        get() = prefs.getStringSet(KEY_ASKED, null).orEmpty().toSet()
+
+    fun markAsked(permission: String) {
+        val now = askedPermissions
+        if (permission !in now) prefs.edit().putStringSet(KEY_ASKED, now + permission).apply()
+    }
+
     fun setEmail(value: String?) {
         if (value != _email.value) driveFolderId = null
         prefs.edit().putString(KEY_EMAIL, value).apply()
@@ -46,5 +60,6 @@ class Settings(context: Context) {
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_FOLDER = "drive_folder_id"
+        const val KEY_ASKED = "asked_permissions"
     }
 }
