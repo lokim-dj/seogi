@@ -18,6 +18,19 @@ const EN =
 assert.ok(ko.people.typeHint.includes(KO), ko.people.typeHint);
 assert.ok(en.people.typeHint.includes(EN), en.people.typeHint);
 
+// The leads above the fields (the recording screen, the minutes' meeting
+// details) say it too, in a shorter sentence.
+const KO_SHORT =
+  "이름은 고른 AI에 같이 가고, ‘내 컴퓨터’면 밖으로 나가지 않아요.";
+const EN_SHORT =
+  "Names go to the AI you chose too; with 'This computer' they stay here.";
+for (const text of [ko.recording.contextHint, ko.context.lead]) {
+  assert.ok(text.includes(KO_SHORT), `ko says where names go: ${text}`);
+}
+for (const text of [en.recording.contextHint, en.context.lead]) {
+  assert.ok(text.includes(EN_SHORT), `en says where names go: ${text}`);
+}
+
 const all = (value: unknown): string[] =>
   typeof value === "string"
     ? [value]
