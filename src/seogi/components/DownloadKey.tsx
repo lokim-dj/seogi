@@ -1,33 +1,15 @@
 // A key that downloads a model in one long request (the minutes model
 // through Ollama, the model that tells speakers apart): it says it is
 // working and cannot be pressed again until the request ends, and when it
-// fails it says so with a key to try again. A download keeps going when
-// the settings are left, so coming back still shows it under way.
+// fails it says so with a key to try again. The download is shared
+// (lib/downloads.ts), so coming back to the settings, or opening them from
+// the first-run screen mid-download, still shows it under way.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Result } from "@/bindings";
 import { NS } from "../i18n";
-
-type Outcome = "ok" | "failed";
-
-/** The downloads under way, by name, kept past the key leaving the screen. */
-const underWay = new Map<string, Promise<Outcome>>();
-
-/** Starts the download named `name`, or joins the one already under way. */
-export function startDownload(
-  name: string,
-  run: () => Promise<Result<null, string>>,
-): Promise<Outcome> {
-  const going = underWay.get(name);
-  if (going) return going;
-  const started = run()
-    .then((result): Outcome => (result.status === "ok" ? "ok" : "failed"))
-    .catch((): Outcome => "failed")
-    .finally(() => underWay.delete(name));
-  underWay.set(name, started);
-  return started;
-}
+import { downloading, startDownload, type Outcome } from "../lib/downloads";
 
 export default function DownloadKey({
   name,
@@ -45,7 +27,7 @@ export default function DownloadKey({
 }) {
   const { t } = useTranslation(NS);
   const [state, setState] = useState<"idle" | "busy" | Outcome>(() =>
-    underWay.has(name) ? "busy" : "idle",
+    downloading(name) ? "busy" : "idle",
   );
 
   const follow = (going: Promise<Outcome>) => {
@@ -57,7 +39,7 @@ export default function DownloadKey({
   };
 
   useEffect(() => {
-    const going = underWay.get(name);
+    const going = downloading(name);
     if (going) follow(going);
     // Only when the key appears: a download started elsewhere is joined.
   }, [name]);
