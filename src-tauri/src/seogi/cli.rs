@@ -499,6 +499,7 @@ fn transcribe(app: &AppHandle, args: &CliArgs, file: &Path) -> Result<(Transcrip
         mentions: &[],
         diarize: !args.seogi_no_diarize,
         model_id: args.model.as_deref(),
+        gaps_ms: &[],
     };
     let outcome = pipeline::transcribe(app, &request, &monitor)
         .map_err(Failure::Run)?

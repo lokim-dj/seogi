@@ -81,8 +81,15 @@ struct Run {
 
 /// Cuts `speech` (the stretches where someone talks, in order) into chunks,
 /// labelled from `turns`. `pcm` is only read to find the quietest place to
-/// cut speech that runs longer than a chunk may.
-pub fn plan(speech: &[Range<usize>], turns: &[Turn], pcm: &[f32], rules: &Rules) -> Vec<Chunk> {
+/// cut speech that runs longer than a chunk may. `cuts` are places in the
+/// recording where the talk is not continuous (the microphone was away).
+pub fn plan(
+    speech: &[Range<usize>],
+    turns: &[Turn],
+    pcm: &[f32],
+    rules: &Rules,
+    _cuts: &[usize],
+) -> Vec<Chunk> {
     let mut sorted_turns = turns.to_vec();
     sorted_turns.sort_by_key(|turn| (turn.start, turn.speaker));
 
@@ -327,10 +334,26 @@ mod tests {
         vec![0.0; secs(seconds)]
     }
 
+    /// #119: one speaker talks through a microphone gap at 5.1 s. The file
+    /// holds no silence for the gap, so the two sides touch; no chunk, no
+    /// run of the speech model, may hold words from both.
+    #[test]
+    fn a_chunk_does_not_run_across_a_microphone_gap() {
+        let gap_at = 5_100 * RATE / 1000;
+        let speech = [0..gap_at - RATE / 10, gap_at + RATE / 10..9 * RATE];
+        let pcm = vec![0.1f32; 10 * RATE];
+        let plan = plan(&speech, &[], &pcm, &Rules::for_window(30.0), &[gap_at]);
+        assert!(
+            plan.iter()
+                .all(|c| !(c.range.start < gap_at && gap_at < c.range.end)),
+            "a chunk spans the gap: {plan:?}"
+        );
+    }
+
     #[test]
     fn without_speakers_speech_joins_across_short_pauses() {
         let speech = [span(0.0, 5.0), span(5.5, 9.0), span(20.0, 22.0)];
-        let chunks = plan(&speech, &[], &silence(25.0), &rules());
+        let chunks = plan(&speech, &[], &silence(25.0), &rules(), &[]);
         assert_eq!(
             chunks,
             vec![
@@ -350,7 +373,7 @@ mod tests {
     fn a_change_of_speaker_inside_continuous_speech_cuts_the_chunk() {
         let speech = [span(0.0, 9.0)];
         let turns = [turn(0.0, 5.0, 1), turn(5.0, 9.0, 2)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].speaker, 1);
         assert_eq!(chunks[1].speaker, 2);
@@ -362,7 +385,7 @@ mod tests {
     fn a_word_said_over_someone_does_not_cut_their_sentence() {
         let speech = [span(0.0, 10.0)];
         let turns = [turn(0.0, 10.0, 1), turn(4.0, 4.3, 2)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(
             chunks,
             vec![Chunk {
@@ -376,7 +399,7 @@ mod tests {
     fn a_brief_switch_in_the_middle_of_speech_is_folded() {
         let speech = [span(0.0, 10.0)];
         let turns = [turn(0.0, 4.0, 1), turn(4.0, 4.4, 2), turn(4.4, 10.0, 1)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].speaker, 1);
     }
@@ -385,7 +408,7 @@ mod tests {
     fn a_short_answer_between_pauses_keeps_its_speaker() {
         let speech = [span(0.0, 4.0), span(4.6, 5.0), span(5.6, 9.0)];
         let turns = [turn(0.0, 4.0, 1), turn(4.6, 5.0, 2), turn(5.6, 9.0, 1)];
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules(), &[]);
         assert_eq!(
             chunks.iter().map(|c| c.speaker).collect::<Vec<_>>(),
             vec![1, 2, 1]
@@ -397,7 +420,7 @@ mod tests {
         // The diarizer starts a turn late and ends it early.
         let speech = [span(0.0, 6.0)];
         let turns = [turn(1.0, 5.0, 2)];
-        let chunks = plan(&speech, &turns, &silence(6.0), &rules());
+        let chunks = plan(&speech, &turns, &silence(6.0), &rules(), &[]);
         assert_eq!(
             chunks,
             vec![Chunk {
@@ -407,7 +430,7 @@ mod tests {
         );
         // And a stretch with no turn near it stays unknown.
         let far = [span(50.0, 52.0)];
-        let chunks = plan(&far, &turns, &silence(60.0), &rules());
+        let chunks = plan(&far, &turns, &silence(60.0), &rules(), &[]);
         assert_eq!(chunks[0].speaker, 0);
     }
 
@@ -420,7 +443,7 @@ mod tests {
             *sample = 0.0;
         }
         let rules = rules();
-        let chunks = plan(&speech, &[], &pcm, &rules);
+        let chunks = plan(&speech, &[], &pcm, &rules, &[]);
         assert!(chunks.len() >= 3);
         assert!(chunks.iter().all(|c| c.range.len() <= rules.max_chunk));
         assert_eq!(chunks.first().unwrap().range.start, 0);
@@ -435,7 +458,13 @@ mod tests {
     #[test]
     fn one_speaker_talking_long_is_cut_at_a_pause() {
         let speech = [span(0.0, 20.0), span(20.8, 45.0)];
-        let chunks = plan(&speech, &[turn(0.0, 45.0, 1)], &silence(46.0), &rules());
+        let chunks = plan(
+            &speech,
+            &[turn(0.0, 45.0, 1)],
+            &silence(46.0),
+            &rules(),
+            &[],
+        );
         assert_eq!(
             chunks,
             vec![
@@ -456,7 +485,7 @@ mod tests {
         let speech = [span(1.0, 3.0), span(3.1, 5.0), span(9.0, 10.0)];
         let turns = [turn(1.0, 3.0, 1), turn(3.1, 5.0, 2), turn(9.0, 10.0, 1)];
         let rules = Rules::for_window(30.0);
-        let chunks = plan(&speech, &turns, &silence(10.0), &rules);
+        let chunks = plan(&speech, &turns, &silence(10.0), &rules, &[]);
         assert_eq!(chunks.len(), 3);
         assert_eq!(chunks[0].range.start, secs(1.0) - rules.pad);
         // 0.1 s between the first two: each takes half.
@@ -470,7 +499,7 @@ mod tests {
     #[test]
     fn blips_of_sound_are_not_transcribed() {
         let speech = [span(1.0, 1.1), span(5.0, 7.0)];
-        let chunks = plan(&speech, &[], &silence(8.0), &rules());
+        let chunks = plan(&speech, &[], &silence(8.0), &rules(), &[]);
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].range, span(5.0, 7.0));
     }
