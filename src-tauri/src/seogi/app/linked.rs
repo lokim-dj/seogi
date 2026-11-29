@@ -79,6 +79,7 @@ impl Secretary {
     /// until the user is done there.
     pub fn phone_connect(&self, open: impl FnOnce(&str) -> Result<()>) -> Result<String> {
         let account = self.phone.connect(open)?;
+        self.uploads.note_new_connection();
         self.uploads.wake_up();
         Ok(account)
     }
