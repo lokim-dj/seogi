@@ -533,13 +533,14 @@ pub fn seogi_config(secretary: State<'_, Arc<Secretary>>) -> Config {
 #[specta::specta]
 pub async fn seogi_set_config(
     secretary: State<'_, Arc<Secretary>>,
-    mut config: Config,
+    before: Config,
+    mut after: Config,
 ) -> Result<(), String> {
     let secretary = secretary.inner().clone();
     off_screen(move || {
         // Only a model its tool lists is kept.
-        config.summary = config.summary.tidied(&llm::codex_models());
-        secretary.set_config(config).map_err(text)
+        after.summary = after.summary.tidied(&llm::codex_models());
+        secretary.set_config(&before, &after).map_err(text)
     })
     .await
 }

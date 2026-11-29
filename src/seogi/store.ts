@@ -304,7 +304,13 @@ export const useSeogi = create<Seogi>((set, get) => ({
   putOffSpeechNotice: () => set({ speechNoticeLater: true }),
 
   saveConfig: async (config) => {
-    const result = await commands.seogiSetConfig(config);
+    // The copy the screen changed goes with it: only what differs is saved,
+    // so a setting changed elsewhere meanwhile (an event muted in the
+    // banner) is not undone by this copy.
+    const result = await commands.seogiSetConfig(
+      get().config ?? config,
+      config,
+    );
     if (result.status === "error") return result.error;
     set({ config });
     void get().refreshSetup();
