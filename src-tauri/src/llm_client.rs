@@ -384,7 +384,8 @@ pub async fn send_chat_completion(
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
     if provider.api_format == PostProcessApiFormat::Anthropic {
-        return send_anthropic_message(provider, api_key, model, prompt).await;
+        return send_anthropic_message(provider, api_key, model, prompt, ANTHROPIC_MAX_TOKENS)
+            .await;
     }
 
     send_chat_completion_with_schema(
@@ -680,12 +681,13 @@ pub async fn send_chat_completion_with_schema(
 /// Used by every provider with the Anthropic format (the built-in Anthropic
 /// provider and a custom provider set to it). None of them use structured
 /// output, and thinking is off unless requested, so no reasoning fields are
-/// needed.
-async fn send_anthropic_message(
+/// needed. The answer may be at most `max_tokens` long.
+pub(crate) async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
     prompt: String,
+    max_tokens: u32,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
 
@@ -696,7 +698,7 @@ async fn send_anthropic_message(
 
     let request_body = AnthropicMessagesRequest {
         model: model.to_string(),
-        max_tokens: ANTHROPIC_MAX_TOKENS,
+        max_tokens,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: prompt,
@@ -738,7 +740,7 @@ async fn send_anthropic_message(
     if message.stop_reason.as_deref() == Some("max_tokens") {
         return Err(format!(
             "Response was truncated at the {} token limit",
-            ANTHROPIC_MAX_TOKENS
+            max_tokens
         ));
     }
 

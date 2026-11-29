@@ -653,11 +653,21 @@ fn open_ai_compatible(
 }
 
 fn anthropic(model: &str, api_key: String, request: &Request<'_>) -> Result<String> {
+    anthropic_at("https://api.anthropic.com/v1", model, api_key, request)
+}
+
+/// [`anthropic`] at `base_url`, which tests point at this computer.
+fn anthropic_at(
+    base_url: &str,
+    model: &str,
+    api_key: String,
+    request: &Request<'_>,
+) -> Result<String> {
     use crate::settings::{PostProcessApiFormat, PostProcessProvider};
     let provider = PostProcessProvider {
         id: "anthropic".to_string(),
         label: "Anthropic".to_string(),
-        base_url: "https://api.anthropic.com/v1".to_string(),
+        base_url: base_url.to_string(),
         allow_base_url_edit: false,
         models_endpoint: None,
         supports_structured_output: false,
@@ -1190,6 +1200,85 @@ mod tests {
         })
         .unwrap();
         assert_eq!(crate::llm_client::open_object(&sent), None);
+    }
+
+    /// Answers one HTTP request on this computer with `body`, and hands back
+    /// the body of what was asked.
+    fn answer_once(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            let body_at = loop {
+                let n = stream.read(&mut buf).unwrap();
+                got.extend_from_slice(&buf[..n]);
+                let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    if n == 0 {
+                        break got.len();
+                    }
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if n == 0 || got.len() >= end + 4 + length {
+                    break end + 4;
+                }
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            String::from_utf8_lossy(&got[body_at.min(got.len())..]).to_string()
+        });
+        (url, asked)
+    }
+
+    #[test]
+    fn an_answer_cut_off_behind_a_key_reads_as_cut_off() {
+        // The minutes and the polish ask about less at a time only when the
+        // error says CUT_OFF; a key provider's cut-off answer must say it too.
+        let schema = json!({ "type": "object" });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &schema,
+        };
+        let (url, _) = answer_once(
+            r#"{"type":"message","stop_reason":"max_tokens","content":[{"type":"text","text":"{\"ok\""}]}"#,
+        );
+        let error = anthropic_at(&url, "claude-test", "key".into(), &request).unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_OFF), "{error:#}");
+
+        let (url, _) = answer_once(
+            r#"{"choices":[{"message":{"content":"{\"ok\""},"finish_reason":"length"}]}"#,
+        );
+        let error = open_ai_compatible(&url, "test-model", "key".into(), &request).unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_OFF), "{error:#}");
+    }
+
+    #[test]
+    fn a_key_model_has_more_room_to_answer_than_a_local_one() {
+        let schema = json!({ "type": "object" });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &schema,
+        };
+        let (url, asked) = answer_once(
+            r#"{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"{\"ok\": true}"}]}"#,
+        );
+        assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
+        let sent: Value = serde_json::from_str(&asked.join().unwrap()).unwrap();
+        let room = sent["max_tokens"].as_u64().unwrap();
+        assert!(room > u64::from(ANSWER_TOKENS), "max_tokens {room}");
     }
 
     #[test]

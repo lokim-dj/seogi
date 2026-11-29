@@ -544,14 +544,21 @@ enum Answer {
 }
 
 fn ask(input: &Input<'_>, system: &str, batch: &[usize]) -> Answer {
-    let user = request(input.transcript, batch);
     let schema = schema();
-    let request = Request {
-        system,
-        user: &user,
-        schema: &schema,
-    };
-    match llm::complete(input.provider, &request, input.secrets) {
+    ask_with(batch, &|batch| {
+        let user = request(input.transcript, batch);
+        let request = Request {
+            system,
+            user: &user,
+            schema: &schema,
+        };
+        llm::complete(input.provider, &request, input.secrets)
+    })
+}
+
+/// [`ask`] with the request sent by `send`, which tests stand in for.
+fn ask_with(batch: &[usize], send: &dyn Fn(&[usize]) -> anyhow::Result<Value>) -> Answer {
+    match send(batch) {
         Ok(answer) => Answer::Lines(read(&answer, batch)),
         Err(e) => {
             let reason = format!("{e:#}");
@@ -823,6 +830,34 @@ mod tests {
         assert_eq!(read.len(), 2);
         assert_eq!(read[&4], "첫 줄.");
         assert_eq!(read[&7], "둘째 줄.");
+    }
+
+    #[test]
+    fn a_batch_whose_answer_is_cut_off_is_asked_in_halves() {
+        let asked = std::sync::Mutex::new(Vec::new());
+        let send = |batch: &[usize]| -> anyhow::Result<Value> {
+            asked.lock().unwrap().push(batch.len());
+            if batch.len() > 2 {
+                anyhow::bail!("Response was truncated: {}", llm::CUT_OFF);
+            }
+            let lines: Vec<Value> = (1..=batch.len())
+                .map(|id| json!({ "id": id, "text": format!("줄 {id}.") }))
+                .collect();
+            Ok(json!({ "lines": lines }))
+        };
+        let Answer::Lines(lines) = ask_with(&[10, 11, 12, 13, 14], &send) else {
+            panic!("a cut-off answer should be asked again in halves");
+        };
+        assert_eq!(
+            lines.keys().copied().collect::<Vec<_>>(),
+            [10, 11, 12, 13, 14]
+        );
+        assert_eq!(lines[&12], "줄 1.");
+        assert_eq!(*asked.lock().unwrap(), [5, 2, 3, 1, 2]);
+
+        // One line that still does not fit is not split further.
+        let always = |_: &[usize]| -> anyhow::Result<Value> { anyhow::bail!("{}", llm::CUT_OFF) };
+        assert!(matches!(ask_with(&[3], &always), Answer::Failed));
     }
 
     #[test]
