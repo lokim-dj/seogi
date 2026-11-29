@@ -116,6 +116,18 @@ pub fn minutes_markdown(
             places.join(", ")
         ));
     }
+    // Nor is talk the speech model could not get through.
+    if !transcript.missed.is_empty() {
+        let places: Vec<String> = transcript
+            .missed
+            .iter()
+            .map(|stretch| format!("`{}`–`{}`", clock(stretch.start_ms), clock(stretch.end_ms)))
+            .collect();
+        facts.push(format!(
+            "- 전사: 받아쓰지 못한 구간 {}. 그동안의 이야기는 회의록에 없어요.",
+            places.join(", ")
+        ));
+    }
     out.push_str(&facts.join("\n"));
     out.push_str("\n\n");
 
@@ -876,6 +888,7 @@ mod tests {
                 name: "김서윤 실장".into(),
             }],
             corrections: Vec::new(),
+            missed: Vec::new(),
         };
         (minutes, transcript)
     }

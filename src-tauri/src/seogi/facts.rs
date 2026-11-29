@@ -699,6 +699,7 @@ mod tests {
                 },
             ],
             corrections: Vec::new(),
+            missed: Vec::new(),
         }
     }
 

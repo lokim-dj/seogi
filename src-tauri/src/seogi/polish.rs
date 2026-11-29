@@ -777,6 +777,7 @@ mod tests {
                 name: "김서윤".into(),
             }],
             corrections: Vec::new(),
+            missed: Vec::new(),
         }
     }
 

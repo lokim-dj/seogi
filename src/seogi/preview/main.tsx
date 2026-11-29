@@ -90,6 +90,14 @@ if (new URLSearchParams(window.location.search).get("mic") === "lost") {
   // `?screen=minutes&mic=lost`: the lid closed for a moment mid-meeting.
   done.gaps = [{ at_ms: 100_000, gap_ms: 17_000 }];
 }
+if (
+  new URLSearchParams(window.location.search).get("missed") === "1" &&
+  done.transcript
+) {
+  // `?screen=minutes&missed=1`: a stretch the speech model could not get
+  // through (music, a noise it loops on).
+  done.transcript.missed = [{ start_ms: 60_000, end_ms: 88_000 }];
+}
 if (screen === "minutes-edited" || screen === "minutes-editing") {
   // What the user changed: a task's words, one taken out, one added, and a
   // transcript line fixed (src-tauri/src/seogi/minutes.rs, transcript.rs).
