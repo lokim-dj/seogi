@@ -15,7 +15,12 @@ import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { type Player } from "../../lib/player";
 import { titleNeeded } from "../../lib/tasks";
-import { noMinutesWord, whatAgain } from "../../lib/again";
+import {
+  againNote,
+  type AgainNote,
+  noMinutesWord,
+  whatAgain,
+} from "../../lib/again";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
 import { useSeogi, type Jump } from "../../store";
@@ -71,10 +76,15 @@ export function Sheet({
   const length = useLength();
   const refreshDetail = useSeogi((s) => s.refreshDetail);
   const redoSpeech = useConfirmRedo(meeting);
-  // What pressing a key under "no minutes" did, for this meeting only.
-  const [again, setAgain] = useState({ id: "", note: "" });
-  const setAgainNote = (note: string) => setAgain({ id: meeting.id, note });
-  const againNote = again.id === meeting.id ? again.note : "";
+  // What pressing a key under "no minutes" did, shown only while the meeting
+  // is still in the state it describes.
+  const [again, setAgain] = useState<AgainNote>({
+    id: "",
+    note: "",
+    queuedAt: 0,
+    failed: false,
+  });
+  const shownAgainNote = againNote(again, meeting);
   const sheet = useRef<HTMLElement | null>(null);
   const talk = useTalk(meeting);
   useGoToSpot(sheet, jump);
@@ -180,21 +190,26 @@ export function Sheet({
           meeting={meeting}
           onAgain={(fromSpeech) =>
             redoSpeech.ask(fromSpeech ? "speech" : "minutes", () => {
+              const queuedAt = meeting.queued_at_ms ?? 0;
               void (
                 fromSpeech
                   ? commands.seogiRetranscribe(meeting.id)
                   : commands.seogiRetry(meeting.id, true)
               ).then((result) => {
-                setAgainNote(
-                  result.status === "error"
+                const failed = result.status === "error";
+                setAgain({
+                  id: meeting.id,
+                  note: failed
                     ? t("failed", { reason: result.error })
                     : t("context.queued"),
-                );
+                  queuedAt,
+                  failed,
+                });
                 return refreshDetail();
               });
             })
           }
-          note={againNote}
+          note={shownAgainNote}
         />
       ) : (
         <>

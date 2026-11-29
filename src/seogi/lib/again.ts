@@ -41,3 +41,28 @@ export function noMinutesWord(
   if (gaveUp && offer.minutes) return "minutesFailed";
   return "notReady";
 }
+
+/** What a try-again key said, and the state it was said in. */
+export type AgainNote = {
+  id: string;
+  note: string;
+  /** The meeting's `queued_at_ms` when the key was pressed. */
+  queuedAt: number;
+  /** The key itself failed, so nothing was queued. */
+  failed: boolean;
+};
+
+/** The note to show under the try-again keys, or "" once the meeting has
+ *  moved on from the state it describes: "queued again" holds while the
+ *  meeting is on its way (requeueing clears its error) and goes when it fails
+ *  again; a note that the key failed holds while nothing has queued it since. */
+export function againNote(
+  said: AgainNote,
+  meeting: Pick<Meeting, "id" | "status" | "error" | "queued_at_ms">,
+): string {
+  if (!said.note || said.id !== meeting.id) return "";
+  if (said.failed)
+    return (meeting.queued_at_ms ?? 0) === said.queuedAt ? said.note : "";
+  const onItsWay = !meeting.error && meeting.status !== "failed";
+  return onItsWay ? said.note : "";
+}
