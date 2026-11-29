@@ -52,6 +52,11 @@ class Uploader(
     /** The user started deleting this recording while it was uploading. */
     private class Skipped : Exception()
 
+    /** The shared folder, decided as the computer does; the phone's own files known by id too. */
+    private val root = SharedRoot(drive, folder) {
+        store.all.value.flatMap { listOfNotNull(it.driveFileId, it.sidecarFileId) }.toSet()
+    }
+
     /** Remembers the Drive folder between runs. */
     interface FolderCache {
         var folderId: String?
@@ -79,7 +84,27 @@ class Uploader(
                 Outcome.RETRY -> outcome = Outcome.RETRY
             }
         }
+        gatherLate()
         return outcome
+    }
+
+    /**
+     * An upload begun before the folders were sorted out finishes in the
+     * folder it began in. When there is a newer marked folder and something
+     * finished this run, the move is made once more, so it does not wait for
+     * the next run. Best effort: the next run makes it anyway.
+     */
+    private suspend fun gatherLate() {
+        val seen = checked ?: return
+        if (seen.others.isEmpty() || finished == 0) return
+        val token = (tokens() as? TokenResult.Ok)?.token ?: return
+        try {
+            io { root.resolve(token) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline or refused: the next run moves it.
+        }
     }
 
     private suspend fun uploadOne(start: Recording): Outcome {
@@ -112,8 +137,9 @@ class Uploader(
                             return Outcome.NEED_LOGIN
                         }
                         e.code == 404 && folder.folderId != null && !folderRetried -> {
-                            // The folder was deleted in Drive: make a new one, once.
+                            // The folder was deleted in Drive: find the shared one again (made when none), once.
                             folder.folderId = null
+                            checked = null
                             store.update(id) { it.copy(sidecarFileId = null, sessionUri = null) }
                             folderRetried = true
                         }
@@ -216,39 +242,41 @@ class Uploader(
         store.update(id) { if (it.upload == UploadState.UPLOADING) it.copy(upload = UploadState.WAITING) else it }
     }
 
-    private var folderChecked: String? = null
+    /** The shared folder as found this run; asked of Drive once a run. */
+    private var checked: SharedRoot.Root? = null
+
+    /** Uploads finished this run. */
+    private var finished = 0
 
     /**
-     * The `서기 폰 녹음` folder to upload into, checked once a run: a saved
-     * folder the user trashed or deleted is replaced by a new one. Uploads
-     * that were half done in the old folder start over in the new one;
-     * finished uploads are left alone (the user removed them on purpose).
+     * The shared folder to upload into, found once a run the way the
+     * computer finds it: the oldest marked folder (issue #123). The phone's
+     * files in a newer marked folder are moved into it. When the saved
+     * folder was trashed or deleted, uploads half done in it start over in
+     * the shared one; finished uploads are left alone (the user removed them
+     * on purpose).
      */
     private suspend fun usableFolder(token: String): String {
-        val saved = folder.folderId
-        if (saved != null && saved == folderChecked) return saved
-        if (saved != null && io { drive.folderUsable(token, saved) }) {
-            folderChecked = saved
-            return saved
-        }
-        val made = io { drive.ensureFolder(token) }
-        folder.folderId = made
-        folderChecked = made
-        if (saved != null && saved != made) {
+        checked?.let { return it.id }
+        val found = io { root.resolve(token) }
+        checked = found
+        if (found.savedGone) {
             store.all.value.filter { it.upload != UploadState.UPLOADED }.forEach { r ->
                 store.update(r.id) { it.copy(sessionUri = null, sidecarFileId = null, progress = 0f) }
             }
         }
-        return made
+        return found.id
     }
 
     /** Network calls block; this lets a cancelled run stop at the next piece. */
     private suspend fun <T> io(block: () -> T): T = runInterruptible(Dispatchers.IO) { block() }
 
-    private suspend fun done(id: String, fileId: String) =
+    private suspend fun done(id: String, fileId: String) {
+        finished++
         store.update(id) {
             it.copy(upload = UploadState.UPLOADED, progress = 1f, error = null, driveFileId = fileId, sessionUri = null, account = account)
         }
+    }
 
     private suspend fun fail(id: String, error: UploadError) =
         store.update(id) { it.copy(upload = UploadState.FAILED, error = error) }

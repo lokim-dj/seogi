@@ -80,6 +80,8 @@ class EditsTest {
         var writes = 0
         override fun ensureFolder(token: String) = "ROOT"
         override fun folderUsable(token: String, folderId: String) = true
+        override fun markedFolders(token: String) = listOf("ROOT")
+        override fun move(token: String, fileId: String, from: String, to: String) = error("not used")
         override fun folders(token: String, root: String) = listOf(DriveFolder("F", "회의", "m"))
         override fun filesIn(token: String, parents: List<String>) = files.toList()
         override fun readText(token: String, fileId: String) = text.getValue(fileId)

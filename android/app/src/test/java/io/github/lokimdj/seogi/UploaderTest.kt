@@ -8,6 +8,7 @@ import io.github.lokimdj.seogi.upload.AudioSource
 import io.github.lokimdj.seogi.upload.Drive
 import io.github.lokimdj.seogi.upload.DriveFile
 import io.github.lokimdj.seogi.upload.DriveHttpException
+import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.UploadStatus
 import io.github.lokimdj.seogi.upload.Uploader
@@ -41,7 +42,16 @@ class UploaderTest {
         var usableChecks = 0
         val parents = mutableListOf<String>()
         override fun ensureFolder(token: String): String { folderCalls++; return "F$folderCalls".also { usable += it } }
-        override fun folderUsable(token: String, folderId: String): Boolean { usableChecks++; return folderId in usable }
+        override fun folderUsable(token: String, folderId: String): Boolean = folderId in usable
+        override fun markedFolders(token: String): List<String> { usableChecks++; return usable.toList() }
+        override fun filesIn(token: String, parents: List<String>) = files.values
+            .filter { (folder, f) -> folder in parents && f.id !in trashed }
+            .map { (folder, f) -> DriveItem(f.id, f.name, folder, null, null, null, f.recordingId) }
+        val moved = mutableListOf<String>()
+        override fun move(token: String, fileId: String, from: String, to: String) {
+            moved += fileId
+            files[fileId] = to to files.getValue(fileId).second
+        }
         /** Small files in Drive: id to (folder, file). */
         val files = linkedMapOf<String, Pair<String, DriveFile>>()
         val updated = mutableListOf<String>()

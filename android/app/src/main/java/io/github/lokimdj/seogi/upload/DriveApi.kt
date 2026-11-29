@@ -56,9 +56,7 @@ data class DriveFile(
 }
 
 /** The Drive calls the uploader makes, with the `drive.file` scope only. */
-interface Drive {
-    /** The app-made `서기` folder (once `서기 폰 녹음`); made when there is none. */
-    fun ensureFolder(token: String): String
+interface Drive : RootDrive {
     /** The saved folder still exists, is a marked folder, and is not in the trash. */
     fun folderUsable(token: String, folderId: String): Boolean
     /** Uploads a small file; [recordingId] is written on it, so it can be found again. */
@@ -107,15 +105,11 @@ data class DriveItem(
  * (issue #67), with the `drive.file` scope only: it sees what a Seogi app,
  * the phone's or the computer's, made.
  */
-interface DriveReader {
-    /** The marked `서기` folder; made when there is none. */
-    fun ensureFolder(token: String): String
+interface DriveReader : RootDrive {
     /** The saved folder still exists, is a marked folder, and is not in the trash. */
     fun folderUsable(token: String, folderId: String): Boolean
     /** The folders in [root] (not in the trash). */
     fun folders(token: String, root: String): List<DriveFolder>
-    /** The files in any of [parents] (not in the trash, not folders). */
-    fun filesIn(token: String, parents: List<String>): List<DriveItem>
     /** A small file's content, as text. */
     fun readText(token: String, fileId: String): String
     /**
@@ -143,11 +137,7 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
      * used. Makes one, with the marker, only when there is none.
      */
     override fun ensureFolder(token: String): String {
-        val q = "appProperties has { key='$MARK_KEY' and value='$MARK_VALUE' } and " +
-            "mimeType = '$FOLDER_MIME' and trashed = false"
-        val found = call("GET", "$API/files?spaces=drive&orderBy=createdTime&fields=files(id,createdTime)&q=${enc(q)}", token)
-        val files = json.parseToJsonElement(found.body).jsonObject["files"]?.jsonArray ?: JsonArray(emptyList())
-        files.firstOrNull()?.let { return it.jsonObject["id"]!!.jsonPrimitive.content }
+        markedFolders(token).firstOrNull()?.let { return it }
         val body = buildJsonObject {
             put("name", FOLDER_NAME)
             put("mimeType", FOLDER_MIME)
@@ -155,6 +145,21 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
         }.toString().toByteArray()
         val made = call("POST", "$API/files?fields=id", token, mapOf("Content-Type" to JSON_UTF8), body)
         return idOf(made.body)
+    }
+
+    override fun markedFolders(token: String): List<String> {
+        val q = "appProperties has { key='$MARK_KEY' and value='$MARK_VALUE' } and " +
+            "mimeType = '$FOLDER_MIME' and trashed = false"
+        val found = call("GET", "$API/files?spaces=drive&orderBy=createdTime&fields=files(id,createdTime)&q=${enc(q)}", token)
+        val files = json.parseToJsonElement(found.body).jsonObject["files"]?.jsonArray ?: return emptyList()
+        return files.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+    }
+
+    override fun move(token: String, fileId: String, from: String, to: String) {
+        call(
+            "PATCH", "$API/files/${enc(fileId)}?addParents=${enc(to)}&removeParents=${enc(from)}&fields=id", token,
+            mapOf("Content-Type" to JSON_UTF8), "{}".toByteArray(),
+        )
     }
 
     override fun folderUsable(token: String, folderId: String): Boolean {

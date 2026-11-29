@@ -3,6 +3,7 @@ package io.github.lokimdj.seogi.data
 import io.github.lokimdj.seogi.upload.DriveHttpException
 import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.DriveReader
+import io.github.lokimdj.seogi.upload.SharedRoot
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,13 +61,16 @@ data class PhoneEdits(val edits: Map<String, Edit> = emptyMap(), val pending: Bo
  * stay in Drive until the user plays one ([audio]).
  *
  * Nothing here writes to Drive except making the shared folder when there is
- * none yet, as uploading does.
+ * none yet, and moving the phone's recordings out of a newer marked folder
+ * into the shared one ([SharedRoot]), as uploading does.
  */
 class MeetingLibrary(
     private val dir: File,
     private val reader: DriveReader,
     private val tokens: suspend () -> TokenResult,
-    private val folder: Uploader.FolderCache,
+    folder: Uploader.FolderCache,
+    /** Drive files this phone uploaded, known by id (the recordings list). */
+    known: () -> Set<String> = { emptySet() },
 ) {
     enum class Outcome { DONE, OFFLINE, NEED_LOGIN, FAILED }
 
@@ -77,6 +81,7 @@ class MeetingLibrary(
     private val docs = HashMap<String, MeetingDoc>()
     private val downloading = HashMap<String, Mutex>()
     private val phoneLock = Any()
+    private val root = SharedRoot(reader, folder, known)
 
     private val state = MutableStateFlow(load())
 
@@ -306,11 +311,8 @@ class MeetingLibrary(
         save(list)
     }
 
-    /** The saved shared folder while it is usable; else the marked one, found (or made) again. */
-    private fun rootFolder(token: String): String {
-        folder.folderId?.let { if (reader.folderUsable(token, it)) return it }
-        return reader.ensureFolder(token).also { folder.folderId = it }
-    }
+    /** The oldest marked folder, asked of Drive at every look; the saved one only offline (issue #123). */
+    private fun rootFolder(token: String): String = root.resolve(token).id
 
     private fun read(token: String, record: DriveItem): MeetingDoc? {
         val text = reader.readText(token, record.id)
