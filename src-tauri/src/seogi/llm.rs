@@ -142,6 +142,29 @@ impl Provider {
             _ => false,
         }
     }
+
+    /// Whether each request is paid for: a saved key for a service
+    /// elsewhere. A signed-in plan and a model on this computer cost nothing
+    /// per call.
+    pub fn costs_per_call(&self) -> bool {
+        match self {
+            Provider::Anthropic { .. } => true,
+            Provider::OpenAiCompatible { key, .. } => !key.is_empty() && !self.is_local(),
+            _ => false,
+        }
+    }
+}
+
+/// Whether minutes that hit a limit after trying the ways in `tried`, in
+/// order, may wait it out by trying again every hour: the last way, the one
+/// whose error came back, is a signed-in plan, and no way tried costs per
+/// call. A key's limit (a per-minute one can be hit partway through a long
+/// meeting) would make every hour pay again for the calls before it (#140).
+pub fn waits_out_limit(tried: &[Provider]) -> bool {
+    matches!(
+        tried.last(),
+        Some(Provider::ClaudeCli { .. } | Provider::CodexCli { .. })
+    ) && !tried.iter().any(Provider::costs_per_call)
 }
 
 /// Whether Ollama's `names` hold `model` (`gemma3` is `gemma3:latest`).
@@ -168,7 +191,7 @@ pub fn refuse_off_computer(provider: &Provider) -> Result<()> {
             bail!("{model} {NOT_ON_THIS_COMPUTER}")
         }
         Provider::Ollama { base_url, model } => {
-            if listed_as(&ollama_list(base_url).1, model) {
+            if ollama_list(base_url).is_some_and(|(_, remote)| listed_as(&remote, model)) {
                 bail!("{model} {NOT_ON_THIS_COMPUTER}")
             }
             Ok(())
@@ -382,7 +405,7 @@ impl Ways {
             Provider::Ollama { base_url, .. } => base_url.clone(),
             _ => "http://localhost:11434".to_string(),
         };
-        let (ollama, ollama_remote) = ollama_list(&ollama_url);
+        let (ollama, ollama_remote) = ollama_list(&ollama_url).unwrap_or_default();
         Self {
             claude: signed_in.claude == SignIn::SignedIn,
             codex: signed_in.codex == SignIn::SignedIn,
@@ -1289,15 +1312,22 @@ pub fn ollama_pull(base_url: &str, model: &str) -> Result<()> {
 }
 
 /// The models an Ollama server has, the largest first, for the settings
-/// screen. Empty when it is not running.
+/// screen. Empty when it is not running, or when it runs with none yet.
 pub fn ollama_models(base_url: &str) -> Vec<String> {
-    ollama_list(base_url).0
+    ollama_listing(base_url).unwrap_or_default()
+}
+
+/// What an Ollama server lists: `None` when it does not answer, its models
+/// (the largest first, possibly none) when it does. A fresh Ollama answers
+/// with none, and that is when the first one is offered.
+pub fn ollama_listing(base_url: &str) -> Option<Vec<String>> {
+    ollama_list(base_url).map(|(local, _)| local)
 }
 
 /// Ollama's list at `base_url`: the models that run on that computer, the
-/// largest first, and those it answers from a server. Both empty when it is
-/// not running.
-pub fn ollama_list(base_url: &str) -> (Vec<String>, Vec<String>) {
+/// largest first, and those it answers from a server. `None` when it does
+/// not answer.
+pub fn ollama_list(base_url: &str) -> Option<(Vec<String>, Vec<String>)> {
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let listed: Result<Value> = tauri::async_runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1306,9 +1336,9 @@ pub fn ollama_list(base_url: &str) -> (Vec<String>, Vec<String>) {
             .build()?;
         Ok(client.get(&url).send().await?.json::<Value>().await?)
     });
-    listed
-        .map(|tags| (local_models(&tags), remote_models(&tags)))
-        .unwrap_or_default()
+    let tags = listed.ok()?;
+    let remote = remote_models(&tags);
+    Some((listed_models(Some(tags))?, remote))
 }
 
 /// The models in Ollama's list (`/api/tags`) that answer from a server.
@@ -1333,16 +1363,15 @@ fn remote_models(tags: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The models in Ollama's list (`/api/tags`) that run on this computer, the
-/// largest first. A cloud model, or one that names a remote host
-/// (`remote_host`, `remote_model`: https://docs.ollama.com/api/tags), is
-/// left out: its answer comes from a server.
-fn local_models(tags: &Value) -> Vec<String> {
-    let mut models: Vec<(u64, String)> = tags
-        .get("models")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+/// The models in an answer from `/api/tags` that run on that computer, the
+/// largest first; `None` when there was no answer, or it is not Ollama's
+/// list. A cloud model, or one that names a remote host (`remote_host`,
+/// `remote_model`: https://docs.ollama.com/api/tags), is left out: its
+/// answer comes from a server.
+fn listed_models(listed: Option<Value>) -> Option<Vec<String>> {
+    let mut models: Vec<(u64, String)> = listed?
+        .get("models")?
+        .as_array()?
         .iter()
         .filter(|model| model.get("remote_host").is_none() && model.get("remote_model").is_none())
         .filter_map(|model| {
@@ -1354,12 +1383,34 @@ fn local_models(tags: &Value) -> Vec<String> {
         .collect();
     // The largest first: on this computer it writes the best minutes.
     models.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
-    models.into_iter().map(|(_, name)| name).collect()
+    Some(models.into_iter().map(|(_, name)| name).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_with_no_models_still_answers() {
+        // A fresh Ollama: running, nothing pulled yet. The settings must
+        // offer the first model rather than say Ollama is not running.
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "models": [] }))),
+            Some(Vec::new())
+        );
+        assert_eq!(listed_models(None), None);
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "error": "x" }))),
+            None
+        );
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "models": [
+                { "name": "small", "size": 1 },
+                { "name": "large", "size": 9 }
+            ] }))),
+            Some(vec!["large".to_string(), "small".to_string()])
+        );
+    }
 
     #[test]
     fn json_is_found_inside_fences_thinking_and_prose() {
@@ -1821,7 +1872,10 @@ mod tests {
             { "name": "mine:latest", "size": 400, "remote_model": "big", "remote_host": "https://ollama.com:443" },
             { "name": "gemma3:12b", "size": 8_000_000_000u64 },
         ]});
-        assert_eq!(local_models(&tags), vec!["gemma3:12b", "gemma3:4b"]);
+        assert_eq!(
+            listed_models(Some(tags)),
+            Some(vec!["gemma3:12b".to_string(), "gemma3:4b".to_string()])
+        );
     }
 
     #[test]
@@ -1995,6 +2049,50 @@ mod tests {
         let list = ways(true, false, &[], &[]).to_try(&chosen);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].label(), "claude");
+    }
+
+    /// A limit is waited out an hour at a time only when nothing tried
+    /// costs per call: a signed-in plan hit it, and no saved key was tried
+    /// before it. A key's per-minute limit partway through a long meeting
+    /// would otherwise rerun the paid calls every hour without end (#140).
+    #[test]
+    fn only_a_plans_limit_is_waited_out_and_never_with_a_paid_key_tried() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let codex = Provider::CodexCli {
+            model: "gpt-6.2-astra".into(),
+        };
+        assert!(waits_out_limit(&[claude.clone()]));
+        assert!(waits_out_limit(&[codex.clone(), claude.clone()]));
+
+        // A key was the last way tried, or one was tried before the plan.
+        assert!(!waits_out_limit(&[claude.clone(), anthropic_key()]));
+        assert!(!waits_out_limit(&[anthropic_key(), claude.clone()]));
+        let gemini = ways(false, false, &["gemini"], &[])
+            .to_try(&anthropic_key())
+            .remove(0);
+        assert!(gemini.costs_per_call());
+        assert!(!waits_out_limit(&[claude.clone(), gemini]));
+
+        // A model here is the last way: its error is not a plan's limit.
+        assert!(!waits_out_limit(&[
+            claude.clone(),
+            Provider::default_ollama()
+        ]));
+        assert!(!waits_out_limit(&[]));
+
+        // What costs per call: a key for a service elsewhere, nothing else.
+        assert!(anthropic_key().costs_per_call());
+        assert!(!claude.costs_per_call());
+        assert!(!codex.costs_per_call());
+        assert!(!Provider::default_ollama().costs_per_call());
+        assert!(!Provider::OpenAiCompatible {
+            base_url: "http://localhost:1234/v1".into(),
+            model: "local".into(),
+            key: String::new(),
+        }
+        .costs_per_call());
     }
 
     #[test]

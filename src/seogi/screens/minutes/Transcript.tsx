@@ -68,7 +68,8 @@ const joined = (words: string, more: string) =>
   more.trim() ? (words ? `${words} ${more}` : more) : words;
 
 /** Lines by the same speaker with no real pause between them, as one;
- *  never across a cut (a stretch the speech model could not get through). */
+ *  never across a cut (where the microphone was away, or a stretch the
+ *  speech model could not get through). */
 function paragraphs(segments: Segment[], cuts: number[]): Paragraph[] {
   const out: Paragraph[] = [];
   for (const line of segments) {
@@ -183,11 +184,11 @@ export function Transcript({
 
   const lines = useMemo(() => {
     const segments = transcript?.segments ?? [];
-    return paragraphs(
-      reading ? withPolish(segments, polished) : segments,
-      missed.map((stretch) => stretch.start_ms),
-    );
-  }, [transcript, polished, reading, missed]);
+    return paragraphs(reading ? withPolish(segments, polished) : segments, [
+      ...(meeting.gaps ?? []).map((gap) => gap.at_ms),
+      ...missed.map((stretch) => stretch.start_ms),
+    ]);
+  }, [transcript, polished, reading, missed, meeting.gaps]);
   // Each speaker's tone, by number: a new name keeps it.
   const tones = useMemo(() => tonesOf(transcript), [transcript]);
   // A line the speech model made up is shown faintly; the minutes did not

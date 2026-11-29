@@ -57,6 +57,7 @@ mod update;
 use changes::*;
 pub use changes::{tidy_names, KeptTask, Naming};
 pub use library::to_trash;
+pub use recording::ShortcutKind;
 pub use schedule::{CalendarCheck, CalendarStatus};
 pub use tray::{tray_action, tray_menu};
 use update::RestartGate;
@@ -66,9 +67,14 @@ use update::RestartGate;
 const BACKOFF_SECS: [i64; 6] = [60, 120, 300, 600, 1_200, 1_800];
 /// A recording that cannot be transcribed after this many tries is failed.
 const MAX_TRANSCRIBE_ATTEMPTS: u32 = 4;
-/// Minutes that cannot be written after this many tries wait for the user
-/// or the next start; the transcript is kept meanwhile.
+/// Minutes that cannot be written after this many tries stop and wait for
+/// the user or the next start ([`minutes_next`]); the transcript is kept
+/// meanwhile.
 const MAX_MINUTES_ATTEMPTS: u32 = 12;
+/// How often minutes held up by a plan's limit are tried once their tries
+/// are used up: a weekly limit can outlast them, and the screen promises
+/// they are written once it lifts (#140).
+const LIMIT_WAIT_MS: i64 = 60 * 60_000;
 /// How often minutes with no way to be written look again for one (a
 /// sign-in, a saved key, a model on this computer). Waiting does not use up
 /// their tries.
@@ -224,6 +230,9 @@ struct Trouble {
     detail: String,
     /// Whether trying again could help.
     retry: bool,
+    /// Whether a limit it hit costs nothing to wait out by trying again
+    /// every hour ([`llm::waits_out_limit`]).
+    waits_out: bool,
 }
 
 impl Trouble {
@@ -232,6 +241,7 @@ impl Trouble {
             code,
             detail: format!("{error:#}"),
             retry,
+            waits_out: false,
         }
     }
 }
@@ -263,6 +273,9 @@ pub struct Secretary {
     calendar_status: Mutex<CalendarStatus>,
     /// What the banner window shows, if anything.
     banner: Mutex<Option<Banner>>,
+    /// The meeting shortcuts the system holds now; also held for the whole
+    /// of a shortcut change.
+    shortcuts: Mutex<recording::HeldShortcuts>,
     /// A run from the command line: no notifications, tray or shortcuts.
     quiet: bool,
     /// The phone's recordings in the user's Google Drive.
@@ -315,6 +328,88 @@ fn backoff_ms(attempts: u32) -> i64 {
     BACKOFF_SECS[index] * 1_000
 }
 
+/// What follows minutes that could not be written.
+#[derive(Debug, PartialEq, Eq)]
+enum MinutesNext {
+    /// Tried again after this long.
+    Again { after_ms: i64 },
+    /// Not tried again until the user asks or the app starts again.
+    Stop,
+}
+
+/// What follows the `attempts`-th failure to write minutes with `code`:
+/// within their tries they come back sooner each time; past them a limit
+/// that costs nothing to wait out (`waits_out`: a signed-in plan's, with no
+/// paid key tried) is waited out an hour at a time, and anything else stops
+/// (#140).
+fn minutes_next(code: &str, retry: bool, waits_out: bool, attempts: u32) -> MinutesNext {
+    if !retry {
+        MinutesNext::Stop
+    } else if attempts < MAX_MINUTES_ATTEMPTS {
+        MinutesNext::Again {
+            after_ms: backoff_ms(attempts),
+        }
+    } else if code == "summary_limit" && waits_out {
+        MinutesNext::Again {
+            after_ms: LIMIT_WAIT_MS,
+        }
+    } else {
+        MinutesNext::Stop
+    }
+}
+
+/// What the user is told when minutes fail, besides the meeting itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MinutesNotice {
+    /// Their tries are used up and a plan's limit holds them: they are
+    /// written once it lifts.
+    WaitingOutLimit,
+    /// Nothing tries again until the user asks.
+    Stopped,
+}
+
+/// What the queue does besides saving the meeting after minutes failed.
+#[derive(Debug, PartialEq, Eq)]
+struct AfterFailure {
+    /// Kept out of the queue until the user asks or the app starts again.
+    parked: bool,
+    notice: Option<MinutesNotice>,
+}
+
+/// Writes into `meeting` that its minutes failed with `trouble` at `now`,
+/// and says what else to do. The cause stays in `error`, so the screen says
+/// why; minutes that stopped are told by their state alone: transcribed,
+/// an error, and `retry_at_ms` 0 (#140). The user hears once: when they stop,
+/// or when their tries run out and a plan's limit is waited out.
+fn minutes_failed(meeting: &mut Meeting, trouble: Trouble, now: i64) -> AfterFailure {
+    meeting.status = Status::Transcribed;
+    meeting.stage.clear();
+    meeting.error = trouble.code.to_string();
+    meeting.error_detail = trouble.detail;
+    match minutes_next(
+        trouble.code,
+        trouble.retry,
+        trouble.waits_out,
+        meeting.minutes_attempts,
+    ) {
+        MinutesNext::Again { after_ms } => {
+            meeting.retry_at_ms = now + after_ms;
+            AfterFailure {
+                parked: false,
+                notice: (meeting.minutes_attempts == MAX_MINUTES_ATTEMPTS)
+                    .then_some(MinutesNotice::WaitingOutLimit),
+            }
+        }
+        MinutesNext::Stop => {
+            meeting.retry_at_ms = 0;
+            AfterFailure {
+                parked: true,
+                notice: Some(MinutesNotice::Stopped),
+            }
+        }
+    }
+}
+
 impl Secretary {
     /// Reads the library and gets ready; nothing runs until [`start`].
     ///
@@ -339,6 +434,7 @@ impl Secretary {
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
+            shortcuts: Mutex::new(Default::default()),
             quiet,
         });
         secretary.read_library();
@@ -458,6 +554,7 @@ impl Secretary {
             let mut config = current.clone();
             change(&mut config)?;
             config.keep_dictation_of(&current);
+            config.keep_shortcuts_of(&current);
             config.save(&self.data_dir)?;
             let moved = current.library() != config.library();
             *current = config;
@@ -662,5 +759,151 @@ mod tests {
         assert_eq!(backoff_ms(6), 1_800_000);
         assert_eq!(backoff_ms(40), 1_800_000);
         assert_eq!(backoff_ms(0), 60_000);
+    }
+
+    /// Minutes that keep failing (#140): within their tries they come back
+    /// sooner, then a signed-in plan's limit is waited out an hour at a
+    /// time, as the screen says; anything else stops and waits for the
+    /// user, and so does a limit hit with a paid key, which trying every
+    /// hour would keep paying for.
+    #[test]
+    fn minutes_that_keep_failing_wait_out_a_limit_and_stop_otherwise() {
+        assert_eq!(
+            minutes_next("summary_model", true, false, 1),
+            MinutesNext::Again { after_ms: 60_000 }
+        );
+        assert_eq!(
+            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS - 1),
+            MinutesNext::Again {
+                after_ms: 1_800_000
+            }
+        );
+        // A key's limit is tried again within the tries like anything else.
+        assert_eq!(
+            minutes_next("summary_limit", true, false, MAX_MINUTES_ATTEMPTS - 1),
+            MinutesNext::Again {
+                after_ms: 1_800_000
+            }
+        );
+        assert_eq!(
+            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Again {
+                after_ms: LIMIT_WAIT_MS
+            }
+        );
+        assert_eq!(
+            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS + 30),
+            MinutesNext::Again {
+                after_ms: LIMIT_WAIT_MS
+            }
+        );
+        assert_eq!(LIMIT_WAIT_MS, 60 * 60_000);
+        // Past the tries, a limit hit with a paid key stops.
+        assert_eq!(
+            minutes_next("summary_limit", true, false, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model", true, false, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model", true, true, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model_refused", true, false, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model", false, false, 1),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_limit", false, true, 1),
+            MinutesNext::Stop
+        );
+    }
+
+    fn a_failure(code: &'static str, waits_out: bool) -> Trouble {
+        Trouble {
+            code,
+            detail: "it broke".to_string(),
+            retry: true,
+            waits_out,
+        }
+    }
+
+    /// What the queue writes when the minutes fail (#140): the cause is
+    /// kept, so the screen says why; within the tries they come back later;
+    /// on the twelfth failure they stop, parked with nothing to wait for
+    /// (the state the screens read as "stopped"), and the user is told once;
+    /// a plan's limit is waited out instead, said once, then tried hourly.
+    #[test]
+    fn a_failure_keeps_its_cause_and_the_twelfth_stops_and_says_so_once() {
+        let now = 1_000_000;
+        let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+        meeting.status = Status::Working;
+        meeting.stage = "writing_minutes".to_string();
+        meeting.minutes_attempts = 3;
+        let after = minutes_failed(&mut meeting, a_failure("summary_model_refused", false), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: false,
+                notice: None
+            }
+        );
+        assert_eq!(meeting.status, Status::Transcribed);
+        assert!(meeting.stage.is_empty());
+        assert_eq!(meeting.error, "summary_model_refused");
+        assert_eq!(meeting.error_detail, "it broke");
+        assert_eq!(meeting.retry_at_ms, now + backoff_ms(3));
+
+        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS;
+        let after = minutes_failed(&mut meeting, a_failure("summary_model_refused", false), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: true,
+                notice: Some(MinutesNotice::Stopped)
+            }
+        );
+        assert_eq!(meeting.status, Status::Transcribed);
+        assert_eq!(meeting.error, "summary_model_refused");
+        assert_eq!(meeting.retry_at_ms, 0);
+        // The list of meetings sees the same state.
+        let summary = meeting.summary(Path::new("회의"));
+        assert_eq!(summary.error, "summary_model_refused");
+        assert_eq!(summary.retry_at_ms, 0);
+
+        // A paid key's limit stops too, its cause kept.
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit", false), now);
+        assert!(after.parked);
+        assert_eq!(after.notice, Some(MinutesNotice::Stopped));
+        assert_eq!(meeting.error, "summary_limit");
+        assert_eq!(meeting.retry_at_ms, 0);
+
+        // A plan's limit: said once at the twelfth, then waited out hourly.
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit", true), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: false,
+                notice: Some(MinutesNotice::WaitingOutLimit)
+            }
+        );
+        assert_eq!(meeting.retry_at_ms, now + LIMIT_WAIT_MS);
+        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS + 1;
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit", true), now);
+        assert_eq!(
+            after,
+            AfterFailure {
+                parked: false,
+                notice: None
+            }
+        );
+        assert_eq!(meeting.retry_at_ms, now + LIMIT_WAIT_MS);
+        assert_eq!(meeting.error, "summary_limit");
     }
 }

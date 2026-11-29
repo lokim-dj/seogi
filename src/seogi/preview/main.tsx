@@ -18,6 +18,10 @@
 //   &os=windows shows the screens as on Windows (no Mac Calendar, no
 //   macOS permission rows).
 //   &step=2 or &step=3 opens the first-run screen on that step.
+//   &ollama=empty starts on '내 컴퓨터' with an Ollama that answers but
+//   has no model yet; &diarizer=missing has no model for telling speakers
+//   apart. Their download keys take a moment; &download=fail makes them
+//   fail.
 //   minutes-edited has a task changed, one taken out, one added and a
 //   transcript line fixed; minutes-editing opens the boxes for changing a
 //   task and a line. minutes-fixed has a misheard word fixed by the user
@@ -68,6 +72,7 @@ import type {
 import call from "../../../src-tauri/src/seogi/templates/call.json";
 import consult from "../../../src-tauri/src/seogi/templates/consult.json";
 import meetingTemplate from "../../../src-tauri/src/seogi/templates/meeting.json";
+import { isCloudModel } from "../lib/summary";
 import memo from "../../../src-tauri/src/seogi/templates/memo.json";
 import vendor from "../../../src-tauri/src/seogi/templates/vendor.json";
 import consultMeeting from "./fixtures/consult.json";
@@ -83,6 +88,18 @@ const today = (hours: number, minutes: number) => {
 };
 
 const done = consultMeeting as unknown as Meeting;
+// Minutes asked to be written again, the old ones kept meanwhile:
+// `&rewrite=waiting`, `writing`, `retrying` or `failed` (#210).
+{
+  const rewrite = new URLSearchParams(window.location.search).get("rewrite");
+  if (rewrite) {
+    done.rewrite_minutes = true;
+    done.status = rewrite === "writing" ? "working" : "transcribed";
+    done.error =
+      rewrite === "retrying" || rewrite === "failed" ? "summary_model" : "";
+    done.retry_at_ms = rewrite === "retrying" ? Date.now() + 600_000 : 0;
+  }
+}
 // Every task has its id, as a meeting in Drive does (issue #67).
 (done.minutes?.[0]?.sections ?? []).forEach((section, s) =>
   section.entries.forEach((entry, e) => {
@@ -223,22 +240,27 @@ const config: Config = {
   language: "ko",
   diarize: true,
   speech_model: "",
-  summary: {
-    key: {
-      kind: "anthropic",
-      model: "claude-opus-5-5",
-      key: "anthropic",
-    } as Provider,
-    // An Ollama cloud model saved before ADR 0002: shown, not used.
-    cloud: {
-      kind: "ollama",
-      base_url: "http://localhost:11434",
-      model: "gemma4:cloud",
-    } as Provider,
-  }[new URLSearchParams(window.location.search).get("summary") ?? ""] ?? {
-    kind: "claude_cli",
-    model: "claude-sonnet-5-5",
-  },
+  summary:
+    {
+      key: {
+        kind: "anthropic",
+        model: "claude-opus-5-5",
+        key: "anthropic",
+      } as Provider,
+      // An Ollama cloud model saved before ADR 0002: shown, not used.
+      cloud: {
+        kind: "ollama",
+        base_url: "http://localhost:11434",
+        model: "gemma4:cloud",
+      } as Provider,
+    }[new URLSearchParams(window.location.search).get("summary") ?? ""] ??
+    (new URLSearchParams(window.location.search).get("ollama") === "empty"
+      ? {
+          kind: "ollama",
+          model: "gemma3:12b",
+          base_url: "http://localhost:11434",
+        }
+      : { kind: "claude_cli", model: "claude-sonnet-5-5" }),
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -250,7 +272,7 @@ const config: Config = {
   mark_shortcut: "Ctrl+Alt+M",
   muted_events: ["weekly"],
   minutes_beside_source: true,
-  drive_upload_own: true,
+  drive_upload_own: false,
   drive_upload_audio: true,
   polish: screen === "settings-polish",
   dictation: {
@@ -388,25 +410,20 @@ const readiness: Readiness = {
       bytes: 849 * 1024 * 1024,
     },
   ],
-  diarizer_ready: true,
+  diarizer_ready:
+    new URLSearchParams(window.location.search).get("diarizer") !== "missing",
   ffmpeg: true,
   ollama_running: true,
-  ollama_models: ["gemma3:12b"],
+  ollama_models:
+    new URLSearchParams(window.location.search).get("ollama") === "empty"
+      ? []
+      : ["gemma3:12b"],
   claude_cli: true,
   codex_cli: false,
   summary: "claude sonnet",
-  // A saved cloud model is not ready; the minutes go to the next way.
-  summary_ready:
-    new URLSearchParams(window.location.search).get("summary") !== "cloud",
+  summary_ready: true,
   summary_model_refused: false,
-  summary_fallback:
-    new URLSearchParams(window.location.search).get("summary") === "cloud"
-      ? {
-          kind: "ollama",
-          base_url: "http://localhost:11434",
-          model: "gemma3:12b",
-        }
-      : null,
+  summary_fallback: null,
   claude_models: [
     { id: "claude-opus-5-5", label: "Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
@@ -901,6 +918,23 @@ const readinessNow = (): Readiness => {
   const keyMissing =
     new URLSearchParams(window.location.search).get("summary") === "key" &&
     !savedKeys.has("anthropic");
+  if (config.summary.kind === "ollama")
+    return {
+      ...readiness,
+      summary_ready: readiness.ollama_models.some(
+        (name) => name === config.summary.model,
+      ),
+      // A cloud model saved under Ollama gives way only to a model on this
+      // computer, as the backend's list of ways does (ADR 0002, decision 2).
+      summary_fallback:
+        isCloudModel(config.summary.model) && readiness.ollama_models[0]
+          ? {
+              kind: "ollama",
+              base_url: "http://localhost:11434",
+              model: readiness.ollama_models[0],
+            }
+          : null,
+    };
   if (!keyMissing) return readiness;
   return {
     ...readiness,
@@ -954,6 +988,27 @@ mockIPC(
       case "seogi_set_config":
         Object.assign(config, args.after as Config);
         return null;
+      case "seogi_set_shortcut": {
+        // F9 stands for a key another program holds, to see the refusal.
+        const keys = String(args.keys);
+        if (/F9$/.test(keys)) throw "shortcut_refused";
+        const field =
+          args.kind === "record" ? "record_shortcut" : "mark_shortcut";
+        const other =
+          args.kind === "record" ? "mark_shortcut" : "record_shortcut";
+        if (keys && keys.toLowerCase() === config[other].toLowerCase()) {
+          throw `shortcut_taken:${args.kind === "record" ? "mark" : "record"}`;
+        }
+        config[field] = keys;
+        return null;
+      }
+      case "seogi_shortcuts_not_working":
+        // A key written out the old way stands for one that never worked.
+        return (["record", "mark"] as const).filter((kind) =>
+          /[⌃⌥⌘⇧]/.test(
+            config[kind === "record" ? "record_shortcut" : "mark_shortcut"],
+          ),
+        );
       case "seogi_copy_last_dictation":
         return null;
       case "seogi_forget_dictations": {
@@ -1326,6 +1381,19 @@ mockIPC(
         return null;
       case "seogi_download_dictation_model":
         return null;
+      case "seogi_pull_summary_model":
+      case "seogi_download_diarizer":
+        // A download takes a while; `&download=fail` makes it fail.
+        return new Promise((resolve, reject) =>
+          window.setTimeout(
+            () =>
+              new URLSearchParams(window.location.search).get("download") ===
+              "fail"
+                ? reject("could not reach the download server")
+                : resolve(null),
+            2500,
+          ),
+        );
       case "seogi_config":
         return config;
       case "seogi_templates":

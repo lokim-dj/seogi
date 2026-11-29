@@ -47,7 +47,7 @@ const en: Strings = {
   },
   context: {
     title: "This meeting",
-    lead: "Names and a note for this meeting only. With the vocabulary, which is for every meeting, they are used for the transcript and the minutes. They may be left empty; a calendar event fills in the people and the place.",
+    lead: "Names and a note for this meeting only. With the vocabulary, which is for every meeting, they are used for the transcript and the minutes. They may be left empty; a calendar event fills in the people and the place. Names go to the AI you chose too; with 'This computer' they stay here.",
     people: "People",
     peopleHint: "Separated by commas",
     place: "Site",
@@ -231,7 +231,7 @@ const en: Strings = {
     add: "Add",
     remove: "Remove {{name}}",
     typeHint:
-      "Type a name and press Enter to add it. Names stay on this computer and no one else sees them.",
+      "Type a name and press Enter to add it. Names are sent along to the AI you chose for the minutes. Choose 'This computer' and they never leave it.",
   },
   permissionLost: {
     typing: "To use dictation, allow Seogi again in Accessibility",
@@ -310,6 +310,7 @@ const en: Strings = {
     queued: "Waiting for its turn",
     waitingModel: "Getting the speech model",
     transcribed: "Transcribed · waiting for the minutes",
+    minutesStopped: "Minutes not written",
     failedShort: "Failed",
     stage: {
       decoding: "Reading the file",
@@ -362,6 +363,7 @@ const en: Strings = {
       "The AI plan's usage limit was reached. Minutes are written once it resets.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
+    summary_limit_stopped: "The AI usage limit was reached.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",
   },
@@ -480,7 +482,18 @@ const en: Strings = {
     nothingToTell:
       "It was short or quiet, so there was no story to write. The transcript is under 'More' below.",
     rewriting: "The minutes are being written again.",
+    rewriteState: {
+      waiting:
+        "The minutes are waiting their turn to be written again. The old minutes below stay until the new ones are ready.",
+      writing:
+        "The minutes are being written again. The old minutes below stay until the new ones are ready.",
+      retrying:
+        "The new minutes are not written yet and will be tried again shortly. {{why}} Below are the old minutes.",
+      failed:
+        "The new minutes could not be written. {{why}} Below are the old minutes.",
+    },
     notReady: "There are no minutes yet.",
+    triedOften: "Tried several times.",
     speechFailed: "The recording could not be transcribed.",
     minutesFailed: "The minutes could not be written.",
     retranscribe: "Transcribe again",
@@ -673,7 +686,7 @@ const en: Strings = {
     placeField: "Site",
     noteField: "Meeting note",
     contextHint:
-      "The names, site and note are used for the transcript and the minutes once the recording ends. They may be left empty.",
+      "The names, site and note are used for the transcript and the minutes once the recording ends. They may be left empty. Names go to the AI you chose too; with 'This computer' they stay here.",
   },
   onboarding: {
     steps: "First-run steps",
@@ -910,6 +923,7 @@ const en: Strings = {
     noSpace: "{{gb}} GB more space is needed",
     speechDefault: "default",
     speechNotHere: "not downloaded, {{gb}} GB",
+    downloadingNow: "Downloading…",
     downloadAgain: "Try again",
     downloadingLeft: "Downloading {{percent}}% · about {{minutes}} min left",
     download: "Download",
@@ -960,7 +974,7 @@ const en: Strings = {
     phoneOffline: "No internet. Seogi looks again in a few minutes.",
     phoneDrive:
       "Google Drive did not answer. Seogi looks again in a few minutes.",
-    driveOwn: "Also put up meetings recorded on this computer",
+    driveOwn: "Also put up this computer's meetings (recorded and brought in)",
     driveOwnHint:
       "When the minutes are ready, the recording, the transcript and the minutes go into the Seogi folder in Drive. Meetings recorded on the phone always go up.",
     driveAudio: "Put up recordings too",
@@ -1048,7 +1062,15 @@ const en: Strings = {
     shortcuts: "Shortcuts",
     recordKey: "Start and stop recording",
     markKey: "Mark this",
-    shortcutHint: "Applied the next time the app starts.",
+    shortcutHint: "Works from any app. A new key takes effect at once.",
+    shortcutDefault: "default",
+    shortcutRefused:
+      "That key cannot be used. Another program may be using it. Pick another key.",
+    shortcutTaken: "That key is already used for '{{by}}'. Pick another key.",
+    shortcutTakenBy: "used for '{{by}}'",
+    shortcutNone: "None",
+    shortcutNotWorking:
+      "This key does not work right now. Another program may be using it. Pick another key.",
     microphone: "Microphone",
     micDefault: "The system's default",
     saved: "Saved.",
