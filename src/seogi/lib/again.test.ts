@@ -149,6 +149,8 @@ const rewriting = (
     rewrite_minutes,
     minutes: hasMinutes ? ([{}] as unknown as Meeting["minutes"]) : [],
   });
+// Asked for: requeued as transcribed, its error cleared (app/library.rs).
+assert.equal(rewriting("transcribed"), "waiting");
 assert.equal(rewriting("queued"), "waiting");
 assert.equal(rewriting("working"), "writing");
 // Failed, to be tried again later.

@@ -88,12 +88,7 @@ const done = consultMeeting as unknown as Meeting;
   const rewrite = new URLSearchParams(window.location.search).get("rewrite");
   if (rewrite) {
     done.rewrite_minutes = true;
-    done.status =
-      rewrite === "writing"
-        ? "working"
-        : rewrite === "waiting"
-          ? "queued"
-          : "transcribed";
+    done.status = rewrite === "writing" ? "working" : "transcribed";
     done.error =
       rewrite === "retrying" || rewrite === "failed" ? "summary_model" : "";
     done.retry_at_ms = rewrite === "retrying" ? Date.now() + 600_000 : 0;

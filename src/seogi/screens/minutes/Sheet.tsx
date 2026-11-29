@@ -627,6 +627,9 @@ function RewriteLine({
 }) {
   const { t } = useTranslation(NS);
   const [note, setNote] = useState("");
+  // Changes made to the old minutes since the rewrite was asked for are
+  // lost with them: said first, as every other way to rewrite does.
+  const redo = useConfirmRedo(meeting);
   const state = rewriteState(meeting);
   if (!state) return null;
   const why = meeting.error
@@ -652,13 +655,14 @@ function RewriteLine({
           <button
             type="button"
             className="key key-small"
-            onClick={() => void again()}
+            onClick={() => redo.ask("minutes", () => void again())}
           >
             {t("minutes.rewrite")}
           </button>
           {note ? <span className="text-[13px] rt">{note}</span> : null}
         </div>
       ) : null}
+      {redo.dialog}
     </div>
   );
 }
