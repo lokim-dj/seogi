@@ -200,6 +200,11 @@ class RemoteEngine internal constructor(private val context: Context) : AutoClos
 
     private fun call(code: Int, write: (Parcel) -> Unit): String {
         val b = live()
+        if (!b.isBinderAlive) {
+            // The process already ended and Android has not told us yet: the sound was never sent.
+            lock.withLock { if (binder === b) binder = null }
+            throw EngineGone("the engine is not running", sentNothing = true)
+        }
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
