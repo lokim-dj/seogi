@@ -224,6 +224,9 @@ struct Trouble {
     detail: String,
     /// Whether trying again could help.
     retry: bool,
+    /// When a signed-in plan's limit resets, in milliseconds, for minutes
+    /// that wait it out ([`wait_out_limit`]).
+    resets_at_ms: Option<i64>,
 }
 
 impl Trouble {
@@ -232,6 +235,7 @@ impl Trouble {
             code,
             detail: format!("{error:#}"),
             retry,
+            resets_at_ms: None,
         }
     }
 }
@@ -263,6 +267,9 @@ pub struct Secretary {
     calendar_status: Mutex<CalendarStatus>,
     /// What the banner window shows, if anything.
     banner: Mutex<Option<Banner>>,
+    /// The reset last told of for minutes waiting out a plan's limit, so
+    /// meetings waiting for the same reset are told of once.
+    limit_told: Mutex<i64>,
     /// A run from the command line: no notifications, tray or shortcuts.
     quiet: bool,
     /// The phone's recordings in the user's Google Drive.
@@ -310,6 +317,67 @@ fn transcribe_now<E>(
     Ok(outcome)
 }
 
+/// How long after a plan's limit resets the minutes are tried again, so the
+/// plan has surely let go of it.
+const AFTER_RESET_MS: i64 = 60_000;
+/// When a plan does not say when its limit resets, how long minutes wait
+/// before trying again.
+const LIMIT_UNSAID_MS: i64 = 60 * 60_000;
+/// Resets this close together are the same one, told of once.
+const SAME_RESET_MS: i64 = 10 * 60_000;
+
+/// Minutes whose plan hit its limit, with no model on this computer to
+/// write them instead, wait for the limit to reset and are written then
+/// (ADR 0002, 4). The try that met the limit is not counted: waiting is
+/// what the user was told, and a plan costs nothing per call. Returns
+/// whether to tell the user: once, not again for a meeting already waiting
+/// out a limit, nor for one waiting for a reset already told of.
+fn wait_out_limit(meeting: &mut Meeting, resets_at_ms: i64, told: &mut i64) -> bool {
+    let already_waiting = meeting.error == "summary_limit" && meeting.retry_at_ms > 0;
+    meeting.minutes_attempts = meeting.minutes_attempts.saturating_sub(1);
+    meeting.error = "summary_limit".to_string();
+    meeting.retry_at_ms = resets_at_ms + AFTER_RESET_MS;
+    if already_waiting || (resets_at_ms - *told).abs() < SAME_RESET_MS {
+        return false;
+    }
+    *told = resets_at_ms;
+    true
+}
+
+/// "오후 4시" or "4:00 PM", with the day when it is not today: when minutes
+/// waiting out a limit are written.
+fn reset_time_words(korean: bool, resets_at_ms: i64) -> String {
+    use chrono::{Local, TimeZone, Timelike};
+    let Some(when) = Local.timestamp_millis_opt(resets_at_ms).single() else {
+        return String::new();
+    };
+    let days = (when.date_naive() - Local::now().date_naive()).num_days();
+    if korean {
+        let half = if when.hour() < 12 { "오전" } else { "오후" };
+        let hour = match when.hour() % 12 {
+            0 => 12,
+            hour => hour,
+        };
+        let day = match days {
+            0 => String::new(),
+            1 => "내일 ".to_string(),
+            _ => when.format("%-m월 %-d일 ").to_string(),
+        };
+        let minute = match when.minute() {
+            0 => String::new(),
+            minute => format!(" {minute}분"),
+        };
+        format!("{day}{half} {hour}시{minute}")
+    } else {
+        let day = match days {
+            0 => String::new(),
+            1 => "tomorrow at ".to_string(),
+            _ => when.format("%b %-d at ").to_string(),
+        };
+        format!("{day}{}", when.format("%-I:%M %p"))
+    }
+}
+
 fn backoff_ms(attempts: u32) -> i64 {
     let index = (attempts.saturating_sub(1) as usize).min(BACKOFF_SECS.len() - 1);
     BACKOFF_SECS[index] * 1_000
@@ -339,6 +407,7 @@ impl Secretary {
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
+            limit_told: Mutex::new(0),
             quiet,
         });
         secretary.read_library();
@@ -583,6 +652,37 @@ fn say<'a>(app: &AppHandle, korean: &'a str, english: &'a str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Minutes that wait out a plan's limit wait until it resets without
+    /// using up a try, and the user hears of it once: not again at each
+    /// reset that comes and goes still limited, and not once per meeting
+    /// waiting for the same reset (ADR 0002, 4).
+    #[test]
+    fn a_plans_limit_is_waited_out_with_one_notice() {
+        let now = 1_800_000_000_000;
+        let resets = now + 3 * 3_600_000;
+        let mut announced = 0;
+        let mut first = Meeting::new(now, Origin::Recorded, "a.wav");
+        first.minutes_attempts = 3;
+        assert!(wait_out_limit(&mut first, resets, &mut announced));
+        assert_eq!(first.minutes_attempts, 2);
+        assert_eq!(first.error, "summary_limit");
+        assert!(first.retry_at_ms >= resets && first.retry_at_ms <= resets + 5 * 60_000);
+
+        // Another meeting waiting for the same reset: no second notice.
+        let mut second = Meeting::new(now, Origin::Recorded, "b.wav");
+        second.minutes_attempts = 1;
+        assert!(!wait_out_limit(&mut second, resets, &mut announced));
+        assert_eq!(second.minutes_attempts, 0);
+
+        // Still limited after the reset (a weekly limit behind the daily
+        // one): the meeting keeps waiting, and says nothing more.
+        let later = resets + 24 * 3_600_000;
+        first.minutes_attempts += 1;
+        assert!(!wait_out_limit(&mut first, later, &mut announced));
+        assert_eq!(first.minutes_attempts, 2);
+        assert!(first.retry_at_ms >= later);
+    }
 
     #[test]
     fn a_read_that_panics_still_lets_the_calendars_be_read_again() {

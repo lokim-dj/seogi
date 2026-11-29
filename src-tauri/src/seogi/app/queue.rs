@@ -262,6 +262,29 @@ impl Secretary {
                     );
                     meeting.status = Status::Transcribed;
                     meeting.stage.clear();
+                    if let Some(resets_at_ms) = trouble.resets_at_ms {
+                        let tell =
+                            wait_out_limit(&mut meeting, resets_at_ms, &mut lock(&self.limit_told));
+                        meeting.error_detail = trouble.detail;
+                        self.save(&meeting, &folder)?;
+                        if tell {
+                            let korean = is_korean(&self.app);
+                            let when = reset_time_words(korean, resets_at_ms);
+                            self.notify(
+                                say(
+                                    &self.app,
+                                    "회의록을 아직 쓰지 못했습니다",
+                                    "The minutes are not written yet",
+                                ),
+                                &if korean {
+                                    format!("구독 한도가 차서 {when}에 다시 써요")
+                                } else {
+                                    format!("Your plan's limit is reached. The minutes will be written at {when}.")
+                                },
+                            );
+                        }
+                        return Ok(());
+                    }
                     meeting.error = trouble.code.to_string();
                     meeting.error_detail = trouble.detail;
                     let give_up =
@@ -594,36 +617,60 @@ impl Secretary {
     }
 
     /// `Ok(false)` if it was stopped part way. `to_try` are the ways to
-    /// write them with, in order: when one cannot be used (a key refused, a
-    /// plan run out) the next writes them, and the minutes say which did.
+    /// write them with, in order: when one cannot be used (a key refused, no
+    /// sign-in) the next writes them, and the minutes say which did. A
+    /// limit moves only to a model on this computer ([`llm::next_way`]);
+    /// with none, a plan's limit is waited out until it resets.
     fn write_minutes(
         &self,
         meeting: &mut Meeting,
         to_try: &[Provider],
         cancel: &AtomicBool,
     ) -> Result<bool, Trouble> {
-        let mut last = None;
-        for (index, provider) in to_try.iter().enumerate() {
-            match self.write_minutes_with(meeting, provider, cancel) {
-                Err(e) if index + 1 < to_try.len() && llm::cannot_use(&format!("{e:#}")) => {
+        // A plan that hit its limit: the minutes wait for it whatever a
+        // model here does after it, since the plan is the way chosen.
+        let mut limited: Option<(anyhow::Error, i64)> = None;
+        let mut index = 0;
+        let last = loop {
+            let Some(provider) = to_try.get(index) else {
+                break anyhow!("there is no way to write minutes");
+            };
+            let e = match self.write_minutes_with(meeting, provider, cancel) {
+                Ok(written) => return Ok(written),
+                Err(e) => e,
+            };
+            let error = format!("{e:#}");
+            if limited.is_none() && llm::waits_for_reset(provider, &error) {
+                let resets_at_ms = llm::limit_resets_at(&error, chrono::Local::now())
+                    .filter(|&at| at > now_ms())
+                    .unwrap_or_else(|| now_ms() + LIMIT_UNSAID_MS);
+                warn!(
+                    "Minutes for {}: {} hit its limit; it resets at {resets_at_ms}",
+                    meeting.id,
+                    provider.label()
+                );
+                limited = Some((anyhow!(error.clone()), resets_at_ms));
+            }
+            match llm::next_way(to_try, index, &error) {
+                Some(next) => {
                     warn!(
-                        "Minutes for {} could not be written with {} ({e:#}); trying {}",
+                        "Minutes for {} could not be written with {} ({error}); trying {}",
                         meeting.id,
                         provider.label(),
-                        to_try[index + 1].label()
+                        to_try[next].label()
                     );
-                    last = Some(e);
+                    index = next;
                 }
-                Err(e) => {
-                    let code = llm::trouble_code(&format!("{e:#}"));
-                    return Err(Trouble::new(code, e, true));
-                }
-                Ok(written) => return Ok(written),
+                None => break e,
             }
+        };
+        if let Some((e, resets_at_ms)) = limited {
+            let mut trouble = Trouble::new("summary_limit", e, true);
+            trouble.resets_at_ms = Some(resets_at_ms);
+            return Err(trouble);
         }
-        let e = last.unwrap_or_else(|| anyhow!("there is no way to write minutes"));
-        let code = llm::trouble_code(&format!("{e:#}"));
-        Err(Trouble::new(code, e, true))
+        let code = llm::trouble_code(&format!("{last:#}"));
+        Err(Trouble::new(code, last, true))
     }
 
     fn write_minutes_with(
