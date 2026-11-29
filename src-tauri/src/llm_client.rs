@@ -203,6 +203,11 @@ struct ChatMessageResponse {
     content: Option<String>,
 }
 
+/// What the error says when the answer was cut off at the provider's output
+/// limit (`finish_reason: "length"`, `stop_reason: "max_tokens"`). The minutes
+/// look for it to ask about less at a time (`seogi::llm::CUT_OFF`).
+pub const CUT_OFF: &str = "the answer was cut off at the model's output limit";
+
 /// Output budget for Anthropic Messages requests, where `max_tokens` is
 /// required. Ample for a cleaned-up dictation.
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
@@ -448,7 +453,8 @@ pub async fn send_chat_completion(
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
     if provider.api_format == PostProcessApiFormat::Anthropic {
-        return send_anthropic_message(provider, api_key, model, prompt).await;
+        return send_anthropic_message(provider, api_key, model, prompt, ANTHROPIC_MAX_TOKENS)
+            .await;
     }
 
     send_chat_completion_with_schema(
@@ -734,7 +740,9 @@ pub async fn send_chat_completion_with_schema(
     // it would silently drop the end of the dictation (or, for structured
     // output, paste unparseable JSON).
     if choice.finish_reason.as_deref() == Some("length") {
-        return Err("Response was truncated at the provider's output token limit".to_string());
+        return Err(format!(
+            "Response was truncated: {CUT_OFF} (the provider's output token limit)"
+        ));
     }
 
     Ok(choice.message.content)
@@ -744,12 +752,13 @@ pub async fn send_chat_completion_with_schema(
 /// Used by every provider with the Anthropic format (the built-in Anthropic
 /// provider and a custom provider set to it). None of them use structured
 /// output, and thinking is off unless requested, so no reasoning fields are
-/// needed.
-async fn send_anthropic_message(
+/// needed. The answer may be at most `max_tokens` long.
+pub(crate) async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
     prompt: String,
+    max_tokens: u32,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
 
@@ -760,7 +769,7 @@ async fn send_anthropic_message(
 
     let request_body = AnthropicMessagesRequest {
         model: model.to_string(),
-        max_tokens: ANTHROPIC_MAX_TOKENS,
+        max_tokens,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: prompt,
@@ -801,8 +810,7 @@ async fn send_anthropic_message(
     // silently drop the end of the dictation.
     if message.stop_reason.as_deref() == Some("max_tokens") {
         return Err(format!(
-            "Response was truncated at the {} token limit",
-            ANTHROPIC_MAX_TOKENS
+            "Response was truncated: {CUT_OFF} ({max_tokens} tokens)"
         ));
     }
 
