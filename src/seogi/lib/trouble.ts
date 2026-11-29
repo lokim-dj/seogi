@@ -2,7 +2,10 @@
 //
 // The backend's errors are text for its log. One the user is meant to read
 // carries `[seogi:<code>]` (`src-tauri/src/seogi/refusal.rs`), and the screen
-// says that code's sentence. Words already in Korean are shown as they are.
+// says that code's sentence. A sentence written in Korean for the user is
+// shown as it is: Hangul and no Latin letter. Any Latin letter means the text
+// came from the system, a library or a path (`could not write …/서기/주간
+// 회의/meeting.json: Permission denied`), even when it carries a Korean name.
 // English is never shown: the user did not write it and cannot act on it.
 
 /** The codes the backend sends, each with its own sentence (`refused.*`). */
@@ -20,12 +23,13 @@ export type TroubleCode = (typeof TROUBLE_CODES)[number];
 export interface Trouble {
   /** The code, when the error carries one the screen knows. */
   code: TroubleCode | null;
-  /** The error itself, when it is already in Korean. */
+  /** The error itself, when it is a Korean sentence with no Latin letter. */
   korean?: string;
 }
 
 const CODE = /\[seogi:([a-z_]+)\]/;
 const HANGUL = /[가-힣]/;
+const LATIN = /[A-Za-z]/;
 
 /** What the screen can say about `reason`, an error from the backend. */
 export function troubleOf(reason: string): Trouble {
@@ -35,7 +39,8 @@ export function troubleOf(reason: string): Trouble {
     return { code };
   }
   const words = reason.trim();
-  return HANGUL.test(words) ? { code: null, korean: words } : { code: null };
+  const korean = HANGUL.test(words) && !LATIN.test(words);
+  return korean ? { code: null, korean: words } : { code: null };
 }
 
 /** The text key (under `refused.`) and its values for `reason`. */
