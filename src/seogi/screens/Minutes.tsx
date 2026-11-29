@@ -78,16 +78,6 @@ export default function Minutes({ id }: { id: string }) {
           {t("home.box")}
         </button>
         <span className="tools relative">
-          {minutes ? (
-            <button
-              type="button"
-              className="ib"
-              data-card-open=""
-              onClick={() => setCard(true)}
-            >
-              {t("card.open")}
-            </button>
-          ) : null}
           {tasks.length > 0 ? (
             <button
               type="button"
@@ -147,6 +137,7 @@ export default function Minutes({ id }: { id: string }) {
             folder={summary?.folder ?? ""}
             player={player}
             jump={jump?.id === id ? jump : null}
+            onCard={minutes ? () => setCard(true) : undefined}
           />
         ) : null}
       </main>
