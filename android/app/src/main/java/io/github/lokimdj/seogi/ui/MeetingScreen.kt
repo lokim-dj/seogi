@@ -245,7 +245,8 @@ fun MeetingScreen(
 
 @Composable
 private fun speakerLabel(doc: MeetingDoc, id: Int?): String? =
-    doc.speakerName(id) ?: id?.takeIf { it > 0 }?.let { stringResource(R.string.m_speaker_n, it) }
+    doc.speakerName(id)?.let { name -> MeetingDoc.unnamedNumber(name)?.let { stringResource(R.string.m_speaker_n, it) } ?: name }
+        ?: id?.takeIf { it > 0 }?.let { stringResource(R.string.m_speaker_n, it) }
 
 /** A change that did not stand: faint, and one tap takes it instead. */
 @Composable

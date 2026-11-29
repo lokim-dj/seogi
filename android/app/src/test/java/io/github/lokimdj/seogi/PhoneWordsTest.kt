@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -24,5 +25,12 @@ class PhoneWordsTest {
 
     @Test fun aNamelessSpeakerIsCalledAsOnTheComputer() {
         assertTrue(value("m_speaker_n").startsWith("말한 사람"))
+    }
+
+    /** #197 review: the computer stores an unnamed speaker as "화자 N"; the phone shows it as the computer does. */
+    @Test fun theComputersDefaultNameIsReadAsUnnamed() {
+        assertEquals(3, io.github.lokimdj.seogi.data.MeetingDoc.unnamedNumber("화자 3"))
+        assertEquals(null, io.github.lokimdj.seogi.data.MeetingDoc.unnamedNumber("가"))
+        assertEquals(null, io.github.lokimdj.seogi.data.MeetingDoc.unnamedNumber("화자 3님"))
     }
 }
