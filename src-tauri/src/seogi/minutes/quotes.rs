@@ -34,6 +34,9 @@ pub(super) struct Index<'a> {
     pub(super) text: String,
     /// The confidence below which a line is among the least sure tenth.
     pub(super) unsure_below: f32,
+    /// Where the talk is not continuous ([`Transcript::cuts_ms`]): a quote
+    /// found word for word across one is not a quote of what was said.
+    cuts: Vec<u64>,
 }
 
 impl<'a> Index<'a> {
@@ -65,7 +68,21 @@ impl<'a> Index<'a> {
             joined,
             owner,
             unsure_below,
+            cuts: transcript.cuts_ms(&[]),
         }
+    }
+
+    /// The index, with `gaps_ms` (where the microphone was away) as cuts too.
+    pub(super) fn cut_at(mut self, gaps_ms: &[u64]) -> Self {
+        self.cuts.extend_from_slice(gaps_ms);
+        self.cuts.sort_unstable();
+        self
+    }
+
+    /// Whether segments `first` to `last` run across a cut.
+    fn spans_a_cut(&self, first: usize, last: usize) -> bool {
+        let (from, to) = (self.segments[first].start_ms, self.segments[last].start_ms);
+        self.cuts.iter().any(|&at| from < at && at <= to)
     }
 
     /// The segments `quote` is in, and how well it matched (1 for exact).
@@ -82,7 +99,9 @@ impl<'a> Index<'a> {
         let mut hits: Vec<usize> = Vec::new();
         if needle.len() <= self.joined.len() {
             for start in 0..=self.joined.len() - needle.len() {
-                if self.joined[start..start + needle.len()] == needle[..] {
+                if self.joined[start..start + needle.len()] == needle[..]
+                    && !self.spans_a_cut(self.owner[start], self.owner[start + needle.len() - 1])
+                {
                     hits.push(start);
                 }
             }
@@ -167,6 +186,7 @@ pub(super) fn windows(
     marks_ms: &[u64],
     mark_notes: &[String],
     end_ms: Option<u64>,
+    gaps: &[crate::seogi::store::Gap],
 ) -> Vec<Vec<Line>> {
     // A mark as the model reads it, with the note written beside it if any.
     let mut marks: Vec<(u64, String)> = marks_ms
@@ -194,12 +214,25 @@ pub(super) fn windows(
             ),
         )
     }));
+    // Where the microphone was away: the talk on either side of it is not
+    // continuous, and nothing was heard in between.
+    marks.extend(gaps.iter().map(|gap| {
+        (
+            gap.at_ms,
+            format!(
+                "[마이크 끊김 {} {}: 이 사이의 말은 녹음에 없습니다]",
+                clock(gap.at_ms),
+                gap.note()
+            ),
+        )
+    }));
     marks.sort_by_key(|(ms, _)| *ms);
     let mut marks = marks.into_iter().peekable();
 
     let mut lines: Vec<Line> = Vec::new();
     let mut ended = false;
-    for paragraph in transcript.paragraphs() {
+    let gaps_ms: Vec<u64> = gaps.iter().map(|gap| gap.at_ms).collect();
+    for paragraph in transcript.paragraphs_cut_at(&gaps_ms) {
         if !ended && end_ms.is_some_and(|end| paragraph.start_ms >= end) {
             ended = true;
             lines.push(Line {
@@ -312,7 +345,7 @@ mod tests {
                 &"자재와 일정에 대해서 계속 이야기를 이어 갑니다. ".repeat(6),
             ));
         }
-        let windows = windows(&transcript, &[12_000], &[], None);
+        let windows = windows(&transcript, &[12_000], &[], None, &[]);
         assert!(windows.len() > 1);
         let (text, starts) = numbered(&windows[0]);
         // The mark sits between the lines it fell between, and has no number.
@@ -337,12 +370,49 @@ mod tests {
             start_ms: 12_000,
             end_ms: 15_000,
         }];
-        let windows = windows(&transcript, &[], &[], None);
+        let windows = windows(&transcript, &[], &[], None, &[]);
         let (text, _) = numbered(&windows[0]);
         let at = text
             .find("   [받아쓰지 못한 구간 00:00:12–00:00:15")
             .unwrap();
         assert!(text.find("3. [00:00:11]").unwrap() < at);
         assert!(at < text.find("4. [00:00:16]").unwrap());
+    }
+
+    /// #119: where the microphone was away the model reads a line, between
+    /// the words on either side (which touch in the recording), and a quote
+    /// that runs across it is not found word for word.
+    #[test]
+    fn a_microphone_gap_is_read_and_no_quote_runs_across_it() {
+        use crate::seogi::store::Gap;
+        let mut transcript = transcript();
+        transcript.segments = vec![
+            line(0, 1, "계약은 그대로 하고"),
+            line(5_200, 1, "다음 주에 취소합니다"),
+        ];
+        let gaps = [Gap {
+            at_ms: 5_100,
+            gap_ms: 40_000,
+        }];
+        let windows = windows(&transcript, &[], &[], None, &gaps);
+        let (text, starts) = numbered(&windows[0]);
+        assert_eq!(starts, [0, 5_200], "two paragraphs, not one");
+        let at = text.find("   [마이크 끊김 00:00:05 (40초 끊김)").unwrap();
+        assert!(text.find("1. [00:00:00]").unwrap() < at);
+        assert!(at < text.find("2. [00:00:05]").unwrap());
+
+        let quote = "그대로 하고 다음 주에 취소합니다";
+        let index = Index::new(&transcript);
+        assert_eq!(index.find(quote, None).map(|(_, s)| s), Some(1.0));
+        let index = Index::new(&transcript).cut_at(&[5_100]);
+        assert!(
+            index.find(quote, None).is_none_or(|(_, score)| score < 1.0),
+            "a quote across the gap is not taken as said"
+        );
+        // Each side is still quoted as said.
+        assert_eq!(
+            index.find("다음 주에 취소합니다", None).map(|(_, s)| s),
+            Some(1.0)
+        );
     }
 }

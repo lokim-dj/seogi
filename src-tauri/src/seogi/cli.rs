@@ -154,6 +154,10 @@ fn run_inner(app: &AppHandle, args: &CliArgs) -> Result<(), Failure> {
     let (mut recorded_on, mut context, mut customer) =
         (String::new(), String::new(), String::new());
     let mut template_id = args.seogi_template.clone();
+    let gaps = meeting
+        .as_ref()
+        .map(|meeting| meeting.gaps.clone())
+        .unwrap_or_default();
     if let Some(meeting) = &meeting {
         people = meeting.people.clone();
         if !meeting.customer.is_empty() && !people.contains(&meeting.customer) {
@@ -168,6 +172,7 @@ fn run_inner(app: &AppHandle, args: &CliArgs) -> Result<(), Failure> {
     }
     let input = minutes::Input {
         transcript: &transcript,
+        gaps: &gaps,
         templates: &all_templates,
         template_id: template_id.as_deref(),
         marks_ms: &marks,
