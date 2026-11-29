@@ -741,6 +741,7 @@ fn text_models(names: Vec<String>) -> Vec<String> {
                 .any(|start| lower.starts_with(start))
                 && !NOT_TEXT.iter().any(|word| lower.contains(word))
                 && !lower.starts_with("gpt-oss")
+                && !crate::llm_client::openai_responses_only(&lower)
         })
         .collect();
     models.sort_by(|a, b| b.cmp(a));
@@ -1340,7 +1341,15 @@ mod tests {
             "text-embedding-3-large",
             "omni-moderation-latest",
             "gpt-oss-120b",
+            "gpt-5.5-pro",
+            "gpt-5.1-codex",
+            "gpt-daybreak-blue-latest",
+            "gpt-6-rosalind",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6.1-sol-healthcare",
             "models/gemini-4-carbon",
+            "models/gemini-2.5-pro",
             "models/gemini-3.8-flash-tts",
             "models/text-embedding-004",
             "claude-opus-5-5",
@@ -1353,6 +1362,7 @@ mod tests {
                 "gpt-6.2-astra",
                 "gpt-6-luna",
                 "gemini-4-carbon",
+                "gemini-2.5-pro",
                 "claude-opus-5-5"
             ]
         );
