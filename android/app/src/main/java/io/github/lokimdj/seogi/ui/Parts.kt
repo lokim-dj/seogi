@@ -74,13 +74,19 @@ fun Hairline(modifier: Modifier = Modifier) =
 fun Icon(res: Int, size: Dp, tint: Color, modifier: Modifier = Modifier, label: String? = null) =
     Image(painterResource(res), label, modifier.size(size), colorFilter = ColorFilter.tint(tint))
 
-/** The top bar of the home and the first run: the symbol and the name. */
+/**
+ * The top bar of the home and the first run. The first run shows the symbol
+ * and the name, for someone meeting the app; the home leaves them out, since
+ * its big mark already says whose screen it is.
+ */
 @Composable
-fun BrandBar(right: @Composable () -> Unit = {}) {
+fun BrandBar(named: Boolean = true, right: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(R.drawable.ic_mark, 20.dp, pal.t1)
-        Spacer(Modifier.width(7.dp))
-        T(stringResource(R.string.app_name), size = 16.sp)
+        if (named) {
+            Icon(R.drawable.ic_mark, 20.dp, pal.t1)
+            Spacer(Modifier.width(7.dp))
+            T(stringResource(R.string.app_name), size = 16.sp)
+        }
         Spacer(Modifier.weight(1f))
         right()
     }
