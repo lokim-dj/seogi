@@ -156,6 +156,7 @@
     <string name="e_fix_line">이 줄 고치기</string>
     <string name="e_name_speaker">말한 사람 이름</string>
     <string name="e_keep">고치기</string>
+    <string name="e_unsent">고친 것을 아직 드라이브에 보내지 못했어요. 폰에 남아 있고, 연결되면 보내요.</string>
     <string name="e_hint">할 일을 눌러 끝냄 표시, 줄이나 이름을 눌러 고칠 수 있어요. 컴퓨터에도 보입니다.</string>
     <string name="p_play">듣기</string>
     <string name="p_pause">멈춤</string>
