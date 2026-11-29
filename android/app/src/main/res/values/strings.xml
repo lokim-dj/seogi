@@ -5,6 +5,7 @@
     <!-- notifications -->
     <string name="channel_recording">녹음 중</string>
     <string name="channel_upload">올리기</string>
+    <string name="channel_notice">녹음 알림</string>
     <string name="notif_recording">녹음 중</string>
     <string name="notif_recording_marks">녹음 중 · 중요 %1$d</string>
     <string name="notif_sub_recording">녹음 중</string>

@@ -9,12 +9,14 @@ import androidx.core.app.NotificationCompat
 import io.github.lokimdj.seogi.MainActivity
 import io.github.lokimdj.seogi.R
 
-/** The two notification channels: the running recording, and uploads that need a look. */
+/** The notification channels: the running recording, a recording that stopped or was not saved, and uploads that need a look. */
 object Notifications {
     /** v2: the first channel let the lock screen show everything; this one leaves it to each notification. */
     const val CH_RECORDING = "recording-v2"
     private const val CH_RECORDING_OLD = "recording"
     const val CH_UPLOAD = "upload"
+    /** A recording that stopped on its own or could not be saved (#203): apart, so turning uploads off keeps it. */
+    const val CH_NOTICE = "recording-notice"
     const val ID_RECORDING = 1
     const val ID_UPLOAD = 2
     const val ID_NOTICE = 3
@@ -29,6 +31,9 @@ object Notifications {
         nm.deleteNotificationChannel(CH_RECORDING_OLD)
         nm.createNotificationChannel(
             NotificationChannel(CH_UPLOAD, context.getString(R.string.channel_upload), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_NOTICE, context.getString(R.string.channel_notice), NotificationManager.IMPORTANCE_DEFAULT),
         )
     }
 
@@ -87,7 +92,7 @@ object Notifications {
     fun recordingStopped(context: Context, why: Int) = notice(context, R.string.notice_recording_stopped, context.getString(why))
 
     private fun notice(context: Context, title: Int, text: String) {
-        val n = NotificationCompat.Builder(context, CH_UPLOAD)
+        val n = NotificationCompat.Builder(context, CH_NOTICE)
             .setSmallIcon(R.drawable.ic_mark)
             .setColor(context.getColor(R.color.seal_red))
             .setContentTitle(context.getString(title))
