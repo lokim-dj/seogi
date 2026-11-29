@@ -1142,6 +1142,20 @@ async seogiStopRecording() : Promise<Result<string, string>> {
 }
 },
 /**
+ * Agrees to restart for a new version that is downloaded: true when nothing
+ * is being recorded or written up, and then no recording starts until the
+ * app goes. False means ask again when the recording or minutes end.
+ */
+async seogiBeginRestartForUpdate() : Promise<boolean> {
+    return await TAURI_INVOKE("seogi_begin_restart_for_update");
+},
+/**
+ * The new version could not be put in place: recordings may start again.
+ */
+async seogiCancelRestartForUpdate() : Promise<void> {
+    await TAURI_INVOKE("seogi_cancel_restart_for_update");
+},
+/**
  * Marks this moment of the recording as important.
  */
 async seogiMark() : Promise<Result<number, string>> {

@@ -246,8 +246,9 @@ const en: Strings = {
   update: {
     available: "Version {{version}} is out",
     install: "Install",
-    busy: "It can be installed once the recording or the minutes are done",
+    busy: "Downloads now, installs when the work is done",
     downloading: "Downloading {{percent}}%",
+    waiting: "Installs and restarts when done",
     restarting: "Restarting",
     failed: "It could not be installed. Press again.",
   },

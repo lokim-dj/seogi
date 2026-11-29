@@ -499,6 +499,22 @@ pub async fn seogi_stop_recording(secretary: State<'_, Arc<Secretary>>) -> Resul
     off_screen(move || secretary.stop_recording().map_err(text)).await
 }
 
+/// Agrees to restart for a new version that is downloaded: true when nothing
+/// is being recorded or written up, and then no recording starts until the
+/// app goes. False means ask again when the recording or minutes end.
+#[tauri::command]
+#[specta::specta]
+pub fn seogi_begin_restart_for_update(secretary: State<'_, Arc<Secretary>>) -> bool {
+    secretary.begin_restart_for_update()
+}
+
+/// The new version could not be put in place: recordings may start again.
+#[tauri::command]
+#[specta::specta]
+pub fn seogi_cancel_restart_for_update(secretary: State<'_, Arc<Secretary>>) {
+    secretary.cancel_restart_for_update();
+}
+
 /// Marks this moment of the recording as important.
 #[tauri::command]
 #[specta::specta]

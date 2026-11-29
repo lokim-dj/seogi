@@ -1,15 +1,19 @@
 // A new version, offered in the band: found quietly when the app starts and
-// every few hours, installed only when the user presses the key, and never
-// while a recording or its minutes are under way.
+// every few hours, downloaded when the user presses the key, and put in place
+// with a restart only once the backend agrees that nothing is being recorded
+// or written up. The backend then refuses new recordings (the shortcut, the
+// banner, the screens) until the app goes.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { commands } from "@/bindings";
 import { NS } from "../i18n";
 import { useSeogi } from "../store";
 
 const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
+const ASK_AGAIN_MS = 30 * 1000;
 
 /** The first lines of the release notes that say what changed. */
 function changes(body: string | undefined): string {
@@ -33,8 +37,12 @@ export default function UpdateNotice() {
   const meetings = useSeogi((s) => s.meetings);
   const [update, setUpdate] = useState<Update | null>(null);
   const [percent, setPercent] = useState(-1);
+  const [downloaded, setDownloaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Bumped to ask the backend again even when nothing on screen changed.
+  const [askAgain, setAskAgain] = useState(0);
   const installing = useRef(false);
+  const applying = useRef(false);
 
   useEffect(() => {
     let stop = false;
@@ -55,6 +63,38 @@ export default function UpdateNotice() {
     };
   }, []);
 
+  // Once downloaded, asks the backend whether it may restart now; asked
+  // again whenever a recording or a meeting's state changes, and every half
+  // minute in case the answer changed without the screen hearing of it.
+  useEffect(() => {
+    if (!update || !downloaded || applying.current) return;
+    applying.current = true;
+    void (async () => {
+      let agreed = false;
+      try {
+        agreed = await commands.seogiBeginRestartForUpdate();
+      } catch {
+        agreed = false;
+      }
+      if (!agreed) {
+        applying.current = false;
+        window.setTimeout(() => setAskAgain((n) => n + 1), ASK_AGAIN_MS);
+        return;
+      }
+      try {
+        await update.install();
+        await relaunch();
+      } catch {
+        await commands.seogiCancelRestartForUpdate().catch(() => undefined);
+        installing.current = false;
+        applying.current = false;
+        setDownloaded(false);
+        setPercent(-1);
+        setFailed(true);
+      }
+    })();
+  }, [update, downloaded, recording, meetings, askAgain]);
+
   if (!update) return null;
 
   const busy =
@@ -64,23 +104,23 @@ export default function UpdateNotice() {
         meeting.status === "recording" || meeting.status === "working",
     );
 
-  const install = async () => {
-    if (busy || installing.current) return;
+  const download = async () => {
+    if (installing.current) return;
     installing.current = true;
     setFailed(false);
     setPercent(0);
     let total = 0;
     let received = 0;
     try {
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === "Started") total = event.data.contentLength ?? 0;
         if (event.event === "Progress") {
           received += event.data.chunkLength;
           if (total > 0) setPercent(Math.round((received / total) * 100));
         }
-        if (event.event === "Finished") setPercent(100);
       });
-      await relaunch();
+      setPercent(100);
+      setDownloaded(true);
     } catch {
       installing.current = false;
       setPercent(-1);
@@ -105,12 +145,14 @@ export default function UpdateNotice() {
         ) : null}
         <button
           type="button"
-          disabled={busy || percent >= 0}
-          onClick={() => void install()}
+          disabled={percent >= 0}
+          onClick={() => void download()}
           className="btn solid !h-[26px]"
         >
-          {percent >= 100
-            ? t("update.restarting")
+          {downloaded
+            ? busy
+              ? t("update.waiting")
+              : t("update.restarting")
             : percent >= 0
               ? t("update.downloading", { percent })
               : t("update.install")}

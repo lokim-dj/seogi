@@ -52,12 +52,14 @@ mod queue;
 mod recording;
 mod schedule;
 mod tray;
+mod update;
 
 use changes::*;
 pub use changes::{tidy_names, KeptTask, Naming};
 pub use library::to_trash;
 pub use schedule::{CalendarCheck, CalendarStatus};
 pub use tray::{tray_action, tray_menu};
+use update::RestartGate;
 
 /// How long to wait before trying a failed step again: one minute, then
 /// longer each time, half an hour at most.
@@ -249,6 +251,8 @@ pub struct Secretary {
     /// Set when there may be work; the queue sleeps on it.
     wake: (Mutex<bool>, Condvar),
     recording: Mutex<Option<Active>>,
+    /// Held while the app restarts for a new version: no recording starts.
+    restart_gate: RestartGate,
     /// The user's calendars as iCalendar text, as last read.
     calendars: Mutex<Vec<String>>,
     /// Set to have the calendars read again now.
@@ -329,6 +333,7 @@ impl Secretary {
             slots: Mutex::new(HashMap::new()),
             wake: (Mutex::new(true), Condvar::new()),
             recording: Mutex::new(None),
+            restart_gate: RestartGate::default(),
             calendars: Mutex::new(Vec::new()),
             calendars_stale: std::sync::atomic::AtomicBool::new(true),
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
