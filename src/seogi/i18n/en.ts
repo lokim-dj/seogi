@@ -909,6 +909,7 @@ const en: Strings = {
     noSpace: "{{gb}} GB more space is needed",
     speechDefault: "default",
     speechNotHere: "not downloaded, {{gb}} GB",
+    downloadingNow: "Downloading…",
     downloadAgain: "Try again",
     downloadingLeft: "Downloading {{percent}}% · about {{minutes}} min left",
     download: "Download",

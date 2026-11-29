@@ -895,6 +895,7 @@ const ko = {
     noSpace: "공간이 {{gb}} GB 모자라요",
     speechDefault: "기본",
     speechNotHere: "아직 받지 않음, {{gb}} GB",
+    downloadingNow: "내려받는 중…",
     downloadAgain: "다시 받기",
     downloadingLeft: "내려받는 중 {{percent}}% · 약 {{minutes}}분 남음",
     download: "내려받기",

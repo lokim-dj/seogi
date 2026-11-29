@@ -18,6 +18,10 @@
 //   &os=windows shows the screens as on Windows (no Mac Calendar, no
 //   macOS permission rows).
 //   &step=2 or &step=3 opens the first-run screen on that step.
+//   &ollama=empty starts on '내 컴퓨터' with an Ollama that answers but
+//   has no model yet; &diarizer=missing has no model for telling speakers
+//   apart. Their download keys take a moment; &download=fail makes them
+//   fail.
 //   minutes-edited has a task changed, one taken out, one added and a
 //   transcript line fixed; minutes-editing opens the boxes for changing a
 //   task and a line. minutes-fixed has a misheard word fixed by the user
@@ -225,7 +229,13 @@ const config: Config = {
   summary:
     new URLSearchParams(window.location.search).get("summary") === "key"
       ? { kind: "anthropic", model: "claude-opus-5-5", key: "anthropic" }
-      : { kind: "claude_cli", model: "claude-sonnet-5-5" },
+      : new URLSearchParams(window.location.search).get("ollama") === "empty"
+        ? {
+            kind: "ollama",
+            model: "gemma3:12b",
+            base_url: "http://localhost:11434",
+          }
+        : { kind: "claude_cli", model: "claude-sonnet-5-5" },
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -375,10 +385,14 @@ const readiness: Readiness = {
       bytes: 849 * 1024 * 1024,
     },
   ],
-  diarizer_ready: true,
+  diarizer_ready:
+    new URLSearchParams(window.location.search).get("diarizer") !== "missing",
   ffmpeg: true,
   ollama_running: true,
-  ollama_models: ["gemma3:12b"],
+  ollama_models:
+    new URLSearchParams(window.location.search).get("ollama") === "empty"
+      ? []
+      : ["gemma3:12b"],
   claude_cli: true,
   codex_cli: false,
   summary: "claude sonnet",
@@ -879,6 +893,14 @@ const readinessNow = (): Readiness => {
   const keyMissing =
     new URLSearchParams(window.location.search).get("summary") === "key" &&
     !savedKeys.has("anthropic");
+  if (config.summary.kind === "ollama")
+    return {
+      ...readiness,
+      summary_ready: readiness.ollama_models.some(
+        (name) => name === config.summary.model,
+      ),
+      summary_fallback: null,
+    };
   if (!keyMissing) return readiness;
   return {
     ...readiness,
@@ -1304,6 +1326,19 @@ mockIPC(
         return null;
       case "seogi_download_dictation_model":
         return null;
+      case "seogi_pull_summary_model":
+      case "seogi_download_diarizer":
+        // A download takes a while; `&download=fail` makes it fail.
+        return new Promise((resolve, reject) =>
+          window.setTimeout(
+            () =>
+              new URLSearchParams(window.location.search).get("download") ===
+              "fail"
+                ? reject("could not reach the download server")
+                : resolve(null),
+            2500,
+          ),
+        );
       case "seogi_config":
         return config;
       case "seogi_templates":
