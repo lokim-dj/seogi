@@ -100,9 +100,9 @@ fun BrandBar(named: Boolean = true, right: @Composable () -> Unit = {}) {
 fun BackBar(
     title: String?,
     onBack: () -> Unit,
+    back: String = stringResource(R.string.home),
     action: String? = null,
     onAction: () -> Unit = {},
-    back: String = stringResource(R.string.home),
 ) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
