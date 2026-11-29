@@ -149,6 +149,20 @@ pub struct Request<'a> {
     pub schema: &'a Value,
 }
 
+impl<'a> Request<'a> {
+    /// The same request with another schema.
+    fn with_schema<'b>(&self, schema: &'b Value) -> Request<'b>
+    where
+        'a: 'b,
+    {
+        Request {
+            system: self.system,
+            user: self.user,
+            schema,
+        }
+    }
+}
+
 /// Looks up a secret by name. The pipeline passes the keychain; tests pass a
 /// closure.
 pub type Secrets<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
@@ -396,6 +410,27 @@ pub fn trouble_code(error: &str) -> &'static str {
 /// A model the tool refuses does not fail the request: it goes to the
 /// tool's own choice of model, and so do the requests after it.
 pub fn complete(provider: &Provider, request: &Request<'_>, secrets: Secrets<'_>) -> Result<Value> {
+    with_closed_schema(request, |request| {
+        complete_closed(provider, request, secrets)
+    })
+}
+
+/// Hands `send` the request with every object in its schema closed, as
+/// OpenAI's strict mode requires (see [`crate::llm_client::closed_schema`]).
+/// Both ways of sending go through here.
+fn with_closed_schema<T>(
+    request: &Request<'_>,
+    send: impl FnOnce(&Request<'_>) -> Result<T>,
+) -> Result<T> {
+    let schema = crate::llm_client::closed_schema(request.schema);
+    send(&request.with_schema(&schema))
+}
+
+fn complete_closed(
+    provider: &Provider,
+    request: &Request<'_>,
+    secrets: Secrets<'_>,
+) -> Result<Value> {
     let chosen = in_use(provider);
     match complete_with(&chosen, request, secrets) {
         Err(e) if refuses_model(&format!("{e:#}")) => match chosen.automatic() {
@@ -431,13 +466,15 @@ pub fn complete_with_images(
     request: &Request<'_>,
     images: &[PathBuf],
 ) -> Result<Value> {
-    let chosen = in_use(provider);
-    let text = match &chosen {
-        Provider::ClaudeCli { model } => claude_cli(model, request, images)?,
-        Provider::CodexCli { model } => codex_cli(model, request, images)?,
-        _ => bail!("{NO_IMAGES}"),
-    };
-    parse_json(&text).with_context(|| format!("{} did not answer with JSON", chosen.label()))
+    with_closed_schema(request, |request| {
+        let chosen = in_use(provider);
+        let text = match &chosen {
+            Provider::ClaudeCli { model } => claude_cli(model, request, images)?,
+            Provider::CodexCli { model } => codex_cli(model, request, images)?,
+            _ => bail!("{NO_IMAGES}"),
+        };
+        parse_json(&text).with_context(|| format!("{} did not answer with JSON", chosen.label()))
+    })
 }
 
 fn complete_with(
@@ -1124,6 +1161,35 @@ mod tests {
         );
         assert!(parse_json("JSON이 없습니다").is_err());
         assert!(parse_json("[1, 2]").is_err());
+    }
+
+    #[test]
+    fn the_schemas_written_out_close_every_object() {
+        // `complete` closes every schema before sending it; these are written
+        // closed as well, so what is read in the code is what is sent.
+        for (name, schema) in [
+            ("claims", super::super::claims::schema()),
+            ("polish", super::super::polish::schema()),
+        ] {
+            assert_eq!(crate::llm_client::open_object(&schema), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_request_is_sent_with_its_schema_closed() {
+        let open = json!({ "type": "object", "properties": { "ok": { "type": "boolean" } } });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &open,
+        };
+        let sent = with_closed_schema(&request, |sent| {
+            assert_eq!(sent.system, "규칙");
+            assert_eq!(sent.user, "글");
+            Ok(sent.schema.clone())
+        })
+        .unwrap();
+        assert_eq!(crate::llm_client::open_object(&sent), None);
     }
 
     #[test]
