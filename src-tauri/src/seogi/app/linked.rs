@@ -89,7 +89,9 @@ impl Secretary {
     }
 
     pub fn phone_disconnect(&self) -> Result<()> {
-        self.phone.disconnect()
+        self.phone.disconnect()?;
+        self.uploads.note_disconnected();
+        Ok(())
     }
 
     pub fn phone_look_now(&self) {
