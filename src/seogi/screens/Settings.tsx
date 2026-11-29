@@ -242,7 +242,7 @@ export default function Settings() {
   };
 
   const save = async (next: Config) => {
-    const error = await saveConfig(next);
+    const error = await saveConfig(config, next);
     setNote(error ? t("failed", { reason: error }) : t("settings.saved"));
   };
 
@@ -320,7 +320,7 @@ export default function Settings() {
     const address = result.data.address || source;
     setNewUrl("");
     if (config.calendar_urls.includes(address)) return;
-    const error = await saveConfig({
+    const error = await saveConfig(config, {
       ...config,
       calendar_urls: [...config.calendar_urls, address],
     });
@@ -347,7 +347,10 @@ export default function Settings() {
     const chosen = on
       ? [...config.mac_calendars.filter((other) => other !== id), id]
       : config.mac_calendars.filter((other) => other !== id);
-    const error = await saveConfig({ ...config, mac_calendars: chosen });
+    const error = await saveConfig(config, {
+      ...config,
+      mac_calendars: chosen,
+    });
     if (error) {
       setNote(t("failed", { reason: error }));
       return;
@@ -476,6 +479,73 @@ export default function Settings() {
           )?.aboutKey ?? "",
         )
       : t("settings.modelHint");
+
+  // The calendar's secret address, and the list of the ones connected. On
+  // the Mac it waits under "더 보기" behind the Calendar app; elsewhere it
+  // is the only way, so it sits right under the calendar row (#147).
+  const addressWay = (
+    <div className="full grid gap-1.5 text-[13.5px]">
+      {config.calendar_urls.map((address, index) => {
+        const line = calendarLine(index);
+        return (
+          <div key={address} className="flex items-start gap-3">
+            <span className="flex-1 min-w-0">
+              <span className={line.ok ? "" : "rt"}>{line.head}</span>
+              {line.body ? <span className="block t3">{line.body}</span> : null}
+            </span>
+            <button
+              type="button"
+              className="lnk"
+              onClick={() =>
+                void save({
+                  ...config,
+                  calendar_urls: config.calendar_urls.filter(
+                    (other) => other !== address,
+                  ),
+                })
+              }
+            >
+              {t("settings.remove")}
+            </button>
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-2.5">
+        <input
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          value={newUrl}
+          onChange={(event) => {
+            setNewUrl(event.target.value);
+            setCalendarTrouble("");
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void addCalendar();
+          }}
+          aria-label={t("onboarding.calendarField")}
+          placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
+          className="ul flex-1 w-auto"
+        />
+        <button
+          type="button"
+          className="btn"
+          disabled={!newUrl.trim() || connecting}
+          onClick={() => void addCalendar()}
+        >
+          {connecting
+            ? t("settings.calendarChecking")
+            : t("settings.calendarConnect")}
+        </button>
+      </div>
+      {calendarTrouble ? (
+        <p role="alert" className="m-0 rt">
+          {calendarTrouble}
+        </p>
+      ) : null}
+    </div>
+  );
 
   return (
     <div className="min-h-full pb-20">
@@ -967,8 +1037,11 @@ export default function Settings() {
                       <div>
                         <div className="l">{t(label)}</div>
                         <div className="h">
-                          {keysLabel(config[field], mac)} ·{" "}
-                          {t("settings.shortcutHint")}
+                          {keysLabel(config[field], mac, {
+                            left: t("keySides.left"),
+                            right: t("keySides.right"),
+                          })}{" "}
+                          · {t("settings.shortcutHint")}
                         </div>
                       </div>
                       <div className="v">
@@ -1117,9 +1190,16 @@ export default function Settings() {
                   <div>
                     <div className="l">{t("settings.calendar")}</div>
                     <div className="h">
-                      {mac
-                        ? t("settings.calendarHintMac")
-                        : t("settings.calendarHint")}
+                      {mac ? (
+                        <>
+                          {t("settings.calendarHintMac")}
+                          <span className="block">
+                            {t("settings.calendarAddressInMore")}
+                          </span>
+                        </>
+                      ) : (
+                        t("settings.calendarHint")
+                      )}
                     </div>
                   </div>
                   <div className="v">
@@ -1218,6 +1298,16 @@ export default function Settings() {
                     </div>
                   ) : null}
                 </div>
+                {!mac ? (
+                  <div className="srow !border-t-0">
+                    <div>
+                      <div className="l">{t("settings.calendarAddress")}</div>
+                      <div className="h">{t("onboarding.calendarHowText")}</div>
+                    </div>
+                    <div className="v" />
+                    {addressWay}
+                  </div>
+                ) : null}
                 <div className="srow">
                   <div>
                     <div className="l">{t("settings.remind")}</div>
@@ -1259,79 +1349,21 @@ export default function Settings() {
                   <MutedEvents uids={config.muted_events} />
                 ) : null}
                 <More>
-                  <div className="srow !border-t-0">
-                    <div>
-                      <div className="l">{t("settings.calendarAddress")}</div>
-                      <div className="h">{t("onboarding.calendarHowText")}</div>
-                    </div>
-                    <div className="v" />
-                    <div className="full grid gap-1.5 text-[13.5px]">
-                      {config.calendar_urls.map((address, index) => {
-                        const line = calendarLine(index);
-                        return (
-                          <div key={address} className="flex items-start gap-3">
-                            <span className="flex-1 min-w-0">
-                              <span className={line.ok ? "" : "rt"}>
-                                {line.head}
-                              </span>
-                              {line.body ? (
-                                <span className="block t3">{line.body}</span>
-                              ) : null}
-                            </span>
-                            <button
-                              type="button"
-                              className="lnk"
-                              onClick={() =>
-                                void save({
-                                  ...config,
-                                  calendar_urls: config.calendar_urls.filter(
-                                    (other) => other !== address,
-                                  ),
-                                })
-                              }
-                            >
-                              {t("settings.remove")}
-                            </button>
-                          </div>
-                        );
-                      })}
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="text"
-                          inputMode="url"
-                          autoComplete="off"
-                          spellCheck={false}
-                          value={newUrl}
-                          onChange={(event) => {
-                            setNewUrl(event.target.value);
-                            setCalendarTrouble("");
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter") void addCalendar();
-                          }}
-                          aria-label={t("onboarding.calendarField")}
-                          placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
-                          className="ul flex-1 w-auto"
-                        />
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={!newUrl.trim() || connecting}
-                          onClick={() => void addCalendar()}
-                        >
-                          {connecting
-                            ? t("settings.calendarChecking")
-                            : t("settings.calendarConnect")}
-                        </button>
+                  {mac ? (
+                    <div className="srow !border-t-0">
+                      <div>
+                        <div className="l">
+                          {t("settings.calendarAddressOther")}
+                        </div>
+                        <div className="h">
+                          {t("onboarding.calendarHowText")}
+                        </div>
                       </div>
-                      {calendarTrouble ? (
-                        <p role="alert" className="m-0 rt">
-                          {calendarTrouble}
-                        </p>
-                      ) : null}
+                      <div className="v" />
+                      {addressWay}
                     </div>
-                  </div>
-                  <div className="srow">
+                  ) : null}
+                  <div className={mac ? "srow" : "srow !border-t-0"}>
                     <div>
                       <div className="l">{t("settings.rules")}</div>
                       <div className="h">{t("settings.rulesHint")}</div>

@@ -9,7 +9,8 @@
 //            indicator-listening | indicator-tidying | indicator-note |
 //            indicator-nowhere | card | card-empty | minutes-edited |
 //            minutes-editing | minutes-fixed | settings-vocabulary |
-//            minutes-polished | settings-polish
+//            minutes-polished | settings-polish | minutes-failed |
+//            minutes-unwritten
 //   &claude=missing|signed_out|signed_in&codex=… sets where the two
 //   subscription tools stand (settings, onboarding).
 //   &summary=key starts on '내 API 키' (Anthropic); &key=anthropic has its
@@ -25,6 +26,8 @@
 //   minutes-polished shows the transcript polished for reading, with the
 //   '말한 그대로 보기' key; settings-polish opens 설정 › 녹음 with
 //   '받아쓴 글 다듬기' on.
+//   minutes-failed is a recording that could not be transcribed;
+//   minutes-unwritten one transcribed whose minutes could not be written.
 //   card opens the one-page summary of the made-up consultation; card-empty
 //   the same meeting with no decisions, no numbers, nothing to check and a
 //   long title. What the card's save keys would write is kept in
@@ -162,6 +165,22 @@ if (screen === "minutes-polished") {
     note: "",
     kept_as_said: 1,
   };
+}
+if (screen === "minutes-failed") {
+  // Tried and given up: the file could not be read (app/queue.rs, set_back).
+  done.status = "failed";
+  done.error = "cannot_decode";
+  done.transcript = null;
+  done.minutes = [];
+}
+if (screen === "minutes-unwritten") {
+  // Transcribed, and the minutes could not be written: the queue keeps it
+  // transcribed with the error and, having given up, retry_at_ms 0
+  // (app/queue.rs).
+  done.status = "transcribed";
+  done.error = "summary_model_refused";
+  done.retry_at_ms = 0;
+  done.minutes = [];
 }
 if (screen === "card-empty") {
   // Nothing decided, no amounts, nothing doubted, and a long title.
@@ -911,7 +930,7 @@ mockIPC(
     switch (command) {
       // The few commands that change something, so a flow can be walked.
       case "seogi_set_config":
-        Object.assign(config, args.config as Config);
+        Object.assign(config, args.after as Config);
         return null;
       case "seogi_copy_last_dictation":
         return null;
@@ -1042,6 +1061,15 @@ mockIPC(
         }
         return null;
       }
+      case "seogi_retry":
+      case "seogi_retranscribe":
+        // Queued again, as app/library.rs requeue does.
+        if (command === "seogi_retranscribe") done.transcript = null;
+        if (command === "seogi_retranscribe" || args.rewrite === true)
+          done.minutes = [];
+        done.status = done.transcript ? "transcribed" : "queued";
+        done.error = "";
+        return null;
       case "seogi_watch_folder":
         config.watched.push({
           path: String(args.path),

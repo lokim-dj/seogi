@@ -984,6 +984,8 @@ pub fn run(cli_args: CliArgs) {
             seogi::commands::seogi_import,
             seogi::commands::seogi_start_recording,
             seogi::commands::seogi_stop_recording,
+            seogi::commands::seogi_begin_restart_for_update,
+            seogi::commands::seogi_cancel_restart_for_update,
             seogi::commands::seogi_mark,
             seogi::commands::seogi_recording,
             seogi::commands::seogi_microphones,

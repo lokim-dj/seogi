@@ -60,9 +60,30 @@ impl ReasoningParams {
 /// Pick the reasoning-disable request fields an endpoint understands.
 /// Unknown endpoints get the common OpenAI-style field; if they reject it,
 /// the request is retried without it (see `send_chat_completion_with_schema`).
-fn reasoning_disable_params(provider: &PostProcessProvider) -> ReasoningParams {
+/// OpenAI and Gemini say per model which values they take, so there the field
+/// goes only to models that take it, and no first request is spent on a 400.
+fn reasoning_disable_params(provider: &PostProcessProvider, model: &str) -> ReasoningParams {
     let base_url = provider.base_url.to_lowercase();
-    if base_url.contains("api.deepseek.com") {
+    let effort_none = || ReasoningParams {
+        reasoning_effort: Some("none".to_string()),
+        ..Default::default()
+    };
+    if base_url.contains("api.openai.com") {
+        if openai_takes_effort_none(model) {
+            effort_none()
+        } else {
+            ReasoningParams::default()
+        }
+    } else if base_url.contains("generativelanguage.googleapis.com") {
+        // Gemini's OpenAI layer turns thinking off with "none" only on the
+        // 2.5 Flash models; 2.5 Pro and the later models cannot turn it off
+        // and refuse the value: https://ai.google.dev/gemini-api/docs/openai
+        if model.to_lowercase().contains("2.5-flash") {
+            effort_none()
+        } else {
+            ReasoningParams::default()
+        }
+    } else if base_url.contains("api.deepseek.com") {
         // DeepSeek rejects reasoning_effort "none" and uses its own field:
         // https://api-docs.deepseek.com/guides/thinking_mode
         ReasoningParams {
@@ -80,11 +101,54 @@ fn reasoning_disable_params(provider: &PostProcessProvider) -> ReasoningParams {
             ..Default::default()
         }
     } else {
-        ReasoningParams {
-            reasoning_effort: Some("none".to_string()),
-            ..Default::default()
-        }
+        effort_none()
     }
+}
+
+/// Whether an OpenAI model takes `reasoning_effort: "none"`. GPT-5.1 and
+/// later do; GPT-5 itself starts at "minimal", the pro models take only
+/// "high", the chat and codex models a few of their own, and the models
+/// before GPT-5 and the o-series refuse "none" or the whole field:
+/// `ReasoningEffort` in OpenAI's OpenAPI spec ("not all reasoning models
+/// support every value"; https://github.com/openai/openai-openapi).
+fn openai_takes_effort_none(model: &str) -> bool {
+    let lower = model.to_lowercase();
+    let Some(rest) = lower.strip_prefix("gpt-") else {
+        return false;
+    };
+    if openai_responses_only(&lower) {
+        return false;
+    }
+    let mut parts = rest.split('-');
+    let version = parts.next().unwrap_or_default();
+    if parts.any(|part| part == "chat") {
+        return false;
+    }
+    let mut numbers = version.split('.').map(str::parse::<u32>);
+    match (numbers.next(), numbers.next()) {
+        (Some(Ok(major)), _) if major > 5 => true,
+        (Some(Ok(5)), Some(Ok(minor))) => minor >= 1,
+        _ => false,
+    }
+}
+
+/// Whether a `gpt-` model answers only on OpenAI's Responses API, not on the
+/// `/chat/completions` that every key request goes to. Follows the
+/// `ResponsesOnlyModel` list in OpenAI's OpenAPI spec
+/// (https://github.com/openai/openai-openapi, `openapi.yaml`): the pro, codex,
+/// cyber, law, healthcare, rosalind and daybreak models. The o-series and
+/// computer-use names on that list never start with `gpt-`.
+pub fn openai_responses_only(model: &str) -> bool {
+    let lower = model.to_lowercase();
+    let Some(rest) = lower.strip_prefix("gpt-") else {
+        return false;
+    };
+    rest.starts_with("daybreak")
+        || rest.starts_with("rosalind")
+        || rest.split('-').any(|part| {
+            matches!(part, "pro" | "cyber" | "law" | "healthcare" | "rosalind")
+                || part.starts_with("codex")
+        })
 }
 
 /// Endpoints (base_url|model) that rejected the reasoning-disable fields with a
@@ -138,6 +202,11 @@ struct ChatChoice {
 struct ChatMessageResponse {
     content: Option<String>,
 }
+
+/// What the error says when the answer was cut off at the provider's output
+/// limit (`finish_reason: "length"`, `stop_reason: "max_tokens"`). The minutes
+/// look for it to ask about less at a time (`seogi::llm::CUT_OFF`).
+pub const CUT_OFF: &str = "the answer was cut off at the model's output limit";
 
 /// Output budget for Anthropic Messages requests, where `max_tokens` is
 /// required. Ample for a cleaned-up dictation.
@@ -384,7 +453,8 @@ pub async fn send_chat_completion(
     disable_reasoning: bool,
 ) -> Result<Option<String>, String> {
     if provider.api_format == PostProcessApiFormat::Anthropic {
-        return send_anthropic_message(provider, api_key, model, prompt).await;
+        return send_anthropic_message(provider, api_key, model, prompt, ANTHROPIC_MAX_TOKENS)
+            .await;
     }
 
     send_chat_completion_with_schema(
@@ -581,7 +651,7 @@ pub async fn send_chat_completion_with_schema(
 
     let key = endpoint_key(provider, model);
     let reasoning = if disable_reasoning && !is_known_rejected(&key) {
-        reasoning_disable_params(provider)
+        reasoning_disable_params(provider, model)
     } else {
         ReasoningParams::default()
     };
@@ -670,7 +740,9 @@ pub async fn send_chat_completion_with_schema(
     // it would silently drop the end of the dictation (or, for structured
     // output, paste unparseable JSON).
     if choice.finish_reason.as_deref() == Some("length") {
-        return Err("Response was truncated at the provider's output token limit".to_string());
+        return Err(format!(
+            "Response was truncated: {CUT_OFF} (the provider's output token limit)"
+        ));
     }
 
     Ok(choice.message.content)
@@ -680,12 +752,13 @@ pub async fn send_chat_completion_with_schema(
 /// Used by every provider with the Anthropic format (the built-in Anthropic
 /// provider and a custom provider set to it). None of them use structured
 /// output, and thinking is off unless requested, so no reasoning fields are
-/// needed.
-async fn send_anthropic_message(
+/// needed. The answer may be at most `max_tokens` long.
+pub(crate) async fn send_anthropic_message(
     provider: &PostProcessProvider,
     api_key: String,
     model: &str,
     prompt: String,
+    max_tokens: u32,
 ) -> Result<Option<String>, String> {
     let url = format!("{}/messages", provider.base_url.trim_end_matches('/'));
 
@@ -696,7 +769,7 @@ async fn send_anthropic_message(
 
     let request_body = AnthropicMessagesRequest {
         model: model.to_string(),
-        max_tokens: ANTHROPIC_MAX_TOKENS,
+        max_tokens,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: prompt,
@@ -737,8 +810,7 @@ async fn send_anthropic_message(
     // silently drop the end of the dictation.
     if message.stop_reason.as_deref() == Some("max_tokens") {
         return Err(format!(
-            "Response was truncated at the {} token limit",
-            ANTHROPIC_MAX_TOKENS
+            "Response was truncated: {CUT_OFF} ({max_tokens} tokens)"
         ));
     }
 
@@ -971,7 +1043,8 @@ mod tests {
 
     #[test]
     fn custom_provider_uses_top_level_reasoning_effort() {
-        let params = reasoning_disable_params(&provider("custom", "http://localhost:11434/v1"));
+        let params =
+            reasoning_disable_params(&provider("custom", "http://localhost:11434/v1"), "m");
         let json = request_json(params);
         assert_eq!(json["reasoning_effort"], "none");
         assert!(json.get("reasoning").is_none());
@@ -981,7 +1054,7 @@ mod tests {
     #[test]
     fn openrouter_uses_nested_reasoning_object() {
         let params =
-            reasoning_disable_params(&provider("openrouter", "https://openrouter.ai/api/v1"));
+            reasoning_disable_params(&provider("openrouter", "https://openrouter.ai/api/v1"), "m");
         let json = request_json(params);
         assert!(json.get("reasoning_effort").is_none());
         assert_eq!(json["reasoning"]["effort"], "none");
@@ -991,11 +1064,78 @@ mod tests {
 
     #[test]
     fn deepseek_base_url_uses_thinking_disabled() {
-        let params = reasoning_disable_params(&provider("custom", "https://api.deepseek.com"));
+        let params = reasoning_disable_params(&provider("custom", "https://api.deepseek.com"), "m");
         let json = request_json(params);
         assert!(json.get("reasoning_effort").is_none());
         assert!(json.get("reasoning").is_none());
         assert_eq!(json["thinking"]["type"], "disabled");
+    }
+
+    #[test]
+    fn openai_gets_reasoning_effort_none_only_on_models_that_take_it() {
+        let openai = provider("custom", "https://api.openai.com/v1");
+        for model in ["gpt-5.1", "gpt-5.2-mini", "gpt-6.2-astra", "gpt-6-luna"] {
+            let json = request_json(reasoning_disable_params(&openai, model));
+            assert_eq!(json["reasoning_effort"], "none", "{model}");
+        }
+        // Older models refuse the field altogether, the first GPT-5 models
+        // and the pro, codex and chat ones refuse the value "none".
+        for model in [
+            "gpt-4.1",
+            "gpt-4o-mini",
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5.5-pro",
+            "gpt-5.1-codex",
+            "gpt-5.1-chat-latest",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6-rosalind",
+            "gpt-daybreak-red-latest",
+            "o3",
+        ] {
+            assert!(
+                reasoning_disable_params(&openai, model).is_empty(),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn responses_only_models_follow_the_spec_list() {
+        for model in [
+            "gpt-5.5-pro",
+            "gpt-5-codex",
+            "gpt-5.1-codex-max",
+            "gpt-6-cyber",
+            "gpt-daybreak-blue-latest",
+            "gpt-rosalind-research",
+            "gpt-6-rosalind",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6.2-sol-healthcare",
+        ] {
+            assert!(openai_responses_only(model), "{model}");
+        }
+        for model in ["gpt-6.2-astra", "gpt-6-luna", "gemini-2.5-pro", "o3-pro"] {
+            assert!(!openai_responses_only(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn gemini_gets_reasoning_effort_none_only_where_thinking_can_be_turned_off() {
+        let gemini = provider(
+            "custom",
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        );
+        let json = request_json(reasoning_disable_params(&gemini, "gemini-2.5-flash"));
+        assert_eq!(json["reasoning_effort"], "none");
+        for model in ["gemini-2.5-pro", "gemini-4-carbon", "gemini-4-hydrogen"] {
+            assert!(
+                reasoning_disable_params(&gemini, model).is_empty(),
+                "{model}"
+            );
+        }
     }
 
     #[test]

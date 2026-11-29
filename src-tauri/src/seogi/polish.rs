@@ -47,7 +47,8 @@ pub struct Polish {
     pub lines: Vec<PolishedLine>,
     /// Why some lines are not polished, as a short code the screen has
     /// words for: `limit` (the plan or key was used up), `failed` (the
-    /// model could not be reached or answered strangely); empty when every
+    /// model could not be reached or answered strangely), `cut_off` (the
+    /// answer for a line was too long and was cut off); empty when every
     /// line was tried.
     #[serde(default)]
     pub note: String,
@@ -337,6 +338,80 @@ pub fn keep(said: &str, polished: &str, names: &[String]) -> Option<String> {
     kept.then_some(polished)
 }
 
+/// Whether the numbers, amounts, dates and negations of `quoted`, words
+/// retyped from `line`, are the line's own: every number of the quote said
+/// in the line, no number or date word the line does not have as often,
+/// and the line's negations ([`negations`]) neither dropped nor added. The
+/// quote may be part of the line, so a negation elsewhere in the line
+/// counts against it: a retyped quote is trusted only when nothing of this
+/// kind could differ.
+pub fn quoted_from(quoted: &str, line: &str) -> bool {
+    let (q, l) = (squeezed(quoted), squeezed(line));
+    let at_most = |words: &[&str]| words.iter().all(|w| count(&q, w) <= count(&l, w));
+    super::amounts::backed(quoted, line)
+        && at_most(NUMBER_WORDS)
+        && at_most(DATE_WORDS)
+        && negations(quoted) == negations(line)
+}
+
+/// Whether every word of time and date in `stated` is also in `evidence`.
+pub fn dates_said(stated: &str, evidence: &str) -> bool {
+    let (s, e) = (squeezed(stated), squeezed(evidence));
+    DATE_WORDS
+        .iter()
+        .all(|w| count(&s, w) == 0 || count(&e, w) > 0)
+}
+
+/// Words that begin with 안 and say nothing is not so: a thing or a place
+/// (안건, 안쪽, 안전), or 안 as "inside" (안에, 안으로).
+const NOT_NEGATING_AN: &[&str] = &[
+    "안건",
+    "안전",
+    "안내",
+    "안쪽",
+    "안정",
+    "안녕",
+    "안경",
+    "안방",
+    "안심",
+    "안부",
+    "안팎",
+    "안목",
+    "안주",
+    "안과",
+    "안테나",
+    "안드로이드",
+    "안마",
+    "안면",
+    "안개",
+    "안에",
+    "안으로",
+    "안의",
+];
+
+/// How many times `text` says something is not so, word by word: 안 and
+/// 못 only where they begin a word ("안 돼요", "안보내요", "못 했어요"), so
+/// 제안, 방안, 대안 and 잘못 are not counted, nor a word of
+/// [`NOT_NEGATING_AN`]; the other words of [`NEGATIONS`] wherever they are.
+/// For checking quoted words; the polished lines keep their own stricter
+/// count.
+pub fn negations(text: &str) -> usize {
+    text.split_whitespace()
+        .map(|word| {
+            let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+            let starts = (word.starts_with('안')
+                && !NOT_NEGATING_AN.iter().any(|w| word.starts_with(w)))
+                || word.starts_with('못');
+            let inside: usize = NEGATIONS
+                .iter()
+                .filter(|w| !matches!(**w, "안" | "못"))
+                .map(|w| count(word, w))
+                .sum();
+            usize::from(starts) + inside
+        })
+        .sum()
+}
+
 // ----- asking the model ------------------------------------------------------
 
 /// The most lines, and characters, in one request.
@@ -536,31 +611,89 @@ pub struct Input<'a> {
     pub secrets: Secrets<'a>,
 }
 
-/// What one batch gave.
-enum Answer {
-    Lines(BTreeMap<usize, String>),
-    Limit,
+/// What one batch gave: the lines that came back, and why any did not.
+struct Answer {
+    lines: BTreeMap<usize, String>,
+    missing: Option<Missing>,
+}
+
+/// Why some lines of a batch did not come back, the weightier last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Missing {
+    /// The answer for one line was still too long for the model.
+    CutOff,
+    /// The model could not be reached or answered strangely.
     Failed,
+    /// The plan or key was used up: no more batches are asked.
+    Limit,
+}
+
+impl Missing {
+    /// The code of [`Polish::note`] for it.
+    fn note(self) -> &'static str {
+        match self {
+            Missing::CutOff => "cut_off",
+            Missing::Failed => "failed",
+            Missing::Limit => "limit",
+        }
+    }
+}
+
+impl Answer {
+    fn missing(why: Missing) -> Self {
+        Answer {
+            lines: BTreeMap::new(),
+            missing: Some(why),
+        }
+    }
 }
 
 fn ask(input: &Input<'_>, system: &str, batch: &[usize]) -> Answer {
-    let user = request(input.transcript, batch);
     let schema = schema();
-    let request = Request {
-        system,
-        user: &user,
-        schema: &schema,
-    };
-    match llm::complete(input.provider, &request, input.secrets) {
-        Ok(answer) => Answer::Lines(read(&answer, batch)),
+    ask_with(batch, &|batch| {
+        let user = request(input.transcript, batch);
+        let request = Request {
+            system,
+            user: &user,
+            schema: &schema,
+        };
+        llm::complete(input.provider, &request, input.secrets)
+    })
+}
+
+/// [`ask`] with the request sent by `send`, which tests stand in for.
+fn ask_with(batch: &[usize], send: &dyn Fn(&[usize]) -> anyhow::Result<Value>) -> Answer {
+    match send(batch) {
+        Ok(answer) => Answer {
+            lines: read(&answer, batch),
+            missing: None,
+        },
         Err(e) => {
             let reason = format!("{e:#}");
-            warn!("Polishing a batch failed: {reason}");
-            if llm::hit_limit(&reason) {
-                Answer::Limit
-            } else {
-                Answer::Failed
+            let cut_off = reason.contains(llm::CUT_OFF);
+            if cut_off && batch.len() > 1 {
+                // The answer did not fit: ask about half as much at a time.
+                // Lines either half gave are kept (they were paid for), and
+                // the weightier reason the other half gave is kept with them.
+                warn!(
+                    "Polishing {} lines at once is too much for the model; asking in two halves",
+                    batch.len()
+                );
+                let (first, second) = batch.split_at(batch.len() / 2);
+                let mut answer = ask_with(first, send);
+                let more = ask_with(second, send);
+                answer.lines.extend(more.lines);
+                answer.missing = answer.missing.max(more.missing);
+                return answer;
             }
+            warn!("Polishing a batch failed: {reason}");
+            Answer::missing(if llm::hit_limit(&reason) {
+                Missing::Limit
+            } else if cut_off {
+                Missing::CutOff
+            } else {
+                Missing::Failed
+            })
         }
     }
 }
@@ -587,16 +720,19 @@ pub fn ask_all(input: &Input<'_>, cancel: &AtomicBool) -> (BTreeMap<usize, Strin
                 .collect();
             handles
                 .into_iter()
-                .map(|h| h.join().unwrap_or(Answer::Failed))
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Answer::missing(Missing::Failed))
+                })
                 .collect()
         });
         let mut used_up = false;
         for answer in answers {
-            match answer {
-                Answer::Lines(lines) => answered.extend(lines),
-                Answer::Limit => used_up = true,
-                Answer::Failed if note.is_empty() => note = "failed".to_string(),
-                Answer::Failed => {}
+            answered.extend(answer.lines);
+            match answer.missing {
+                Some(Missing::Limit) => used_up = true,
+                Some(why) if note.is_empty() => note = why.note().to_string(),
+                _ => {}
             }
         }
         if used_up {
@@ -826,6 +962,73 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_whose_answer_is_cut_off_is_asked_in_halves() {
+        let asked = std::sync::Mutex::new(Vec::new());
+        let send = |batch: &[usize]| -> anyhow::Result<Value> {
+            asked.lock().unwrap().push(batch.len());
+            if batch.len() > 2 {
+                anyhow::bail!("Response was truncated: {}", llm::CUT_OFF);
+            }
+            let lines: Vec<Value> = (1..=batch.len())
+                .map(|id| json!({ "id": id, "text": format!("줄 {id}.") }))
+                .collect();
+            Ok(json!({ "lines": lines }))
+        };
+        let answer = ask_with(&[10, 11, 12, 13, 14], &send);
+        assert_eq!(
+            answer.missing, None,
+            "a cut-off answer is asked again in halves"
+        );
+        let lines = answer.lines;
+        assert_eq!(
+            lines.keys().copied().collect::<Vec<_>>(),
+            [10, 11, 12, 13, 14]
+        );
+        assert_eq!(lines[&12], "줄 1.");
+        assert_eq!(*asked.lock().unwrap(), [5, 2, 3, 1, 2]);
+
+        // One line that still does not fit is not split further, and the
+        // note says it was cut off, not that the model was out of reach.
+        let always = |_: &[usize]| -> anyhow::Result<Value> { anyhow::bail!("{}", llm::CUT_OFF) };
+        let answer = ask_with(&[3], &always);
+        assert!(answer.lines.is_empty());
+        assert_eq!(answer.missing, Some(Missing::CutOff));
+        assert_eq!(Missing::CutOff.note(), "cut_off");
+    }
+
+    /// Answers every batch of at most two lines, except one holding line 12,
+    /// which fails with `error`; a longer batch is cut off.
+    fn answer_but_twelve(error: &'static str) -> impl Fn(&[usize]) -> anyhow::Result<Value> {
+        move |batch: &[usize]| {
+            if batch.len() > 2 {
+                anyhow::bail!("Response was truncated: {}", llm::CUT_OFF);
+            }
+            if batch.contains(&12) {
+                anyhow::bail!("{error}");
+            }
+            let lines: Vec<Value> = (1..=batch.len())
+                .map(|id| json!({ "id": id, "text": format!("줄 {id}.") }))
+                .collect();
+            Ok(json!({ "lines": lines }))
+        }
+    }
+
+    #[test]
+    fn lines_one_half_gave_are_kept_when_the_other_half_fails() {
+        // The lines that came back were paid for: a failing half does not
+        // throw them away, and the note still says some are missing.
+        let failing = answer_but_twelve("HTTP request failed: connection refused");
+        let answer = ask_with(&[10, 11, 12, 13], &failing);
+        assert_eq!(answer.lines.keys().copied().collect::<Vec<_>>(), [10, 11]);
+        assert_eq!(answer.missing, Some(Missing::Failed));
+
+        let used_up = answer_but_twelve("API request failed with status 429 Too Many Requests");
+        let answer = ask_with(&[10, 11, 12, 13], &used_up);
+        assert_eq!(answer.lines.keys().copied().collect::<Vec<_>>(), [10, 11]);
+        assert_eq!(answer.missing, Some(Missing::Limit));
+    }
+
+    #[test]
     fn requests_stay_small() {
         let lines: Vec<Segment> = (0..100)
             .map(|i| line(i * 1_000, "가나다라마바사"))
@@ -871,5 +1074,32 @@ mod tests {
         assert!(!wanted(None, None));
         // Tried, nothing to polish (or nothing could be): not again.
         assert!(!wanted(Some(&t), Some(&Polish::default())));
+    }
+
+    #[test]
+    fn a_retyped_quote_is_the_lines_only_with_its_numbers_dates_and_negations() {
+        let line = "계약금은 450만 원으로 하기로 했습니다.";
+        assert!(quoted_from("계약금은 450만원으로 하기로", line));
+        assert!(!quoted_from("계약금은 950만 원으로 하기로", line));
+        assert!(!quoted_from(
+            "계약은 이번 주에 하기로",
+            "계약은 이번 주에 하지 않기로 했습니다."
+        ));
+        assert!(!quoted_from(
+            "현장 점검은 다음 주 수요일에",
+            "현장 점검은 다음 주 화요일에 다시 합니다."
+        ));
+        // 제안, 안건 and 안쪽 say nothing is not so.
+        assert!(quoted_from(
+            "계약금은 450만 원이에요",
+            "제안서는 금요일까지 주시고 계약금은 450만 원입니다."
+        ));
+        assert!(quoted_from(
+            "안건은 예산을 4500만 원 안쪽으로",
+            "안건은 예산을 4500만 원 안쪽으로 맞추는 겁니다."
+        ));
+        // A negation said as a word of its own still counts.
+        assert!(!quoted_from("오늘은 보내 드려요", "오늘은 안 보내 드려요."));
+        assert!(!quoted_from("오늘은 보내요", "오늘은 안보내요."));
     }
 }

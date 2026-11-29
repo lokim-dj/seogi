@@ -440,10 +440,11 @@ pub(super) fn weight(template: &Template, key: &str, entry: &Entry) -> u32 {
     weight
 }
 
-/// Leaves at most `most` entries to be checked by ear, the weightiest. Of
-/// the rest, one the checker found no clear support for is dropped (it may
-/// not have been said); the others are kept, shown faintly. Returns how many
-/// were dropped.
+/// Leaves at most `most` entries to be checked by ear first, the
+/// weightiest. Of the rest, one the checker found no clear support for is
+/// dropped (it may not have been said); the others are kept, shown faintly,
+/// with their reasons: still doubted, never counted as checked. Returns how
+/// many were dropped.
 pub(super) fn keep_checks(
     template: &Template,
     entries: &mut Vec<(String, Entry)>,
@@ -475,7 +476,6 @@ pub(super) fn keep_checks(
             // Said two ways, or an amount no one says so: shown faintly it
             // would read as fact, so it stays to be heard past the limit.
         } else {
-            entry.reasons.clear();
             entry.faint = true;
         }
     }
@@ -684,7 +684,7 @@ mod tests {
         let dropped = keep_checks(&template, &mut entries, 3);
         let mut checked: Vec<&str> = entries
             .iter()
-            .filter(|(_, e)| e.needs_check())
+            .filter(|(_, e)| e.needs_check() && !e.faint)
             .map(|(_, e)| e.text.as_str())
             .collect();
         checked.sort_unstable();
@@ -705,6 +705,64 @@ mod tests {
         )];
         assert_eq!(keep_checks(&template, &mut few, 3), 0);
         assert!(few[0].1.needs_check());
+    }
+
+    #[test]
+    fn a_doubt_past_the_limit_keeps_its_reason_and_is_not_counted_checked() {
+        let template = consult();
+        let mut entries: Vec<(String, Entry)> = (0..5)
+            .map(|n| {
+                (
+                    "materials".to_string(),
+                    task(
+                        &format!("자재 메모 {n}"),
+                        "",
+                        "",
+                        60_000 * n,
+                        vec![CheckReason::UnsureSpeech],
+                    ),
+                )
+            })
+            .collect();
+
+        assert_eq!(keep_checks(&template, &mut entries, 2), 0);
+        // The limit only picks the few put to the person first ...
+        let first: Vec<&str> = entries
+            .iter()
+            .filter(|(_, e)| e.needs_check() && !e.faint)
+            .map(|(_, e)| e.text.as_str())
+            .collect();
+        assert_eq!(first, ["자재 메모 0", "자재 메모 1"]);
+        // ... the rest are faint but still doubted, for the same reason.
+        let past: Vec<&Entry> = entries.iter().map(|(_, e)| e).filter(|e| e.faint).collect();
+        assert_eq!(past.len(), 3);
+        for entry in past {
+            assert_eq!(entry.reasons, [CheckReason::UnsureSpeech]);
+            assert!(entry.needs_check());
+        }
+        // So none of them is counted as checked.
+        let mut minutes = Minutes {
+            template_id: template.id.clone(),
+            template_name: template.name.clone(),
+            title: String::new(),
+            summary: String::new(),
+            story: Vec::new(),
+            feedback: None,
+            sections: vec![MinutesSection {
+                key: "materials".into(),
+                title: "자재".into(),
+                kind: SectionKind::Items,
+                entries: entries.into_iter().map(|(_, e)| e).collect(),
+                removed: Vec::new(),
+            }],
+            verified: 0,
+            to_check: 0,
+            dropped: 0,
+            not_rechecked: false,
+            written_by: String::new(),
+        };
+        minutes.recount();
+        assert_eq!((minutes.verified, minutes.to_check), (0, 5));
     }
 
     #[test]

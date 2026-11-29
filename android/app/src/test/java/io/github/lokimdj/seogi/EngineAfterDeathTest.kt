@@ -36,9 +36,7 @@ class EngineAfterDeathTest {
     private val context = ApplicationProvider.getApplicationContext<android.app.Application>()
     private val component = ComponentName(context, EngineService::class.java)
 
-    private fun newRemote(): RemoteEngine =
-        RemoteEngine::class.java.getDeclaredConstructor(android.content.Context::class.java)
-            .apply { isAccessible = true }.newInstance(context)
+    private fun newRemote(): RemoteEngine = RemoteEngine(context)
 
     private fun connection(r: RemoteEngine) =
         RemoteEngine::class.java.getDeclaredField("connection").apply { isAccessible = true }.get(r) as ServiceConnection

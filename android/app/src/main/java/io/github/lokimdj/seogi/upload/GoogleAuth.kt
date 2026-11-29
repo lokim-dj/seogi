@@ -57,6 +57,7 @@ object GoogleAuth {
         val t = r.accessToken
         if (r.hasResolution() || t == null) TokenResult.NeedLogin else TokenResult.Ok(t)
     } catch (e: com.google.android.gms.common.api.ApiException) {
-        TokenResult.NeedLogin
+        // No internet is not a lost login (#142): the queue tries again.
+        TokenResult.afterError(e.statusCode)
     }
 }

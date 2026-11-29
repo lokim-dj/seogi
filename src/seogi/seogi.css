@@ -240,6 +240,19 @@
     margin: 0;
     line-height: 1.3;
   }
+  /* The title, and a quiet key right after it (the one-page summary) that
+     drops under the title when the line has no room for it. */
+  .a-headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+  }
+  /* Lets a title with nowhere to break (a file name, Korean without
+     spaces) shrink to the line and break inside it, as a plain block does. */
+  .a-headline > .a-h1 {
+    min-width: 0;
+  }
   .a-meta {
     display: flex;
     flex-wrap: wrap;
@@ -313,6 +326,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The shortcut is never cut short: on a narrow window it wraps. */
+  .a-rec .lbl .keys {
+    white-space: normal;
   }
   .a-rec .lbl b {
     font-size: 16px;
