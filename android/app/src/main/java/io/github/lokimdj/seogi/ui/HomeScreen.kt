@@ -145,7 +145,7 @@ fun HomeScreen(
     }
     val bar: @Composable () -> Unit = {
         Spacer(Modifier.height(10.dp))
-        BrandBar {
+        BrandBar(named = false) {
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 Icon(
                     R.drawable.ic_dictation, 22.dp, pal.t2, label = stringResource(R.string.dictation),

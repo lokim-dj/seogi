@@ -24,11 +24,22 @@ class Loaded<T : AutoCloseable>(
 
     val isOpen: Boolean get() = value != null
 
-    /** Runs [block] with the thing, opening it first if needed. */
-    suspend fun <R> use(block: (T) -> R): R = turn.withLock {
+    /**
+     * Runs [block] with the thing, opening it first if needed. When [block]
+     * fails in a way [again] accepts (the thing held was no longer usable),
+     * it is closed and [block] runs once more on a newly opened one, so what
+     * was asked is not lost with it (#120).
+     */
+    suspend fun <R> use(again: (Throwable) -> Boolean = { false }, block: (T) -> R): R = turn.withLock {
         timer?.cancel()
         try {
-            block(value ?: open().also { value = it })
+            try {
+                block(value ?: open().also { value = it })
+            } catch (e: Exception) {
+                if (!again(e)) throw e
+                closeNow()
+                block(open().also { value = it })
+            }
         } finally {
             timer = scope.launch {
                 delay(idleMs)

@@ -122,8 +122,9 @@ export default function Home() {
 
   return (
     <div className="min-h-full pb-16">
-      <header className="a-bar">
-        <span className="wm">{t("brand")}</span>
+      {/* No name here: the window's own title bar already says 서기, and it
+          is what a screen reader announces. The tools keep the right end. */}
+      <header className="a-bar justify-end">
         <span className="tools">
           <button
             type="button"
