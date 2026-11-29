@@ -90,18 +90,31 @@ mod tests {
     #[test]
     fn restarts_only_when_nothing_would_be_cut_off() {
         assert!(free_to_restart(false, []));
+        // Waiting, but not due yet (a retry later, a model still coming):
+        // picked up again after the restart.
         assert!(free_to_restart(
             false,
             [
-                Status::Done,
-                Status::Queued,
-                Status::Transcribed,
-                Status::Failed
+                (Status::Done, false),
+                (Status::Queued, false),
+                (Status::Transcribed, false),
+                (Status::Failed, false),
             ]
         ));
         assert!(!free_to_restart(true, []));
-        assert!(!free_to_restart(false, [Status::Done, Status::Recording]));
-        assert!(!free_to_restart(false, [Status::Working]));
+        assert!(!free_to_restart(
+            false,
+            [(Status::Done, false), (Status::Recording, false)]
+        ));
+        assert!(!free_to_restart(false, [(Status::Working, false)]));
+    }
+
+    #[test]
+    fn a_job_the_queue_may_take_now_holds_the_restart_back() {
+        // The queue takes a due job and marks it Working only afterwards:
+        // agreeing in between would cut that work off.
+        assert!(!free_to_restart(false, [(Status::Queued, true)]));
+        assert!(!free_to_restart(false, [(Status::Transcribed, true)]));
     }
 
     #[test]
