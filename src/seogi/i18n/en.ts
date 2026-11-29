@@ -902,8 +902,9 @@ const en: Strings = {
     keyState: {
       wrong: "The API key is not right. Paste it again.",
       no_credit:
-        "This API key has no balance or quota left. Top it up or raise its limit.",
-      unchecked: "Whether the key is right is not checked yet.",
+        "This API key has no balance or quota left. Top it up or raise its limit, then press Try it.",
+      unchecked:
+        "Whether the key is right is not checked yet. Minutes are tried with it first. Press Try it to check.",
     },
     speech: "Recording",
     speechModel: "Meeting speech model",

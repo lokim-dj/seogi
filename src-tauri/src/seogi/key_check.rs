@@ -28,19 +28,16 @@ pub enum KeyCheck {
 
 impl KeyCheck {
     /// What a request with the key said, from `llm::trouble_code` of its
-    /// error; `None` when it answered. A refused model, a cut-off answer or
-    /// a busy service all mean the key itself was taken.
+    /// error; `None` when it answered. A refused model, a busy service or a
+    /// plan's limit all mean the key itself was taken.
     pub fn from_trouble(code: Option<&str>) -> Self {
         match code {
             None => KeyCheck::Works,
             Some("summary_key") => KeyCheck::Wrong,
             Some("summary_credit") => KeyCheck::NoCredit,
-            Some(
-                "summary_model_refused"
-                | "summary_cut_off"
-                | "summary_rate_limit"
-                | "summary_limit",
-            ) => KeyCheck::Works,
+            Some("summary_model_refused" | "summary_rate_limit" | "summary_limit") => {
+                KeyCheck::Works
+            }
             Some(_) => KeyCheck::Unchecked,
         }
     }
@@ -144,7 +141,7 @@ mod tests {
         for code in [
             "summary_model_refused",
             "summary_rate_limit",
-            "summary_cut_off",
+            "summary_limit",
         ] {
             assert_eq!(
                 KeyCheck::from_trouble(Some(code)),

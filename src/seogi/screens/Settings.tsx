@@ -433,15 +433,18 @@ export default function Settings() {
                 KEY_OWNERS.find((item) => item.id === keyOwnerOf(fallback))
                   ?.label ?? "",
             });
-  const fallbackNote = summaryReady
-    ? null
-    : fallback
-      ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
-          way: fallbackWay,
-        })
-      : mode !== "local" && readiness
-        ? t("settings.noWay")
-        : null;
+  // A key not known to be wrong is still tried first: its own line says
+  // what is unknown about it, and no other way is named.
+  const fallbackNote =
+    summaryReady || (keyTrouble && keyTrouble !== "wrong")
+      ? null
+      : fallback
+        ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
+            way: fallbackWay,
+          })
+        : mode !== "local" && readiness
+          ? t("settings.noWay")
+          : null;
 
   const speechPercent = readiness
     ? Math.round(downloads[readiness.speech_model] ?? -1)

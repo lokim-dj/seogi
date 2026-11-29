@@ -1091,7 +1091,13 @@ pub async fn seogi_readiness(
             }
         };
 
-        let summary_fallback = if summary_ready {
+        // A saved key that was not refused is still tried first, as the
+        // queue does (`Ways::can_use` asks only that it is saved): no other
+        // way is named while it is not known to be wrong.
+        let key_still_tried = key_of(&config.summary).is_some_and(|key| {
+            super::secrets::has(key) && checks.get(key) != Some(KeyCheck::Wrong)
+        });
+        let summary_fallback = if summary_ready || key_still_tried {
             None
         } else {
             llm::Ways::look(&config.summary, &|name| super::secrets::has(name))

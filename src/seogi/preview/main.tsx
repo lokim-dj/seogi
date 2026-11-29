@@ -1379,9 +1379,9 @@ mockIPC(
           keyChecks.set(String(args.name), keyCheck);
         }
         return keyCheck;
+      case "seogi_remove_key":
         savedKeys.delete(String(args.name));
         keyChecks.delete(String(args.name));
-        savedKeys.delete(String(args.name));
         return null;
       case "seogi_key_models":
         return [
