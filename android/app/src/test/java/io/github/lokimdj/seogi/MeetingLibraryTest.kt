@@ -84,10 +84,15 @@ class MeetingLibraryTest {
 
     private class Folder(override var folderId: String? = null) : Uploader.FolderCache
 
-    private fun library(reader: FakeReader, folder: Folder = Folder(), signedIn: Boolean = true) = MeetingLibrary(
+    private fun library(
+        reader: FakeReader,
+        folder: Folder = Folder(),
+        signedIn: Boolean = true,
+        token: () -> TokenResult = { if (signedIn) TokenResult.Ok("t") else TokenResult.NeedLogin },
+    ) = MeetingLibrary(
         dir = File(tmp.root, "meetings"),
         reader = reader,
-        tokens = { if (signedIn) TokenResult.Ok("t") else TokenResult.NeedLogin },
+        tokens = { token() },
         folder = folder,
     )
 
@@ -106,6 +111,14 @@ class MeetingLibraryTest {
         assertEquals("A-m1", m1.audioFileId)
         assertEquals("견적서 보내기", lib.doc("m1")!!.tasks.single().text)
         assertEquals(61000L, lib.doc("m1")!!.tasks.single().sources.single().ms)
+    }
+
+    /** #142: no internet while asking Google for a token reads as "offline", not as a lost login. */
+    @Test fun noInternetForTheTokenIsOffline() = runBlocking {
+        val r = FakeReader()
+        r.meeting("m1", "견적 회의", 1000)
+        val lib = library(r, token = { TokenResult.Offline })
+        assertEquals(MeetingLibrary.Outcome.OFFLINE, lib.refresh())
     }
 
     /** A folder still being written (no 회의.json yet) and an ordinary folder are not meetings. */

@@ -23,11 +23,28 @@ interface AudioSource : Closeable {
     fun read(offset: Long, buf: ByteArray, at: Int, length: Int): Int
 }
 
-/** An access token, or the user has to sign in again. */
+/** An access token, the user has to sign in (again), or Google could not be reached. */
 sealed interface TokenResult {
     data class Ok(val token: String) : TokenResult
     data object NeedLogin : TokenResult
+    /** No internet (or Google too slow) while asking for the token: try again later, quietly (#142). */
+    data object Offline : TokenResult
+
+    companion object {
+        /** Google's `CommonStatusCodes.NETWORK_ERROR` and `TIMEOUT`. */
+        private val OFFLINE_CODES = setOf(7, 15)
+
+        /** What a failed token request means, by Google's status code. */
+        fun afterError(statusCode: Int): TokenResult = if (statusCode in OFFLINE_CODES) Offline else NeedLogin
+    }
 }
+
+/**
+ * Whether a pass that ended needing a login says so with a notification:
+ * only to someone who signed in once (#142). Someone who skipped signing in
+ * has the home's "로그인" line, and the recordings wait on the phone.
+ */
+fun Uploader.Outcome.needsLoginNotice(everSignedIn: Boolean) = this == Uploader.Outcome.NEED_LOGIN && everSignedIn
 
 /**
  * Uploads every recording that still needs it, oldest first, one at a time:
@@ -99,6 +116,7 @@ class Uploader(
                         fail(id, UploadError.NEED_LOGIN)
                         return Outcome.NEED_LOGIN
                     }
+                    TokenResult.Offline -> return failRetry(id, UploadError.OFFLINE)
                 }
                 try {
                     store.update(id) { it.copy(upload = UploadState.UPLOADING, error = null) }
