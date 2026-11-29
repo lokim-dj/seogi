@@ -108,4 +108,15 @@ test("a transcript without minutes offers to write them again", async ({
       ).__seogiCalls.map((call) => call.command),
     ),
   ).resolves.toContain("seogi_retry");
+  // Writes the minutes again, not only puts the meeting back in the queue.
+  await expect(
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __seogiCalls: { command: string; args: unknown }[];
+          }
+        ).__seogiCalls.find((call) => call.command === "seogi_retry")?.args,
+    ),
+  ).resolves.toMatchObject({ rewrite: true });
 });

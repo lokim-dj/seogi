@@ -6,7 +6,10 @@
 import type { Meeting } from "@/bindings";
 
 /** Which way to try again a meeting with no minutes offers. */
-export function whatAgain(meeting: Pick<Meeting, "status" | "transcript">): {
+export function whatAgain(
+  meeting: Pick<Meeting, "status" | "transcript"> &
+    Partial<Pick<Meeting, "error">>,
+): {
   speech: boolean;
   minutes: boolean;
 } {
@@ -16,6 +19,10 @@ export function whatAgain(meeting: Pick<Meeting, "status" | "transcript">): {
     meeting.status === "transcribed" ||
     meeting.status === "done";
   if (!settled) return { speech: false, minutes: false };
+  // Under a second of sound (app/recording.rs): transcribing it again only
+  // fails the same way, so there is nothing to offer.
+  if (meeting.status === "failed" && meeting.error === "too_short")
+    return { speech: false, minutes: false };
   const heard = (meeting.transcript?.segments.length ?? 0) > 0;
   return { speech: !heard, minutes: heard };
 }

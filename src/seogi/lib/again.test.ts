@@ -38,6 +38,11 @@ assert.deepEqual(whatAgain(meeting("done", 0)), {
   speech: true,
   minutes: false,
 });
+// Too short to hold speech: transcribing it again would only fail again.
+assert.deepEqual(
+  whatAgain({ ...meeting("failed", null), error: "too_short" }),
+  { speech: false, minutes: false },
+);
 // Under way: nothing to offer, it is coming.
 for (const status of ["recording", "queued", "working"] as const) {
   assert.deepEqual(whatAgain(meeting(status, null)), {

@@ -218,7 +218,7 @@ function MoreMenu({
           ))}
         </select>
       </label>
-      {meeting.transcript ? (
+      {meeting.transcript?.segments.length ? (
         <button
           type="button"
           role="menuitem"
