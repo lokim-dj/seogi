@@ -587,7 +587,7 @@ class MainActivity : ComponentActivity() {
                 )
                 Screen.HOME -> HomeScreen(
                     rec = rec,
-                    event = CalendarPick.next(events, now),
+                    event = CalendarPick.home(events, now),
                     now = now,
                     recordings = recordings,
                     entries = entries,
