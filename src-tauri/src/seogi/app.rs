@@ -344,14 +344,72 @@ fn wait_out_limit(meeting: &mut Meeting, resets_at_ms: i64, told: &mut i64) -> b
     true
 }
 
-/// "오후 4시" or "4:00 PM", with the day when it is not today: when minutes
-/// waiting out a limit are written.
-fn reset_time_words(korean: bool, resets_at_ms: i64) -> String {
-    use chrono::{Local, TimeZone, Timelike};
-    let Some(when) = Local.timestamp_millis_opt(resets_at_ms).single() else {
-        return String::new();
+/// What the user is told after minutes failed, if anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MinutesNotice {
+    /// A plan's limit is waited out until it resets, at this time.
+    WaitingForReset(i64),
+    /// They used up their tries and wait for the user.
+    NotWritten,
+}
+
+/// What [`minutes_failed`] decided beyond the meeting itself.
+#[derive(Debug, PartialEq, Eq)]
+struct MinutesAfter {
+    /// Set aside: the queue does not take it up again by itself.
+    parked: bool,
+    notice: Option<MinutesNotice>,
+}
+
+/// Minutes that failed at `now`: the transcript stays, and they are tried
+/// again later. A plan's limit (`resets_at_ms`) waits for the reset without
+/// using up a try ([`wait_out_limit`]); anything else uses a try and, at the
+/// last or when trying again cannot help, is set aside and told of.
+fn minutes_failed(
+    meeting: &mut Meeting,
+    trouble: Trouble,
+    now: i64,
+    told: &mut i64,
+) -> MinutesAfter {
+    meeting.status = Status::Transcribed;
+    meeting.stage.clear();
+    meeting.error_detail = trouble.detail;
+    if let Some(resets_at_ms) = trouble.resets_at_ms {
+        let tell = wait_out_limit(meeting, resets_at_ms, told);
+        return MinutesAfter {
+            parked: false,
+            notice: tell.then_some(MinutesNotice::WaitingForReset(resets_at_ms)),
+        };
+    }
+    meeting.error = trouble.code.to_string();
+    let give_up = !trouble.retry || meeting.minutes_attempts >= MAX_MINUTES_ATTEMPTS;
+    meeting.retry_at_ms = if give_up {
+        0
+    } else {
+        now + backoff_ms(meeting.minutes_attempts)
     };
-    let days = (when.date_naive() - Local::now().date_naive()).num_days();
+    MinutesAfter {
+        parked: give_up,
+        notice: give_up.then_some(MinutesNotice::NotWritten),
+    }
+}
+
+/// The one notice for minutes waiting out a plan's limit, saying when
+/// they are written: "구독 한도가 차서 오후 4시에 다시 써요", with the day
+/// when it is not today.
+fn limit_notice(korean: bool, resets_at_ms: i64, now: i64) -> String {
+    use chrono::{Local, TimeZone, Timelike};
+    let (Some(when), Some(today)) = (
+        Local.timestamp_millis_opt(resets_at_ms).single(),
+        Local.timestamp_millis_opt(now).single(),
+    ) else {
+        return if korean {
+            "구독 한도가 차서 한도가 풀리면 다시 써요".to_string()
+        } else {
+            "Your plan's limit is reached. The minutes will be written once it lifts.".to_string()
+        };
+    };
+    let days = (when.date_naive() - today.date_naive()).num_days();
     if korean {
         let half = if when.hour() < 12 { "오전" } else { "오후" };
         let hour = match when.hour() % 12 {
@@ -367,14 +425,17 @@ fn reset_time_words(korean: bool, resets_at_ms: i64) -> String {
             0 => String::new(),
             minute => format!(" {minute}분"),
         };
-        format!("{day}{half} {hour}시{minute}")
+        format!("구독 한도가 차서 {day}{half} {hour}시{minute}에 다시 써요")
     } else {
         let day = match days {
             0 => String::new(),
-            1 => "tomorrow at ".to_string(),
-            _ => when.format("%b %-d at ").to_string(),
+            1 => "tomorrow ".to_string(),
+            _ => when.format("on %b %-d ").to_string(),
         };
-        format!("{day}{}", when.format("%-I:%M %p"))
+        format!(
+            "Your plan's limit is reached. The minutes will be written {day}at {}.",
+            when.format("%-I:%M %p")
+        )
     }
 }
 
@@ -682,6 +743,96 @@ mod tests {
         assert!(!wait_out_limit(&mut first, later, &mut announced));
         assert_eq!(first.minutes_attempts, 2);
         assert!(first.retry_at_ms >= later);
+    }
+
+    fn limit_trouble(resets_at_ms: Option<i64>) -> Trouble {
+        let mut trouble = Trouble::new(
+            "summary_limit",
+            anyhow::anyhow!("Claude Code: You've hit your limit · resets 4pm"),
+            true,
+        );
+        trouble.resets_at_ms = resets_at_ms;
+        trouble
+    }
+
+    /// The queue's handling of minutes that failed: a plan's limit waits
+    /// for its reset, uses no try, is not set aside, and is told of once;
+    /// any other failure counts a try and, at the last, is set aside.
+    #[test]
+    fn minutes_that_failed_on_a_plans_limit_wait_for_the_reset() {
+        let now = 1_800_000_000_000;
+        let resets = now + 2 * 3_600_000;
+        let mut told = 0;
+        let mut meeting = Meeting::new(now, Origin::Recorded, "a.wav");
+        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS;
+        let after = minutes_failed(&mut meeting, limit_trouble(Some(resets)), now, &mut told);
+        assert_eq!(after.notice, Some(MinutesNotice::WaitingForReset(resets)));
+        assert!(!after.parked);
+        assert_eq!(meeting.minutes_attempts, MAX_MINUTES_ATTEMPTS - 1);
+        assert_eq!(meeting.status, Status::Transcribed);
+        assert_eq!(meeting.error, "summary_limit");
+        assert!(meeting.retry_at_ms > resets);
+
+        // Tried again at the reset and still limited: no second notice.
+        meeting.minutes_attempts += 1;
+        let after = minutes_failed(&mut meeting, limit_trouble(Some(resets)), resets, &mut told);
+        assert_eq!(after.notice, None);
+        assert!(!after.parked);
+        assert_eq!(meeting.minutes_attempts, MAX_MINUTES_ATTEMPTS - 1);
+
+        // Any other failure: a try used, set aside at the last, told then.
+        let mut other = Meeting::new(now, Origin::Recorded, "b.wav");
+        other.minutes_attempts = 1;
+        let after = minutes_failed(&mut other, limit_trouble(None), now, &mut told);
+        assert_eq!(after.notice, None);
+        assert!(!after.parked);
+        assert_eq!(other.retry_at_ms, now + backoff_ms(1));
+        other.minutes_attempts = MAX_MINUTES_ATTEMPTS;
+        let after = minutes_failed(&mut other, limit_trouble(None), now, &mut told);
+        assert_eq!(after.notice, Some(MinutesNotice::NotWritten));
+        assert!(after.parked);
+        assert_eq!(other.retry_at_ms, 0);
+    }
+
+    /// The notice says when, in plain words, today or another day.
+    #[test]
+    fn the_limit_notice_says_when() {
+        use chrono::{Local, TimeZone};
+        let at = |d, h, m| {
+            Local
+                .with_ymd_and_hms(2026, 11, d, h, m, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let now = at(29, 13, 0);
+        assert_eq!(
+            limit_notice(true, at(29, 16, 0), now),
+            "구독 한도가 차서 오후 4시에 다시 써요"
+        );
+        assert_eq!(
+            limit_notice(true, at(30, 9, 30), now),
+            "구독 한도가 차서 내일 오전 9시 30분에 다시 써요"
+        );
+        let dec = Local
+            .with_ymd_and_hms(2026, 12, 3, 0, 5, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(
+            limit_notice(true, dec, now),
+            "구독 한도가 차서 12월 3일 오전 12시 5분에 다시 써요"
+        );
+        assert_eq!(
+            limit_notice(false, at(29, 16, 0), now),
+            "Your plan's limit is reached. The minutes will be written at 4:00 PM."
+        );
+        assert_eq!(
+            limit_notice(false, at(30, 9, 30), now),
+            "Your plan's limit is reached. The minutes will be written tomorrow at 9:30 AM."
+        );
+        assert_eq!(
+            limit_notice(false, dec, now),
+            "Your plan's limit is reached. The minutes will be written on Dec 3 at 12:05 AM."
+        );
     }
 
     #[test]

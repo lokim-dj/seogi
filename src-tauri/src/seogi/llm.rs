@@ -258,11 +258,27 @@ pub fn cannot_use(error: &str) -> bool {
 /// text, and a plan running out is not consent to send it elsewhere. Any
 /// other reason this way cannot be used ([`cannot_use`]) moves to the next.
 pub fn next_way(to_try: &[Provider], index: usize, error: &str) -> Option<usize> {
-    if hit_limit(error) {
+    if hit_limit(error) || out_of_credit(error) {
         return (index + 1..to_try.len()).find(|&next| to_try[next].is_local());
     }
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
 }
+
+/// Whether an error says a key has run out of credit: like a limit, it is
+/// no reason to send the text to another company.
+fn out_of_credit(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("credit balance") || error.contains("insufficient_quota")
+}
+
+/// The furthest ahead a plan's reset is taken to be: a weekly limit's,
+/// with a day to spare. Anything further is read as a mistake.
+pub const MAX_RESET_AHEAD_MS: i64 = 8 * 24 * 3_600_000;
+/// A stated reset this far past is taken to be now: the clock here or the
+/// plan's may be a little off.
+const JUST_PAST_MS: i64 = 3 * 3_600_000;
+/// How soon a reset taken to be now is tried.
+const RESET_SOON_MS: i64 = 15 * 60_000;
 
 /// Whether `provider` failing with `error` is a signed-in plan's limit,
 /// which is waited out until it resets: a plan costs nothing per call, so
@@ -289,31 +305,43 @@ pub fn limit_resets_at<Tz: chrono::TimeZone>(
     .ok()?;
     if let Some(found) = after.captures(error) {
         let part = regex::Regex::new(r"(?i)(\d+)\s*([a-z]+)").ok()?;
+        let now_ms = now.timestamp_millis();
+        let cap = now_ms + MAX_RESET_AHEAD_MS;
         let mut span = Span::zero();
         for unit in part.captures_iter(&found[1]) {
-            let n: i64 = unit[1].parse().ok()?;
-            span += match unit[2][..1].to_ascii_lowercase().as_str() {
-                "d" => Span::days(n),
-                "h" => Span::hours(n),
-                "m" => Span::minutes(n),
-                _ => Span::seconds(n),
+            // A number too large to read is further than any reset.
+            let Ok(n) = unit[1].parse::<i64>() else {
+                return Some(cap);
             };
+            let piece = match unit[2][..1].to_ascii_lowercase().as_str() {
+                "d" => Span::try_days(n),
+                "h" => Span::try_hours(n),
+                "m" => Span::try_minutes(n),
+                _ => Span::try_seconds(n),
+            };
+            match piece.and_then(|piece| span.checked_add(&piece)) {
+                Some(sum) => span = sum,
+                None => return Some(cap),
+            }
         }
-        return Some((now + span).timestamp_millis());
+        let when = now
+            .checked_add_signed(span)
+            .map_or(cap, |when| when.timestamp_millis());
+        return Some(when.clamp(now_ms + 1, cap));
     }
 
     let at = regex::Regex::new(
-        r"(?i)(?:resets|try again at)\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?",
+        r"(?i)(?:resets|try again at)\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?",
     )
     .ok()?;
     let found = at.captures(error)?;
-    let hour: u32 = found[3].parse().ok()?;
-    let minute: u32 = found.get(4).map_or(Some(0), |m| m.as_str().parse().ok())?;
+    let hour: u32 = found[4].parse().ok()?;
+    let minute: u32 = found.get(5).map_or(Some(0), |m| m.as_str().parse().ok())?;
     if !(1..=12).contains(&hour) {
         return None;
     }
     let hour = hour % 12
-        + if found[5].eq_ignore_ascii_case("pm") {
+        + if found[6].eq_ignore_ascii_case("pm") {
             12
         } else {
             0
@@ -334,11 +362,15 @@ pub fn limit_resets_at<Tz: chrono::TimeZone>(
         Some(day) => Some(day.as_str().parse::<u32>().ok()?),
         None => None,
     };
-    let date = month.zip(day);
+    let year = match found.get(3) {
+        Some(year) => Some(year.as_str().parse::<i32>().ok()?),
+        None => None,
+    };
+    let date = month.zip(day).map(|(month, day)| (year, month, day));
     // The zone the answer names, as written ("Asia/Seoul"), else the one
     // `now` is in: the computer's, which the plan's tool runs in.
     let named = found
-        .get(6)
+        .get(7)
         .and_then(|name| name.as_str().parse::<chrono_tz::Tz>().ok());
     match named {
         Some(zone) => next_at(&now.with_timezone(&zone), date, time),
@@ -346,14 +378,17 @@ pub fn limit_resets_at<Tz: chrono::TimeZone>(
     }
 }
 
-/// The first moment at `time` (on `date`, month and day, when given) that
-/// is not before `now`, in `now`'s zone, in milliseconds.
+/// The moment a stated reset at `time` (on `date`: year, month and day,
+/// when given) means, in `now`'s zone, in milliseconds. A time up to a few
+/// hours past is taken to be now and tried soon (a clock a little off); a
+/// time of day further past is tomorrow's, a date further past next year's.
+/// Never more than [`MAX_RESET_AHEAD_MS`] away.
 fn next_at<Tz: chrono::TimeZone>(
     now: &chrono::DateTime<Tz>,
-    date: Option<(u32, u32)>,
+    date: Option<(Option<i32>, u32, u32)>,
     time: chrono::NaiveTime,
 ) -> Option<i64> {
-    use chrono::{Datelike, Duration as Span, NaiveDate};
+    use chrono::{Datelike, NaiveDate};
     let zone = now.timezone();
     let today = now.date_naive();
     let at = |date: NaiveDate| {
@@ -363,24 +398,29 @@ fn next_at<Tz: chrono::TimeZone>(
             .map(|when| when.timestamp_millis())
     };
     let now_ms = now.timestamp_millis();
-    match date {
-        Some((month, day)) => {
-            let this_year = at(NaiveDate::from_ymd_opt(today.year(), month, day)?)?;
-            if this_year >= now_ms {
-                Some(this_year)
-            } else {
-                at(NaiveDate::from_ymd_opt(today.year() + 1, month, day)?)
-            }
+    let (stated, later) = match date {
+        Some((year, month, day)) => {
+            let stated = at(NaiveDate::from_ymd_opt(
+                year.unwrap_or(today.year()),
+                month,
+                day,
+            )?)?;
+            let later = match year {
+                Some(_) => None,
+                None => NaiveDate::from_ymd_opt(today.year() + 1, month, day).and_then(at),
+            };
+            (stated, later)
         }
-        None => {
-            let today_at = at(today)?;
-            if today_at > now_ms {
-                Some(today_at)
-            } else {
-                at(today + Span::days(1))
-            }
-        }
-    }
+        None => (at(today)?, today.succ_opt().and_then(at)),
+    };
+    let when = if stated > now_ms {
+        stated
+    } else if now_ms - stated <= JUST_PAST_MS {
+        now_ms + RESET_SOON_MS
+    } else {
+        later.unwrap_or(now_ms + RESET_SOON_MS)
+    };
+    Some(when.min(now_ms + MAX_RESET_AHEAD_MS))
 }
 
 /// The keys the settings offer, by the name each is kept under, with the
@@ -419,6 +459,8 @@ pub struct Ways {
     /// The models Ollama has, the largest first; empty when it is not
     /// running.
     pub ollama: Vec<String>,
+    /// Those of them Ollama answers from its servers, not this computer.
+    pub ollama_cloud: Vec<String>,
 }
 
 impl Ways {
@@ -441,11 +483,17 @@ impl Ways {
             Provider::Ollama { base_url, .. } => base_url.clone(),
             _ => "http://localhost:11434".to_string(),
         };
+        let listed = ollama_listed(&ollama_url);
         Self {
             claude: signed_in.claude == SignIn::SignedIn,
             codex: signed_in.codex == SignIn::SignedIn,
             keys,
-            ollama: ollama_models(&ollama_url),
+            ollama: listed.iter().map(|(name, _)| name.clone()).collect(),
+            ollama_cloud: listed
+                .into_iter()
+                .filter(|(_, remote)| *remote)
+                .map(|(name, _)| name)
+                .collect(),
         }
     }
 
@@ -511,7 +559,13 @@ impl Ways {
             }
         }
         if !matches!(chosen, Provider::Ollama { .. }) {
-            if let Some(largest) = self.ollama.first() {
+            // Only a model that runs here: an Ollama cloud model would
+            // send the text away, which a limit never does.
+            let here = self
+                .ollama
+                .iter()
+                .find(|name| !is_ollama_cloud_name(name) && !self.ollama_cloud.contains(name));
+            if let Some(largest) = here {
                 let local = Provider::default_ollama();
                 list.push(if self.can_use(&local) {
                     local
@@ -525,6 +579,12 @@ impl Ways {
         }
         list
     }
+}
+
+/// Whether an Ollama model's name says it runs on Ollama's servers
+/// (`gpt-oss:120b-cloud`, `kimi:cloud`).
+fn is_ollama_cloud_name(name: &str) -> bool {
+    name.ends_with("-cloud") || name.ends_with(":cloud")
 }
 
 /// The code a failed minutes run is shown with: why, in the user's words.
@@ -1319,6 +1379,15 @@ pub fn ollama_pull(base_url: &str, model: &str) -> Result<()> {
 /// The models an Ollama server has, the largest first, for the settings
 /// screen. Empty when it is not running.
 pub fn ollama_models(base_url: &str) -> Vec<String> {
+    ollama_listed(base_url)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// [`ollama_models`] with whether Ollama answers each from elsewhere
+/// (`remote_host` or `remote_model` in its listing).
+fn ollama_listed(base_url: &str) -> Vec<(String, bool)> {
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let listed: Result<Value> = tauri::async_runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1327,7 +1396,7 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
             .build()?;
         Ok(client.get(&url).send().await?.json::<Value>().await?)
     });
-    let mut models: Vec<(u64, String)> = listed
+    let mut models: Vec<(u64, String, bool)> = listed
         .ok()
         .and_then(|value| value.get("models").and_then(Value::as_array).cloned())
         .unwrap_or_default()
@@ -1335,12 +1404,16 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
         .filter_map(|model| {
             let name = model.get("name").and_then(Value::as_str)?.to_string();
             let size = model.get("size").and_then(Value::as_u64).unwrap_or(0);
-            Some((size, name))
+            let remote = model.get("remote_host").is_some() || model.get("remote_model").is_some();
+            Some((size, name, remote))
         })
         .collect();
     // The largest first: on this computer it writes the best minutes.
-    models.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
-    models.into_iter().map(|(_, name)| name).collect()
+    models.sort_by_key(|(size, _, _)| std::cmp::Reverse(*size));
+    models
+        .into_iter()
+        .map(|(_, name, remote)| (name, remote))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1745,6 +1818,7 @@ mod tests {
             codex,
             keys: keys.iter().map(|key| key.to_string()).collect(),
             ollama: ollama.iter().map(|model| model.to_string()).collect(),
+            ollama_cloud: Vec::new(),
         }
     }
 
@@ -1800,6 +1874,40 @@ mod tests {
         );
         assert_eq!(next_way(&list, 0, "connection refused"), None);
         assert_eq!(next_way(&list, list.len() - 1, "Not logged in"), None);
+
+        // A key out of credit is like a limit: never another company.
+        let broke =
+            "Anthropic answered 400: Your credit balance is too low to access the Anthropic API.";
+        assert_eq!(next_way(&list, 0, broke), Some(local));
+        let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&key);
+        assert_eq!(next_way(&away, 0, broke), None);
+    }
+
+    /// The model on this computer that takes over is one that runs here:
+    /// not an Ollama model answered from Ollama's servers.
+    #[test]
+    fn the_stand_in_here_is_never_a_cloud_model() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let mut here = ways(
+            false,
+            false,
+            &[],
+            &["gpt-oss:120b-cloud", "kimi:cloud", "qwen3:8b"],
+        );
+        here.ollama_cloud = vec!["remote-big".into()];
+        here.ollama.insert(0, "remote-big".into());
+        let list = here.to_try(&claude);
+        assert_eq!(
+            list,
+            [Provider::Ollama {
+                base_url: "http://localhost:11434".into(),
+                model: "qwen3:8b".into(),
+            }]
+        );
+        let only_cloud = ways(false, false, &[], &["gpt-oss:120b-cloud"]);
+        assert!(only_cloud.to_try(&claude).is_empty());
     }
 
     /// Which limits are waited out until they reset: a signed-in plan's.
@@ -1878,6 +1986,40 @@ mod tests {
         );
         assert_eq!(limit_resets_at("usage limit reached", now), None);
         assert_eq!(limit_resets_at("resets 25pm", now), None);
+        // Codex's dated form, with an ordinal and the year.
+        assert_eq!(
+            limit_resets_at("usage limit. Try again at Dec 3rd, 2026 5:00 PM.", now),
+            Some(at(2026, 12, 3, 17, 0))
+        );
+    }
+
+    /// A reset just past (a clock a little fast) is soon, not a day or a
+    /// year away; and no reset is ever more than about a week away, nor
+    /// can a huge number break the reading.
+    #[test]
+    fn a_reset_is_never_far_away() {
+        use chrono::{FixedOffset, TimeZone};
+        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
+        let now = seoul.with_ymd_and_hms(2026, 11, 29, 16, 3, 0).unwrap();
+        let now_ms = now.timestamp_millis();
+        let soon = |found: Option<i64>| {
+            let found = found.unwrap();
+            assert!(found > now_ms && found <= now_ms + 15 * 60_000, "{found}");
+        };
+        soon(limit_resets_at("hit your limit · resets 4pm", now));
+        soon(limit_resets_at("hit your limit · resets Nov 29, 4pm", now));
+        soon(limit_resets_at("Try again at Nov 29th, 2026 4:00 PM.", now));
+        let cap = now_ms + MAX_RESET_AHEAD_MS;
+        for far in [
+            "Try again in 500 days.",
+            "Try again in 100000000 days.",
+            "Try again in 99999999999999 hours.",
+            "hit your limit · resets Oct 1, 4pm",
+            "Try again at Dec 3rd, 2031 5:00 PM.",
+        ] {
+            let found = limit_resets_at(far, now).unwrap();
+            assert!(found > now_ms && found <= cap, "{far}: {found}");
+        }
     }
 
     #[test]

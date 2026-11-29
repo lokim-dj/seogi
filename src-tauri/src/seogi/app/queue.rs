@@ -260,57 +260,37 @@ impl Secretary {
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
-                    meeting.status = Status::Transcribed;
-                    meeting.stage.clear();
-                    if let Some(resets_at_ms) = trouble.resets_at_ms {
-                        let tell =
-                            wait_out_limit(&mut meeting, resets_at_ms, &mut lock(&self.limit_told));
-                        meeting.error_detail = trouble.detail;
-                        self.save(&meeting, &folder)?;
-                        if tell {
-                            let korean = is_korean(&self.app);
-                            let when = reset_time_words(korean, resets_at_ms);
-                            self.notify(
-                                say(
-                                    &self.app,
-                                    "회의록을 아직 쓰지 못했습니다",
-                                    "The minutes are not written yet",
-                                ),
-                                &if korean {
-                                    format!("구독 한도가 차서 {when}에 다시 써요")
-                                } else {
-                                    format!("Your plan's limit is reached. The minutes will be written at {when}.")
-                                },
-                            );
-                        }
-                        return Ok(());
-                    }
-                    meeting.error = trouble.code.to_string();
-                    meeting.error_detail = trouble.detail;
-                    let give_up =
-                        !trouble.retry || meeting.minutes_attempts >= MAX_MINUTES_ATTEMPTS;
-                    meeting.retry_at_ms = if give_up {
-                        0
-                    } else {
-                        now_ms() + backoff_ms(meeting.minutes_attempts)
-                    };
+                    let after = minutes_failed(
+                        &mut meeting,
+                        trouble,
+                        now_ms(),
+                        &mut lock(&self.limit_told),
+                    );
                     self.save(&meeting, &folder)?;
-                    if give_up {
+                    if after.parked {
                         if let Some(slot) = lock(&self.slots).get_mut(&meeting.id) {
                             slot.parked = true;
                         }
-                        self.notify(
-                            say(
-                                &self.app,
-                                "회의록을 아직 쓰지 못했습니다",
-                                "The minutes are not written yet",
-                            ),
+                    }
+                    let title = say(
+                        &self.app,
+                        "회의록을 아직 쓰지 못했습니다",
+                        "The minutes are not written yet",
+                    );
+                    match after.notice {
+                        Some(MinutesNotice::WaitingForReset(resets_at_ms)) => self.notify(
+                            title,
+                            &limit_notice(is_korean(&self.app), resets_at_ms, now_ms()),
+                        ),
+                        Some(MinutesNotice::NotWritten) => self.notify(
+                            title,
                             say(
                                 &self.app,
                                 "받아쓴 글은 저장했습니다. 회의록을 쓰는 모델에 연결되면 다시 씁니다.",
                                 "The transcript is saved. Minutes will be written once the model can be reached.",
                             ),
-                        );
+                        ),
+                        None => {}
                     }
                     return Ok(());
                 }
