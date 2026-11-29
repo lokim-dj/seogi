@@ -49,8 +49,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             Uploader.Outcome.DONE -> Result.success()
             Uploader.Outcome.RETRY -> Result.retry()
             Uploader.Outcome.DRIVE_FULL -> {
-                // Said once for what it newly held up; no retries until there is room or the user asks.
-                if (app.store.all.value.count { it.error == UploadError.DRIVE_FULL } > fullBefore) {
+                // Said once, when it starts holding recordings up; no retries until there is room or the user asks.
+                if (fullBefore == 0) {
                     Notifications.uploadNeedsLook(app, app.getString(R.string.notice_drive_full))
                 }
                 Result.failure()
