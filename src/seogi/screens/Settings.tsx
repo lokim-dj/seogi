@@ -970,8 +970,11 @@ export default function Settings() {
                       <div>
                         <div className="l">{t(label)}</div>
                         <div className="h">
-                          {keysLabel(config[field], mac)} ·{" "}
-                          {t("settings.shortcutHint")}
+                          {keysLabel(config[field], mac, {
+                            left: t("keySides.left"),
+                            right: t("keySides.right"),
+                          })}{" "}
+                          · {t("settings.shortcutHint")}
                         </div>
                       </div>
                       <div className="v">

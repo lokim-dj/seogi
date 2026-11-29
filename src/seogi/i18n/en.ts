@@ -12,6 +12,7 @@ const en: Strings = {
   failed: "That did not work: {{reason}}",
   today: "Today",
   yesterday: "Yesterday",
+  keySides: { left: "Left", right: "Right" },
   dayToday: "{{day}} (today)",
   dayYesterday: "{{day}} (yesterday)",
   length: {
