@@ -28,7 +28,11 @@ With Google connected, a new install puts only the meetings recorded on the phon
 
 When a plan or key hits a limit (usage limit, quota, rate limit), the minutes are written with the model on this computer if it is ready, otherwise they wait and are tried again later. They are not handed to another company's model: the user chose which company sees the text, and running out of a plan is not consent to send it elsewhere.
 
-Not decided: whether a limit on a plan may move to the same company's other way (for example a Claude plan, then the user's own Anthropic key). Ask the maintainer before changing that case.
+The same company's other way is not a way out either (maintainer, 2026-11-29, answering the question this ADR first left open): a subscription that hits its limit does not move to a paid key, not even the user's own key from the same company. The order on a limit is:
+
+1. the way the user chose;
+2. otherwise the model on this computer, if it is installed and running;
+3. otherwise wait for the limit to reset and write again, with one notice: "구독 한도가 차서 ○시에 다시 써요".
 
 지금 코드: not yet. `cannot_use` counts a limit as a reason to move on (`src-tauri/src/seogi/llm.rs:228`), and `Ways::to_try` (`llm.rs:340`) puts the other signed-in plan and other saved keys before the local model, so `write_minutes` (`src-tauri/src/seogi/app/queue.rs:568`) goes from a Claude plan to ChatGPT and so on. The waiting and trying again already exist (`queue.rs:253`).
 
@@ -45,5 +49,5 @@ Turned down: keeping names back from a model off the computer. The minutes would
 1. Key `drive-uploads.json` by account (decision 1).
 2. Decide "local" by where the answer comes from, not by the address's text, and keep cloud models out of "내 컴퓨터" in minutes and dictation (decision 2).
 3. `drive_upload_own` off for new installs, on for an existing settings file without the key (decision 3).
-4. On a limit, do not move to another company's model: the local model if ready, otherwise wait; other reasons to move on stay as they are. The same-company case waits for the maintainer (decision 4).
+4. On a limit, do not move to another way that is not on this computer (another company's model, or a paid key from the same company): the local model if ready, otherwise wait with one notice; other reasons to move on stay as they are (decision 4).
 5. Rewrite the text under the attendee field, in `ko.ts` and `en.ts`, depending on whether the chosen service is local (decision 5).
