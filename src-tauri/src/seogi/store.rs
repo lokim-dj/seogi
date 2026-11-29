@@ -599,6 +599,14 @@ fn local(ms: i64) -> Option<DateTime<Local>> {
 /// or this app's own `2026-11-24 1400 제목`. `None` when the name has none,
 /// or what looks like one is not a real date.
 pub fn time_in_name(name: &str) -> Option<i64> {
+    date_in_name(name).map(|(at, _)| at)
+}
+
+/// The time a recorder wrote into a name and where in the name it was
+/// written. The one rule both for the meeting's start ([`time_in_name`]) and
+/// for what is taken out of the title ([`title_in_name`]), so a date that
+/// gave the start is never left in the title for the folder to repeat.
+fn date_in_name(name: &str) -> Option<(i64, std::ops::Range<usize>)> {
     use regex::Regex;
     use std::sync::LazyLock;
     static FULL: LazyLock<Regex> = LazyLock::new(|| {
@@ -611,8 +619,10 @@ pub fn time_in_name(name: &str) -> Option<i64> {
         Regex::new(r"(?:^|\D)(\d{2})(\d{2})(\d{2})[-_ ](\d{2})(\d{2})(\d{2})(?:\D|$)")
             .expect("a valid pattern")
     });
-    if let Some((at, _)) = dated_prefix(name) {
-        return Some(at);
+    // The phone's own form first: there a title that starts with a number
+    // ("12월 계획") must not be read as the seconds.
+    if let Some((at, rest)) = dated_prefix(name) {
+        return Some((at, 0..name.len() - rest.len()));
     }
     let number = |captures: &regex::Captures<'_>, index: usize| -> Option<u32> {
         captures.get(index).and_then(|m| m.as_str().parse().ok())
@@ -624,6 +634,12 @@ pub fn time_in_name(name: &str) -> Option<i64> {
             (2000 + number(&captures, 1)? as i32, captures)
         }
     };
+    // From the year to the last number read, without the edges SHORT looks at.
+    let first = captures.get(1)?.start();
+    let last = (1..=6)
+        .filter_map(|index| captures.get(index))
+        .map(|m| m.end())
+        .max()?;
     let time = Local
         .with_ymd_and_hms(
             year,
@@ -636,14 +652,14 @@ pub fn time_in_name(name: &str) -> Option<i64> {
         .single()?;
     // A "time" in the future is a number that only looks like one.
     let latest = Local::now() + chrono::Duration::days(1);
-    (time <= latest).then(|| time.timestamp_millis())
+    (time <= latest).then(|| (time.timestamp_millis(), first..last))
 }
 
 /// The start time in front of a name the way the phone (and this app's own
 /// folders) write it, `2026-11-24 1400 제목`, and what follows it. `None`
 /// unless the name starts exactly so and the date is a real one that has
 /// happened.
-pub fn dated_prefix(name: &str) -> Option<(i64, &str)> {
+fn dated_prefix(name: &str) -> Option<(i64, &str)> {
     use regex::Regex;
     use std::sync::LazyLock;
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
@@ -668,8 +684,8 @@ pub fn dated_prefix(name: &str) -> Option<(i64, &str)> {
 
 /// The title a person gave a file by naming it, or nothing when the name is
 /// only what a recorder made up (a date, a counter, "녹음", "Recording").
-/// A start time in front, as the phone writes it, is not part of the title:
-/// the meeting's folder puts it there again.
+/// The start time the name gave, in whatever form and wherever it stands, is
+/// not part of the title: the meeting's folder puts it in front again.
 pub fn title_in_name(stem: &str) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
@@ -679,13 +695,19 @@ pub fn title_in_name(stem: &str) -> String {
         )
         .expect("a valid pattern")
     });
-    if let Some((_, rest)) = dated_prefix(stem) {
-        return title_in_name(rest);
-    }
-    let left = NOISE.replace_all(stem, " ");
+    let joint = |c: char| matches!(c, '-' | '_' | '.' | ' ');
+    let rest = match date_in_name(stem) {
+        Some((_, span)) => {
+            let before = stem[..span.start].trim_end_matches(joint);
+            let after = stem[span.end..].trim_start_matches(joint);
+            format!("{before} {after}")
+        }
+        None => stem.to_string(),
+    };
+    let left = NOISE.replace_all(&rest, " ");
     let letters = left.chars().filter(|c| c.is_alphabetic()).count();
     if letters >= 2 {
-        safe_name(stem)
+        safe_name(&rest)
     } else {
         String::new()
     }
@@ -1242,24 +1264,41 @@ mod tests {
     }
 
     #[test]
+    fn a_recorder_s_date_in_any_form_is_in_the_folder_once() {
+        // #124: the start read from the name, in any form and wherever it
+        // stands, is the one the folder puts in front, and only there.
+        let folder = |name: &str| {
+            let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+            Library::folder_name(time_in_name(name).unwrap(), &title_in_name(stem))
+        };
+        for name in [
+            "2025-11-26 1335 동네 모임.m4a",
+            "2025-11-26 133512 동네 모임.m4a",
+            "20251126_133512 동네 모임.m4a",
+            "2025-11-26 13-35 동네 모임.m4a",
+            "동네 모임 2025-11-26 1335.m4a",
+            "동네 모임 251126_133512.m4a",
+        ] {
+            assert_eq!(folder(name), "2025-11-26 1335 동네 모임", "{name}");
+        }
+    }
+
+    #[test]
     fn a_name_a_person_gave_is_a_title_and_a_recorder_s_is_not() {
         assert_eq!(title_in_name("한빛아파트 상담"), "한빛아파트 상담");
         // The phone's names: the time in front is the start, not the title.
         assert_eq!(title_in_name("2025-11-24 1400 주간 회의"), "주간 회의");
         assert_eq!(title_in_name("2025-11-24 1400 녹음"), "");
-        // Only exactly that form, and only a real date, is taken off.
-        assert_eq!(
-            title_in_name("2025-11-24 14-00 주간 회의"),
-            "2025-11-24 14-00 주간 회의"
-        );
+        // Every form the start is read from is taken off, wherever it is;
+        // what is not a real date stays, since it gave no start either.
+        assert_eq!(title_in_name("2025-11-24 14-00 주간 회의"), "주간 회의");
+        assert_eq!(title_in_name("주간 회의 2025-11-24 1400"), "주간 회의");
+        assert_eq!(title_in_name("주간_회의_20251124_140012"), "주간_회의");
         assert_eq!(
             title_in_name("2025-13-24 1400 주간 회의"),
             "2025-13-24 1400 주간 회의"
         );
-        assert_eq!(
-            title_in_name("주간 회의 2025-11-24 1400"),
-            "주간 회의 2025-11-24 1400"
-        );
+        assert_eq!(time_in_name("2025-13-24 1400 주간 회의.m4a"), None);
         assert_eq!(title_in_name("녹음 2025-11-24 14-00-12"), "");
         assert_eq!(title_in_name("20251124_140012"), "");
         assert_eq!(title_in_name("New Recording 12"), "");
