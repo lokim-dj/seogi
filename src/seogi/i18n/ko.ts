@@ -6,7 +6,19 @@ const ko = {
   speaker: "말한 사람 {{n}}",
   ownerUnknown: "담당 미정",
   dueUnknown: "기한 미정",
-  failed: "하지 못했습니다: {{reason}}",
+  // 백엔드 오류를 받아 아래 refused 의 한 문장으로 바꿉니다(i18n/index.ts).
+  failed: "{{reason, trouble}}",
+  refused: {
+    unknown: "하지 못했습니다. 다시 해 보세요.",
+    korean: "하지 못했습니다: {{reason}}",
+    no_way:
+      "지금 쓸 수 있는 정리 방법이 없습니다. 설정 › 회의록 정리에서 확인해 주세요.",
+    no_answer: "정리 방법이 지금 답하지 않습니다. 잠시 뒤 다시 해 보세요.",
+    busy: "지금 받아쓰거나 정리하는 중입니다. 끝난 뒤 다시 해 보세요.",
+    changed: "그 사이에 회의가 바뀌어 하지 않았습니다. 다시 해 보세요.",
+    not_transcribed: "아직 받아쓴 글이 없습니다.",
+    recording: "이미 녹음하고 있습니다.",
+  },
   today: "오늘",
   yesterday: "어제",
   dayToday: "{{day}} (오늘)",

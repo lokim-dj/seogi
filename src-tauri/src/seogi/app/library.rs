@@ -483,7 +483,7 @@ impl Secretary {
         let folder = self.folder(id)?;
         let mut meeting = Library::read(&folder)?;
         if matches!(meeting.status, Status::Recording | Status::Working) {
-            bail!("it is being worked on right now");
+            bail!(crate::seogi::refusal::Refusal::Busy);
         }
         if rewrite {
             meeting.minutes.clear();
@@ -500,7 +500,7 @@ impl Secretary {
         let folder = self.folder(id)?;
         let mut meeting = Library::read(&folder)?;
         if matches!(meeting.status, Status::Recording | Status::Working) {
-            bail!("it is being worked on right now");
+            bail!(crate::seogi::refusal::Refusal::Busy);
         }
         meeting.transcript = None;
         meeting.stats = None;

@@ -13,6 +13,7 @@ use specta::Type;
 
 use super::llm::{self, Provider, Secrets};
 use super::minutes::{self, Source};
+use super::refusal::Refusal;
 use super::transcript::{clock, Transcript};
 
 /// The most transcript sent with a question. A longer recording is searched
@@ -37,6 +38,51 @@ pub struct Answer {
     pub unsupported: bool,
 }
 
+/// Answers `question` from `transcript` with the first of `ways` that
+/// works, in the order minutes are written with: the chosen way first, then
+/// the ones that stand in for it when it cannot be used now.
+pub fn answer_with_first(
+    transcript: &Transcript,
+    question: &str,
+    ways: &[Provider],
+    secrets: Secrets<'_>,
+) -> Result<Answer> {
+    ready_to_ask(transcript, question)?;
+    first_that_works(ways, |provider| {
+        answer(transcript, question, provider, secrets)
+    })
+}
+
+/// What `try_one` gives with the first of `ways` that works. Nothing to
+/// try is [`Refusal::NoWay`]; every way failing is [`Refusal::NoAnswer`],
+/// with what each said in the log.
+fn first_that_works<T>(
+    ways: &[Provider],
+    mut try_one: impl FnMut(&Provider) -> Result<T>,
+) -> Result<T> {
+    if ways.is_empty() {
+        return Err(Refusal::NoWay.into());
+    }
+    for provider in ways {
+        match try_one(provider) {
+            Ok(found) => return Ok(found),
+            Err(e) => log::warn!("Asking with {} did not work: {e:#}", provider.label()),
+        }
+    }
+    Err(Refusal::NoAnswer.into())
+}
+
+/// Whether there is a question and a transcript to ask it of.
+fn ready_to_ask(transcript: &Transcript, question: &str) -> Result<()> {
+    if question.trim().is_empty() {
+        return Err(anyhow!("the question is empty"));
+    }
+    if transcript.segments.is_empty() {
+        return Err(Refusal::NotTranscribed.into());
+    }
+    Ok(())
+}
+
 /// Answers `question` from `transcript`.
 pub fn answer(
     transcript: &Transcript,
@@ -44,13 +90,8 @@ pub fn answer(
     provider: &Provider,
     secrets: Secrets<'_>,
 ) -> Result<Answer> {
+    ready_to_ask(transcript, question)?;
     let question = question.trim();
-    if question.is_empty() {
-        return Err(anyhow!("the question is empty"));
-    }
-    if transcript.segments.is_empty() {
-        return Err(anyhow!("the recording has no transcript to ask"));
-    }
     let system = "당신은 녹음을 받아 적은 글만 보고 질문에 답하는 서기입니다.\n\
         - 받아쓴 글에 있는 내용만으로 답합니다. 글에 없으면 found를 false로 하고 answer에 \"녹음에서 찾지 못했습니다.\"라고 씁니다.\n\
         - 답은 두세 문장으로 짧게 씁니다. 짐작이나 일반 상식을 보태지 않습니다.\n\
@@ -304,5 +345,46 @@ mod tests {
             BUDGET_CHARS,
         );
         assert_eq!(whole, "[00:00:00] 김서윤 실장: 짧은 녹음입니다.");
+    }
+
+    fn claude() -> Provider {
+        Provider::ClaudeCli {
+            model: "claude-opus-5-5".into(),
+        }
+    }
+
+    #[test]
+    fn asks_the_next_way_when_one_cannot_be_used() {
+        let ways = [Provider::default_ollama(), claude()];
+        let mut tried = Vec::new();
+        let answer = first_that_works(&ways, |provider| {
+            tried.push(provider.clone());
+            match provider {
+                Provider::Ollama { .. } => Err(anyhow!("Ollama is not running")),
+                _ => Ok("답"),
+            }
+        })
+        .unwrap();
+        assert_eq!(answer, "답");
+        assert_eq!(tried, ways);
+    }
+
+    #[test]
+    fn says_why_in_a_code_when_nothing_answers() {
+        let none = first_that_works::<()>(&[], |_| Ok(())).unwrap_err();
+        assert!(none.to_string().starts_with("[seogi:no_way]"));
+
+        let failed = first_that_works::<()>(&[claude()], |_| {
+            Err(anyhow!("Claude Code is not installed"))
+        })
+        .unwrap_err();
+        assert!(failed.to_string().starts_with("[seogi:no_answer]"));
+    }
+
+    #[test]
+    fn an_empty_question_is_not_sent_to_any_way() {
+        let lines = transcript(&[(0, "짧은 녹음입니다.")]);
+        let error = answer_with_first(&lines, "  ", &[claude()], &|_| None).unwrap_err();
+        assert!(error.to_string().contains("empty"));
     }
 }

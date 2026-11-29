@@ -9,7 +9,19 @@ const en: Strings = {
   speaker: "Speaker {{n}}",
   ownerUnknown: "No owner yet",
   dueUnknown: "No due date",
-  failed: "That did not work: {{reason}}",
+  failed: "{{reason, trouble}}",
+  refused: {
+    unknown: "That did not work. Try again.",
+    korean: "That did not work: {{reason}}",
+    no_way:
+      "No way to write minutes can be used right now. Check Settings › Minutes.",
+    no_answer: "The way that writes minutes is not answering. Try again soon.",
+    busy: "It is being transcribed or written right now. Try again when it is done.",
+    changed:
+      "The meeting changed in the meantime, so nothing was done. Try again.",
+    not_transcribed: "There is no transcript yet.",
+    recording: "A recording is already under way.",
+  },
   today: "Today",
   yesterday: "Yesterday",
   dayToday: "{{day}} (today)",
