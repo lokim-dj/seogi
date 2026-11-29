@@ -640,4 +640,45 @@ mod tests {
         assert_eq!(backoff_ms(40), 1_800_000);
         assert_eq!(backoff_ms(0), 60_000);
     }
+
+    /// Minutes that keep failing (#140): within their tries they come back
+    /// sooner, then a plan's limit is waited out an hour at a time, as the
+    /// screen says; anything else stops and waits for the user, and the
+    /// meeting says so instead of "waiting".
+    #[test]
+    fn minutes_that_keep_failing_wait_out_a_limit_and_stop_otherwise() {
+        assert_eq!(
+            minutes_next("summary_model", true, 1),
+            MinutesNext::Again { after_ms: 60_000 }
+        );
+        assert_eq!(
+            minutes_next("summary_limit", true, MAX_MINUTES_ATTEMPTS - 1),
+            MinutesNext::Again {
+                after_ms: 1_800_000
+            }
+        );
+        assert_eq!(
+            minutes_next("summary_limit", true, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Again {
+                after_ms: LIMIT_WAIT_MS
+            }
+        );
+        assert_eq!(
+            minutes_next("summary_limit", true, MAX_MINUTES_ATTEMPTS + 30),
+            MinutesNext::Again {
+                after_ms: LIMIT_WAIT_MS
+            }
+        );
+        assert_eq!(LIMIT_WAIT_MS, 60 * 60_000);
+        assert_eq!(
+            minutes_next("summary_model", true, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(
+            minutes_next("summary_model_refused", true, MAX_MINUTES_ATTEMPTS),
+            MinutesNext::Stop
+        );
+        assert_eq!(minutes_next("summary_model", false, 1), MinutesNext::Stop);
+        assert_eq!(minutes_next("summary_limit", false, 1), MinutesNext::Stop);
+    }
 }
