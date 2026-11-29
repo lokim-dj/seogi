@@ -77,6 +77,8 @@ fun MeetingScreen(
     onFixLine: (startMs: Long, text: String) -> Unit = { _, _ -> },
     onNameSpeaker: (id: Int, name: String) -> Unit = { _, _ -> },
     onTake: (OtherEdit) -> Unit = {},
+    /** Stops a recording's download under way (#195). */
+    onStopDownload: () -> Unit = {},
 ) {
     val zone = ZoneId.systemDefault()
     var more by rememberSaveable { mutableStateOf(false) }
@@ -204,7 +206,7 @@ fun MeetingScreen(
             }
             item { Spacer(Modifier.height(20.dp)) }
         }
-        PlayLine(audio, play, onPlayAt, onPause)
+        PlayLine(audio, play, onPlayAt, onPause, onStopDownload)
     }
     val what = changing
     if (doc != null && what != null) {
@@ -269,9 +271,10 @@ private fun OtherLine(o: OtherEdit, doc: MeetingDoc, onTake: (OtherEdit) -> Unit
 
 @Composable
 private fun TaskLine(t: MeetingDoc.Entry, onPlayAt: (Long?) -> Unit, onTick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
+    // The whole line ticks the task, as the hint says (#195); its time keys still play.
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox, onClick = onTick).padding(vertical = 11.dp)) {
         Box(
-            Modifier.clickable(role = Role.Checkbox, onClick = onTick).padding(top = 2.dp, end = 4.dp)
+            Modifier.padding(top = 2.dp, end = 4.dp)
                 .size(16.dp).clip(RoundedCornerShape(4.dp))
                 .border(1.5.dp, if (t.done) pal.t3 else pal.t1, RoundedCornerShape(4.dp))
                 .background(if (t.done) pal.t3 else Color.Transparent),
@@ -312,7 +315,7 @@ fun TimeKey(ms: Long, onPlayAt: (Long?) -> Unit) {
 
 /** The thin playing line at the bottom. */
 @Composable
-private fun PlayLine(audio: AudioState, play: PlayState, onPlayAt: (Long?) -> Unit, onPause: () -> Unit) {
+private fun PlayLine(audio: AudioState, play: PlayState, onPlayAt: (Long?) -> Unit, onPause: () -> Unit, onStopDownload: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp)) {
         val fraction = when (audio) {
             is AudioState.Downloading -> audio.progress
@@ -329,10 +332,18 @@ private fun PlayLine(audio: AudioState, play: PlayState, onPlayAt: (Long?) -> Un
                     size = 13.sp, color = pal.t2, quiet = true,
                     modifier = Modifier.clickable(role = Role.Button) { onPlayAt(null) }.padding(vertical = 6.dp),
                 )
-                is AudioState.Downloading -> T(
-                    stringResource(R.string.p_downloading, (audio.progress * 100).toInt()), size = 13.sp, color = pal.t3, quiet = true,
-                    modifier = Modifier.padding(vertical = 6.dp),
-                )
+                is AudioState.Downloading -> {
+                    T(
+                        stringResource(R.string.p_downloading, (audio.progress * 100).toInt()), size = 13.sp, color = pal.t3, quiet = true,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    // A big recording on mobile data can be stopped (#195); it goes on from there next time.
+                    T(
+                        stringResource(R.string.p_stop_download), size = 13.sp, color = pal.t2, quiet = true,
+                        modifier = Modifier.clickable(role = Role.Button, onClick = onStopDownload).padding(vertical = 6.dp, horizontal = 2.dp),
+                    )
+                }
                 AudioState.Failed -> T(
                     stringResource(R.string.p_failed), size = 13.sp, color = pal.rt,
                     modifier = Modifier.clickable(role = Role.Button) { onPlayAt(null) }.padding(vertical = 6.dp),

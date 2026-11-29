@@ -7,6 +7,7 @@ import io.github.lokimdj.seogi.upload.SharedRoot
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -391,13 +392,15 @@ class MeetingLibrary(
             val whole = m.audioSize ?: total
             if (whole > 0) onProgress((got.toFloat() / whole).coerceIn(0f, 1f))
         }
+        // Interruptible (#195): "멈추기" cancels the caller, which stops the
+        // network read at once; what came so far stays in the piece for next time.
         try {
-            reader.download(token, fileId, part, progress)
+            runInterruptible { reader.download(token, fileId, part, progress) }
         } catch (e: DriveHttpException) {
             if (e.code != 416) throw e
             // Asked from past the end: what is here is not a piece of it.
             part.delete()
-            reader.download(token, fileId, part, progress)
+            runInterruptible { reader.download(token, fileId, part, progress) }
         }
         if (m.audioSize != null && part.length() != m.audioSize) {
             if (part.length() > m.audioSize) part.delete()

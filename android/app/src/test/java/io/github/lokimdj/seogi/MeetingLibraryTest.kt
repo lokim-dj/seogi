@@ -10,6 +10,7 @@ import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.DriveReader
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.Uploader
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,8 +68,15 @@ class MeetingLibraryTest {
         override fun rewriteJson(token: String, fileId: String, text: String) {
             written[fileId] = text
         }
+        /** When set: the download writes half, says so, and then hangs like a slow network. */
+        var hang: java.util.concurrent.CountDownLatch? = null
         override fun download(token: String, fileId: String, to: File, onProgress: (Long, Long) -> Unit) {
             downloads++
+            hang?.let { started ->
+                to.writeBytes(bytes.getValue(fileId).copyOf(2))
+                started.countDown()
+                Thread.sleep(30_000)
+            }
             val b = bytes.getValue(fileId)
             to.writeBytes(b)
             onProgress(b.size.toLong(), b.size.toLong())
@@ -240,6 +248,28 @@ class MeetingLibraryTest {
         assertEquals(1f, progress)
         lib.audio("m1", cache) {}
         assertEquals(1, r.downloads)
+    }
+
+    /** #195: a download can be stopped while it hangs, and what came so far is kept for the next time. */
+    @Test fun aDownloadCanBeStopped() = runBlocking {
+        val r = FakeReader()
+        r.meeting("m1", "견적 회의", 1000)
+        val lib = library(r)
+        lib.refresh()
+        val cache = tmp.newFolder("cache")
+        val started = java.util.concurrent.CountDownLatch(1)
+        r.hang = started
+        val job = launch(kotlinx.coroutines.Dispatchers.IO) { lib.audio("m1", cache) {} }
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val t0 = System.currentTimeMillis()
+        job.cancel()
+        kotlinx.coroutines.withTimeout(5_000) { job.join() }
+        assertTrue(System.currentTimeMillis() - t0 < 5_000)
+        val part = File(cache, "meeting-audio").listFiles()!!.single { it.name.endsWith(".part") }
+        assertEquals(2L, part.length())
+        // Asked again, it goes on (the fake writes it whole) and plays.
+        r.hang = null
+        assertEquals(4L, lib.audio("m1", cache) {}!!.length())
     }
 
     /** A piece left longer than the recording (two downloads mixed) is thrown away, not played. */

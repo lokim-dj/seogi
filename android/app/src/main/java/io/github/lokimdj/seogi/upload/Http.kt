@@ -77,6 +77,8 @@ object OkHttpHttp : Http {
                 var done = from
                 body.byteStream().use { input ->
                     while (true) {
+                        // Stopped by the user (#195): what came so far stays in [to].
+                        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("download stopped")
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
