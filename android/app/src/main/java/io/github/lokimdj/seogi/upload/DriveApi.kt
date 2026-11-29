@@ -13,8 +13,23 @@ import kotlinx.serialization.json.put
 import java.net.URLEncoder
 import java.time.Instant
 
-/** A status Drive answered with that is not what the call expects. */
-class DriveHttpException(val code: Int, message: String) : Exception("Drive $code: $message")
+/**
+ * A status Drive answered with that is not what the call expects. [reason]
+ * is Drive's own word for it (`errors[].reason`), read from the whole
+ * answer: the message keeps only its first 200 characters.
+ */
+class DriveHttpException(val code: Int, message: String, val reason: String? = null) : Exception("Drive $code: $message") {
+    /** The account's Drive has no room left: nothing goes up until some is freed. */
+    val driveFull: Boolean get() = code == 403 && reason == "storageQuotaExceeded"
+
+    companion object {
+        private val REASON = Regex(""""reason"\s*:\s*"([^"]+)"""")
+
+        /** From Drive's answer [body] to a call that failed with [code]. */
+        fun of(code: Int, body: String) =
+            DriveHttpException(code, body.take(200), REASON.find(body)?.groupValues?.get(1))
+    }
+}
 
 /** Where a resumable upload stands. */
 sealed interface UploadStatus {
@@ -56,9 +71,7 @@ data class DriveFile(
 }
 
 /** The Drive calls the uploader makes, with the `drive.file` scope only. */
-interface Drive {
-    /** The app-made `서기` folder (once `서기 폰 녹음`); made when there is none. */
-    fun ensureFolder(token: String): String
+interface Drive : RootDrive {
     /** The saved folder still exists, is a marked folder, and is not in the trash. */
     fun folderUsable(token: String, folderId: String): Boolean
     /** Uploads a small file; [recordingId] is written on it, so it can be found again. */
@@ -107,15 +120,11 @@ data class DriveItem(
  * (issue #67), with the `drive.file` scope only: it sees what a Seogi app,
  * the phone's or the computer's, made.
  */
-interface DriveReader {
-    /** The marked `서기` folder; made when there is none. */
-    fun ensureFolder(token: String): String
+interface DriveReader : RootDrive {
     /** The saved folder still exists, is a marked folder, and is not in the trash. */
     fun folderUsable(token: String, folderId: String): Boolean
     /** The folders in [root] (not in the trash). */
     fun folders(token: String, root: String): List<DriveFolder>
-    /** The files in any of [parents] (not in the trash, not folders). */
-    fun filesIn(token: String, parents: List<String>): List<DriveItem>
     /** A small file's content, as text. */
     fun readText(token: String, fileId: String): String
     /**
@@ -143,11 +152,7 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
      * used. Makes one, with the marker, only when there is none.
      */
     override fun ensureFolder(token: String): String {
-        val q = "appProperties has { key='$MARK_KEY' and value='$MARK_VALUE' } and " +
-            "mimeType = '$FOLDER_MIME' and trashed = false"
-        val found = call("GET", "$API/files?spaces=drive&orderBy=createdTime&fields=files(id,createdTime)&q=${enc(q)}", token)
-        val files = json.parseToJsonElement(found.body).jsonObject["files"]?.jsonArray ?: JsonArray(emptyList())
-        files.firstOrNull()?.let { return it.jsonObject["id"]!!.jsonPrimitive.content }
+        markedFolders(token).firstOrNull()?.let { return it }
         val body = buildJsonObject {
             put("name", FOLDER_NAME)
             put("mimeType", FOLDER_MIME)
@@ -157,10 +162,25 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
         return idOf(made.body)
     }
 
+    override fun markedFolders(token: String): List<String> {
+        val q = "appProperties has { key='$MARK_KEY' and value='$MARK_VALUE' } and " +
+            "mimeType = '$FOLDER_MIME' and trashed = false"
+        val found = call("GET", "$API/files?spaces=drive&orderBy=createdTime&fields=files(id,createdTime)&q=${enc(q)}", token)
+        val files = json.parseToJsonElement(found.body).jsonObject["files"]?.jsonArray ?: return emptyList()
+        return files.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+    }
+
+    override fun move(token: String, fileId: String, from: String, to: String) {
+        call(
+            "PATCH", "$API/files/${enc(fileId)}?addParents=${enc(to)}&removeParents=${enc(from)}&fields=id", token,
+            mapOf("Content-Type" to JSON_UTF8), "{}".toByteArray(),
+        )
+    }
+
     override fun folderUsable(token: String, folderId: String): Boolean {
         val r = http.send("GET", "$API/files/${enc(folderId)}?fields=id,trashed,mimeType,appProperties", auth(token), null)
         if (r.code == 404) return false
-        if (r.code !in 200..299) throw DriveHttpException(r.code, r.body.take(200))
+        if (r.code !in 200..299) throw DriveHttpException.of(r.code, r.body)
         val o = json.parseToJsonElement(r.body).jsonObject
         val trashed = o["trashed"]?.jsonPrimitive?.content == "true"
         val isFolder = o["mimeType"]?.jsonPrimitive?.content == FOLDER_MIME
@@ -234,7 +254,7 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
             """{"trashed":true}""".toByteArray(),
         )
         if (r.code == 404) return false
-        if (r.code !in 200..299) throw DriveHttpException(r.code, r.body.take(200))
+        if (r.code !in 200..299) throw DriveHttpException.of(r.code, r.body)
         return true
     }
 
@@ -311,12 +331,12 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
         200, 201 -> UploadStatus.Complete(idOf(r.body))
         308 -> UploadStatus.Incomplete(nextFromRange(r.headers["range"]))
         404, 410 -> UploadStatus.Expired
-        else -> throw DriveHttpException(r.code, r.body.take(200))
+        else -> throw DriveHttpException.of(r.code, r.body)
     }
 
     private fun call(method: String, url: String, token: String, extra: Map<String, String> = emptyMap(), body: ByteArray? = null): HttpResponse {
         val r = http.send(method, url, auth(token) + extra, body)
-        if (r.code !in 200..299) throw DriveHttpException(r.code, r.body.take(200))
+        if (r.code !in 200..299) throw DriveHttpException.of(r.code, r.body)
         return r
     }
 

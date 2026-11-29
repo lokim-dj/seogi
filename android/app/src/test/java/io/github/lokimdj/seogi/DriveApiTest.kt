@@ -2,10 +2,13 @@ package io.github.lokimdj.seogi
 
 import io.github.lokimdj.seogi.upload.DriveApi
 import io.github.lokimdj.seogi.upload.DriveFile
+import io.github.lokimdj.seogi.upload.DriveHttpException
 import io.github.lokimdj.seogi.upload.Http
 import io.github.lokimdj.seogi.upload.HttpResponse
 import io.github.lokimdj.seogi.upload.UploadStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,6 +35,24 @@ class DriveApiTest {
         assertTrue(url.contains("orderBy=createdTime"))
         assertTrue(!url.contains("name ="))
         assertEquals("Bearer t", http.sent[0].third["Authorization"])
+    }
+
+    /** Issue #123: every marked folder, oldest first, so the phone sees the newer ones too. */
+    @Test fun listsEveryMarkedFolderOldestFirst() {
+        val http = Fake(HttpResponse(200, emptyMap(), """{"files":[{"id":"OLDEST"},{"id":"NEWER"}]}"""))
+        assertEquals(listOf("OLDEST", "NEWER"), DriveApi(http).markedFolders("t"))
+        assertTrue(decoded(http.sent[0].second).contains("orderBy=createdTime"))
+    }
+
+    /** A move changes the file's folder in one call: the same file, no copy, nothing trashed. */
+    @Test fun aMoveChangesTheFolderOfTheSameFile() {
+        val http = Fake(HttpResponse(200, emptyMap(), """{"id":"A1"}"""))
+        DriveApi(http).move("t", "A1", "NEW", "OLD")
+        val (method, url, _) = http.sent.single()
+        assertEquals("PATCH", method)
+        assertTrue(url, url.contains("/files/A1?"))
+        assertTrue(url, url.contains("addParents=OLD") && url.contains("removeParents=NEW"))
+        assertTrue(url, !url.contains("copy") && !url.contains("upload"))
     }
 
     private class Recording(vararg answers: HttpResponse) : Http {
@@ -182,5 +203,39 @@ class DriveApiTest {
         val http = Fake(HttpResponse(200, emptyMap(), """{"id":"m1"}"""))
         assertEquals("""{"id":"m1"}""", DriveApi(http).readText("t", "J"))
         assertTrue(http.sent[0].second.endsWith("/files/J?alt=media"))
+    }
+
+    /**
+     * Drive's answer when the account has no room left. Its reason comes
+     * after the first 200 characters, which is all the message keeps.
+     */
+    private fun refusal(reason: String) = """{
+ "error": {
+  "code": 403,
+  "message": "The user's Drive storage quota has been exceeded.",
+  "errors": [
+   {
+    "message": "The user's Drive storage quota has been exceeded.",
+    "domain": "usageLimits",
+    "reason": "$reason"
+   }
+  ]
+ }
+}"""
+
+    @Test fun aFullDriveIsToldApartFromOtherRefusals() {
+        assertTrue(refusal("storageQuotaExceeded").indexOf("storageQuotaExceeded") > 200)
+        val full = assertThrows(DriveHttpException::class.java) {
+            DriveApi(Fake(HttpResponse(403, emptyMap(), refusal("storageQuotaExceeded")))).putChunk("t", "s", ByteArray(1024), 0, 4096)
+        }
+        assertTrue(full.driveFull)
+        val small = assertThrows(DriveHttpException::class.java) {
+            DriveApi(Fake(HttpResponse(403, emptyMap(), refusal("storageQuotaExceeded")))).uploadSmall("t", "F", "a.json", "application/json", ByteArray(1), "a")
+        }
+        assertTrue(small.driveFull)
+        val busy = assertThrows(DriveHttpException::class.java) {
+            DriveApi(Fake(HttpResponse(403, emptyMap(), refusal("userRateLimitExceeded")))).putChunk("t", "s", ByteArray(1024), 0, 4096)
+        }
+        assertFalse(busy.driveFull)
     }
 }

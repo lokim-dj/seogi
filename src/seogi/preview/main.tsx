@@ -9,7 +9,8 @@
 //            indicator-listening | indicator-tidying | indicator-note |
 //            indicator-nowhere | card | card-empty | minutes-edited |
 //            minutes-editing | minutes-fixed | settings-vocabulary |
-//            minutes-polished | settings-polish
+//            minutes-polished | settings-polish | minutes-failed |
+//            minutes-unwritten
 //   &claude=missing|signed_out|signed_in&codex=… sets where the two
 //   subscription tools stand (settings, onboarding).
 //   &summary=key starts on '내 API 키' (Anthropic); &key=anthropic has its
@@ -17,6 +18,10 @@
 //   &os=windows shows the screens as on Windows (no Mac Calendar, no
 //   macOS permission rows).
 //   &step=2 or &step=3 opens the first-run screen on that step.
+//   &ollama=empty starts on '내 컴퓨터' with an Ollama that answers but
+//   has no model yet; &diarizer=missing has no model for telling speakers
+//   apart. Their download keys take a moment; &download=fail makes them
+//   fail.
 //   minutes-edited has a task changed, one taken out, one added and a
 //   transcript line fixed; minutes-editing opens the boxes for changing a
 //   task and a line. minutes-fixed has a misheard word fixed by the user
@@ -25,6 +30,8 @@
 //   minutes-polished shows the transcript polished for reading, with the
 //   '말한 그대로 보기' key; settings-polish opens 설정 › 녹음 with
 //   '받아쓴 글 다듬기' on.
+//   minutes-failed is a recording that could not be transcribed;
+//   minutes-unwritten one transcribed whose minutes could not be written.
 //   card opens the one-page summary of the made-up consultation; card-empty
 //   the same meeting with no decisions, no numbers, nothing to check and a
 //   long title. What the card's save keys would write is kept in
@@ -79,6 +86,18 @@ const today = (hours: number, minutes: number) => {
 };
 
 const done = consultMeeting as unknown as Meeting;
+// Minutes asked to be written again, the old ones kept meanwhile:
+// `&rewrite=waiting`, `writing`, `retrying` or `failed` (#210).
+{
+  const rewrite = new URLSearchParams(window.location.search).get("rewrite");
+  if (rewrite) {
+    done.rewrite_minutes = true;
+    done.status = rewrite === "writing" ? "working" : "transcribed";
+    done.error =
+      rewrite === "retrying" || rewrite === "failed" ? "summary_model" : "";
+    done.retry_at_ms = rewrite === "retrying" ? Date.now() + 600_000 : 0;
+  }
+}
 // Every task has its id, as a meeting in Drive does (issue #67).
 (done.minutes?.[0]?.sections ?? []).forEach((section, s) =>
   section.entries.forEach((entry, e) => {
@@ -163,6 +182,22 @@ if (screen === "minutes-polished") {
     kept_as_said: 1,
   };
 }
+if (screen === "minutes-failed") {
+  // Tried and given up: the file could not be read (app/queue.rs, set_back).
+  done.status = "failed";
+  done.error = "cannot_decode";
+  done.transcript = null;
+  done.minutes = [];
+}
+if (screen === "minutes-unwritten") {
+  // Transcribed, and the minutes could not be written: the queue keeps it
+  // transcribed with the error and, having given up, retry_at_ms 0
+  // (app/queue.rs).
+  done.status = "transcribed";
+  done.error = "summary_model_refused";
+  done.retry_at_ms = 0;
+  done.minutes = [];
+}
 if (screen === "card-empty") {
   // Nothing decided, no amounts, nothing doubted, and a long title.
   done.customer = "";
@@ -206,7 +241,13 @@ const config: Config = {
   summary:
     new URLSearchParams(window.location.search).get("summary") === "key"
       ? { kind: "anthropic", model: "claude-opus-5-5", key: "anthropic" }
-      : { kind: "claude_cli", model: "claude-sonnet-5-5" },
+      : new URLSearchParams(window.location.search).get("ollama") === "empty"
+        ? {
+            kind: "ollama",
+            model: "gemma3:12b",
+            base_url: "http://localhost:11434",
+          }
+        : { kind: "claude_cli", model: "claude-sonnet-5-5" },
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -218,7 +259,7 @@ const config: Config = {
   mark_shortcut: "Ctrl+Alt+M",
   muted_events: ["weekly"],
   minutes_beside_source: true,
-  drive_upload_own: true,
+  drive_upload_own: false,
   drive_upload_audio: true,
   polish: screen === "settings-polish",
   dictation: {
@@ -356,10 +397,14 @@ const readiness: Readiness = {
       bytes: 849 * 1024 * 1024,
     },
   ],
-  diarizer_ready: true,
+  diarizer_ready:
+    new URLSearchParams(window.location.search).get("diarizer") !== "missing",
   ffmpeg: true,
   ollama_running: true,
-  ollama_models: ["gemma3:12b"],
+  ollama_models:
+    new URLSearchParams(window.location.search).get("ollama") === "empty"
+      ? []
+      : ["gemma3:12b"],
   claude_cli: true,
   codex_cli: false,
   summary: "claude sonnet",
@@ -860,6 +905,14 @@ const readinessNow = (): Readiness => {
   const keyMissing =
     new URLSearchParams(window.location.search).get("summary") === "key" &&
     !savedKeys.has("anthropic");
+  if (config.summary.kind === "ollama")
+    return {
+      ...readiness,
+      summary_ready: readiness.ollama_models.some(
+        (name) => name === config.summary.model,
+      ),
+      summary_fallback: null,
+    };
   if (!keyMissing) return readiness;
   return {
     ...readiness,
@@ -911,8 +964,29 @@ mockIPC(
     switch (command) {
       // The few commands that change something, so a flow can be walked.
       case "seogi_set_config":
-        Object.assign(config, args.config as Config);
+        Object.assign(config, args.after as Config);
         return null;
+      case "seogi_set_shortcut": {
+        // F9 stands for a key another program holds, to see the refusal.
+        const keys = String(args.keys);
+        if (/F9$/.test(keys)) throw "shortcut_refused";
+        const field =
+          args.kind === "record" ? "record_shortcut" : "mark_shortcut";
+        const other =
+          args.kind === "record" ? "mark_shortcut" : "record_shortcut";
+        if (keys && keys.toLowerCase() === config[other].toLowerCase()) {
+          throw `shortcut_taken:${args.kind === "record" ? "mark" : "record"}`;
+        }
+        config[field] = keys;
+        return null;
+      }
+      case "seogi_shortcuts_not_working":
+        // A key written out the old way stands for one that never worked.
+        return (["record", "mark"] as const).filter((kind) =>
+          /[⌃⌥⌘⇧]/.test(
+            config[kind === "record" ? "record_shortcut" : "mark_shortcut"],
+          ),
+        );
       case "seogi_copy_last_dictation":
         return null;
       case "seogi_forget_dictations": {
@@ -1042,6 +1116,15 @@ mockIPC(
         }
         return null;
       }
+      case "seogi_retry":
+      case "seogi_retranscribe":
+        // Queued again, as app/library.rs requeue does.
+        if (command === "seogi_retranscribe") done.transcript = null;
+        if (command === "seogi_retranscribe" || args.rewrite === true)
+          done.minutes = [];
+        done.status = done.transcript ? "transcribed" : "queued";
+        done.error = "";
+        return null;
       case "seogi_watch_folder":
         config.watched.push({
           path: String(args.path),
@@ -1276,6 +1359,19 @@ mockIPC(
         return null;
       case "seogi_download_dictation_model":
         return null;
+      case "seogi_pull_summary_model":
+      case "seogi_download_diarizer":
+        // A download takes a while; `&download=fail` makes it fail.
+        return new Promise((resolve, reject) =>
+          window.setTimeout(
+            () =>
+              new URLSearchParams(window.location.search).get("download") ===
+              "fail"
+                ? reject("could not reach the download server")
+                : resolve(null),
+            2500,
+          ),
+        );
       case "seogi_config":
         return config;
       case "seogi_templates":

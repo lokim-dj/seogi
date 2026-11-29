@@ -2,11 +2,17 @@
 //!
 //! The answer is written by the summary model from the transcript alone,
 //! and every fact in it must come with the words it rests on. Those words
-//! are then looked up in the transcript: a quote that is not there is
-//! dropped, and an answer left with none is marked as unsupported, so the
-//! screen can say so instead of presenting a guess as an answer.
+//! are then looked up in the transcript: a quote that is not there, or
+//! whose numbers, dates or negations are not the line's, is dropped, and
+//! the line found is shown in the quote's place. An answer left with no
+//! line, or with a number or a day none of its lines says, or without a
+//! "not" its lines say, is marked as unsupported, so the screen can say
+//! so instead of presenting a guess as an answer.
+
+use std::sync::LazyLock;
 
 use anyhow::{anyhow, Result};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -14,6 +20,7 @@ use specta::Type;
 use super::llm::{self, Provider, Secrets};
 use super::minutes::{self, Source};
 use super::transcript::{clock, Transcript};
+use super::{amounts, polish};
 
 /// The most transcript sent with a question. A longer recording is searched
 /// for the parts that bear on the question first. A model on this computer
@@ -30,16 +37,21 @@ pub struct Answer {
     pub text: String,
     /// Whether the recording has the answer at all.
     pub found: bool,
-    /// The words the answer rests on, and when they were said.
+    /// The lines the answer rests on, in their own words, and when they
+    /// were said.
     pub sources: Vec<Source>,
     /// The model answered but none of the words it gave are in the
-    /// transcript: not to be trusted as it stands.
+    /// transcript, or the answer gives a number or a day none of those
+    /// lines says, or leaves out a "not" they say: not to be trusted as it
+    /// stands.
     pub unsupported: bool,
 }
 
-/// Answers `question` from `transcript`.
+/// Answers `question` from `transcript`. `gaps_ms`: where the microphone
+/// was away, which no line the model reads and no quote runs across.
 pub fn answer(
     transcript: &Transcript,
+    gaps_ms: &[u64],
     question: &str,
     provider: &Provider,
     secrets: Secrets<'_>,
@@ -60,6 +72,7 @@ pub fn answer(
         "받아쓴 글:\n{}\n\n질문: {question}",
         lines_for(
             transcript,
+            gaps_ms,
             question,
             if provider.is_local() {
                 LOCAL_BUDGET_CHARS
@@ -87,11 +100,11 @@ pub fn answer(
         },
         secrets,
     )?;
-    Ok(checked(transcript, &reply))
+    Ok(checked(transcript, gaps_ms, &reply))
 }
 
 /// The model's reply with its quotes looked up in the transcript.
-fn checked(transcript: &Transcript, reply: &Value) -> Answer {
+fn checked(transcript: &Transcript, gaps_ms: &[u64], reply: &Value) -> Answer {
     let text = reply
         .get("answer")
         .and_then(Value::as_str)
@@ -107,29 +120,70 @@ fn checked(transcript: &Transcript, reply: &Value) -> Answer {
         .iter()
         .filter_map(Value::as_str)
     {
-        if let Some((ms, score)) = minutes::locate(transcript, quote) {
-            if score >= FOUND && !sources.iter().any(|source| source.ms == ms) {
+        if let Some((ms, line, score)) = minutes::locate(transcript, gaps_ms, quote) {
+            // Word for word it is the line's; retyped, its numbers, dates
+            // and negations must still be the line's.
+            let own = score >= 1.0 || polish::quoted_from(quote, &line);
+            if score >= FOUND && own && !sources.iter().any(|source| source.ms == ms) {
                 sources.push(Source {
                     ms,
-                    quote: quote.trim().to_string(),
+                    quote: line.trim().to_string(),
                 });
             }
         }
     }
     sources.sort_by_key(|source| source.ms);
+    let lines: Vec<&str> = sources.iter().map(|source| source.quote.as_str()).collect();
+    let stated = without_speakers_and_times(transcript, &text);
+    let said = without_speakers_and_times(transcript, &lines.join(" "));
     Answer {
-        unsupported: found && sources.is_empty(),
+        unsupported: found && (sources.is_empty() || !told_by(&stated, &said)),
         text,
         found,
         sources,
     }
 }
 
+/// Whether what the answer `stated` says of numbers, days and negations is
+/// what its lines `said`: every number in them, every word of time and date
+/// in them, and when the lines say something is not so, the answer says it
+/// too. The last is kept simple on purpose: an answer resting on a line
+/// with a "not" that has none of its own is doubted, even when it tells
+/// another part of that line, for a dropped "not" turns a decision around.
+fn told_by(stated: &str, said: &str) -> bool {
+    amounts::backed(stated, said)
+        && polish::dates_said(stated, said)
+        && (polish::negations(said) == 0 || polish::negations(stated) > 0)
+}
+
+/// Speakers named as the model read them ("화자 2", the names given) and
+/// times of lines ("00:05:12"), taken out of `text`: the answer may repeat
+/// them, and their digits are no number the lines must say.
+fn without_speakers_and_times(transcript: &Transcript, text: &str) -> String {
+    static NUMBERED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"화자\s*\d+").expect("a valid pattern"));
+    static TIME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\d{1,2}:\d{2}:\d{2}").expect("a valid pattern"));
+    let mut names: Vec<&str> = transcript
+        .speakers
+        .iter()
+        .map(|speaker| speaker.name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
+    let mut out = text.to_string();
+    for name in names {
+        out = out.replace(name, " ");
+    }
+    let out = NUMBERED.replace_all(&out, " ");
+    TIME.replace_all(&out, " ").into_owned()
+}
+
 /// The transcript as lines for the model: all of it when it is short, else
 /// the lines that share words with the question and those around them.
-fn lines_for(transcript: &Transcript, question: &str, budget: usize) -> String {
+fn lines_for(transcript: &Transcript, gaps_ms: &[u64], question: &str, budget: usize) -> String {
     let lines: Vec<String> = transcript
-        .paragraphs()
+        .paragraphs_cut_at(gaps_ms)
         .iter()
         .map(|paragraph| {
             format!(
@@ -243,11 +297,183 @@ mod tests {
             "found": true,
             "quotes": ["착공은 12월 8일로 생각하고", "입주는 2월 말입니다"]
         });
-        let answer = checked(&transcript, &reply);
+        let answer = checked(&transcript, &[], &reply);
         assert!(answer.found && !answer.unsupported);
         // The quote that was never said is dropped.
         assert_eq!(answer.sources.len(), 1);
         assert_eq!(answer.sources[0].ms, 9_000);
+        // The words shown are the line's own, not the model's.
+        assert_eq!(
+            answer.sources[0].quote,
+            "착공은 12월 8일로 생각하고 있습니다."
+        );
+    }
+
+    #[test]
+    fn a_quote_whose_amount_is_not_the_lines_is_not_taken_as_support() {
+        let transcript = transcript(&[(1_000, "계약금은 450만 원으로 하기로 했습니다.")]);
+        let retyped = json!({
+            "answer": "계약금은 950만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 950만 원으로 하기로 했습니다"]
+        });
+        let answer = checked(&transcript, &[], &retyped);
+        assert!(answer.unsupported);
+        assert!(answer
+            .sources
+            .iter()
+            .all(|source| !source.quote.contains("950")));
+
+        // The quote is the line's, but the answer's amount is not.
+        let misread = json!({
+            "answer": "계약금은 950만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 450만 원으로 하기로 했습니다"]
+        });
+        let answer = checked(&transcript, &[], &misread);
+        assert!(answer.unsupported);
+        // The line is still shown, so the right amount can be read.
+        assert_eq!(
+            answer.sources[0].quote,
+            "계약금은 450만 원으로 하기로 했습니다."
+        );
+
+        let right = json!({
+            "answer": "계약금은 450만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 450만원으로 하기로"]
+        });
+        let answer = checked(&transcript, &[], &right);
+        assert!(!answer.unsupported);
+        assert_eq!(
+            answer.sources[0].quote,
+            "계약금은 450만 원으로 하기로 했습니다."
+        );
+    }
+
+    #[test]
+    fn a_quote_that_drops_a_negation_or_changes_a_date_is_not_taken_as_support() {
+        let transcript = transcript(&[
+            (1_000, "계약은 이번 주에 하지 않기로 했습니다."),
+            (9_000, "현장 점검은 다음 주 화요일에 다시 합니다."),
+        ]);
+        let dropped = json!({
+            "answer": "계약은 이번 주에 하기로 했다.",
+            "found": true,
+            "quotes": ["계약은 이번 주에 하기로 했습니다"]
+        });
+        assert!(checked(&transcript, &[], &dropped).unsupported);
+
+        let moved = json!({
+            "answer": "현장 점검은 다음 주 수요일에 다시 한다.",
+            "found": true,
+            "quotes": ["현장 점검은 다음 주 수요일에 다시 합니다"]
+        });
+        assert!(checked(&transcript, &[], &moved).unsupported);
+    }
+
+    #[test]
+    fn a_retyped_quote_with_another_amount_is_dropped_even_when_the_answer_is_right() {
+        let transcript = transcript(&[(1_000, "계약금은 450만 원으로 하기로 했습니다.")]);
+        let reply = json!({
+            "answer": "계약금은 450만 원으로 하기로 했다.",
+            "found": true,
+            "quotes": ["계약금은 950만 원으로 하기로 했습니다"]
+        });
+        let answer = checked(&transcript, &[], &reply);
+        assert!(answer.sources.is_empty());
+        assert!(answer.unsupported);
+    }
+
+    #[test]
+    fn a_speaker_or_a_time_named_in_the_answer_is_not_a_number_to_back() {
+        let mut transcript = transcript(&[
+            (1_000, "예산은 4500만 원 안쪽으로 맞추고 싶어요."),
+            (312_000, "도면을 12월 8일까지 보내드리겠습니다."),
+        ]);
+        transcript.speakers.push(Speaker {
+            id: 2,
+            name: "화자 2".into(),
+        });
+        transcript.segments[1].speaker = 2;
+        let named = json!({
+            "answer": "화자 2가 12월 8일까지 도면을 보내기로 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(!checked(&transcript, &[], &named).unsupported);
+
+        let timed = json!({
+            "answer": "00:05:12에 12월 8일까지 도면을 보내겠다고 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(!checked(&transcript, &[], &timed).unsupported);
+
+        // A speaker not in the list is named by number too.
+        let unnamed = json!({
+            "answer": "화자 3이 12월 8일까지 도면을 보내기로 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(!checked(&transcript, &[], &unnamed).unsupported);
+
+        // A number that is no speaker's and no time still has to be said.
+        let wrong = json!({
+            "answer": "화자 2가 12월 9일까지 도면을 보내기로 했습니다.",
+            "found": true,
+            "quotes": ["도면을 12월 8일까지 보내드리겠습니다"]
+        });
+        assert!(checked(&transcript, &[], &wrong).unsupported);
+    }
+
+    #[test]
+    fn an_answer_that_changes_its_lines_date_word_or_drops_their_negation_is_unsupported() {
+        let transcript = transcript(&[
+            (1_000, "계약은 이번 주에 하지 않기로 했습니다."),
+            (9_000, "현장 점검은 다음 주 화요일에 다시 합니다."),
+            (17_000, "제안서는 금요일까지 보내 주세요."),
+        ]);
+        // Word for word, but the answer says another day.
+        let moved = json!({
+            "answer": "현장 점검은 다음 주 수요일에 다시 한다.",
+            "found": true,
+            "quotes": ["현장 점검은 다음 주 화요일에 다시 합니다."]
+        });
+        let answer = checked(&transcript, &[], &moved);
+        assert_eq!(answer.sources.len(), 1);
+        assert!(answer.unsupported);
+
+        // Word for word, but the answer drops the line's "not".
+        let dropped = json!({
+            "answer": "계약은 이번 주에 하기로 했다.",
+            "found": true,
+            "quotes": ["계약은 이번 주에 하지 않기로 했습니다."]
+        });
+        let answer = checked(&transcript, &[], &dropped);
+        assert_eq!(answer.sources.len(), 1);
+        assert!(answer.unsupported);
+
+        // Said as it was: trusted.
+        let kept = json!({
+            "answer": "계약은 이번 주에 하지 않기로 했다.",
+            "found": true,
+            "quotes": ["계약은 이번 주에 하지 않기로 했습니다."]
+        });
+        assert!(!checked(&transcript, &[], &kept).unsupported);
+        let same_day = json!({
+            "answer": "현장 점검은 다음 주 화요일에 다시 한다.",
+            "found": true,
+            "quotes": ["현장 점검은 다음 주 화요일에 다시 합니다."]
+        });
+        assert!(!checked(&transcript, &[], &same_day).unsupported);
+        // 제안 is no "not": the answer need not have one.
+        let proposal = json!({
+            "answer": "제안서는 금요일까지 보내야 한다.",
+            "found": true,
+            "quotes": ["제안서는 금요일까지 보내 주세요."]
+        });
+        assert!(!checked(&transcript, &[], &proposal).unsupported);
     }
 
     #[test]
@@ -258,13 +484,38 @@ mod tests {
             "found": true,
             "quotes": ["계약금은 500만 원으로 하겠습니다"]
         });
-        let answer = checked(&transcript, &made_up);
+        let answer = checked(&transcript, &[], &made_up);
         assert!(answer.unsupported && answer.sources.is_empty());
 
         let not_there =
             json!({ "answer": "녹음에서 찾지 못했습니다.", "found": false, "quotes": [] });
-        let answer = checked(&transcript, &not_there);
+        let answer = checked(&transcript, &[], &not_there);
         assert!(!answer.found && !answer.unsupported);
+    }
+
+    #[test]
+    fn a_quote_that_runs_across_a_microphone_gap_is_not_a_source() {
+        let transcript = transcript(&[
+            (1_000, "계약은 그대로 하고"),
+            (60_000, "다음 주에 취소합니다."),
+        ]);
+        let joined = json!({
+            "answer": "계약은 그대로 하고 다음 주에 취소한다.",
+            "found": true,
+            "quotes": ["계약은 그대로 하고 다음 주에 취소합니다"]
+        });
+        // Without a gap the two lines are one stretch of talk.
+        let answer = checked(&transcript, &[], &joined);
+        assert_eq!(answer.sources.len(), 1);
+        assert_eq!(answer.sources[0].ms, 1_000);
+        // The microphone was away between them: nothing heard joins them,
+        // so the answer has nothing to rest on.
+        let answer = checked(&transcript, &[30_000], &joined);
+        assert!(
+            answer.sources.iter().all(|source| source.ms != 1_000),
+            "a quote across the gap is not taken as said"
+        );
+        assert!(answer.unsupported);
     }
 
     #[test]
@@ -289,6 +540,7 @@ mod tests {
 
         let sent = lines_for(
             &transcript,
+            &[],
             "욕실 타일은 무엇으로 정했나요?",
             LOCAL_BUDGET_CHARS,
         );
@@ -300,6 +552,7 @@ mod tests {
         // A short recording is sent whole.
         let whole = lines_for(
             &self::transcript(&[(0, "짧은 녹음입니다.")]),
+            &[],
             "무엇",
             BUDGET_CHARS,
         );

@@ -821,12 +821,19 @@ impl Transcript {
     /// become one paragraph, timed from its first line. A paragraph never
     /// runs across a stretch the speech model could not get through.
     pub fn paragraphs(&self) -> Vec<Segment> {
+        self.paragraphs_cut_at(&[])
+    }
+
+    /// [`Transcript::paragraphs`], none running across `gaps_ms` either:
+    /// where the microphone was away (`Gap::at_ms`).
+    pub fn paragraphs_cut_at(&self, gaps_ms: &[u64]) -> Vec<Segment> {
+        let cuts = self.cuts_ms(gaps_ms);
         let mut paragraphs: Vec<Segment> = Vec::new();
         for segment in &self.segments {
             if let Some(last) = paragraphs.last_mut() {
-                let cut = self.missed.iter().any(|stretch| {
-                    last.start_ms < stretch.start_ms && stretch.start_ms <= segment.start_ms
-                });
+                let cut = cuts
+                    .iter()
+                    .any(|&at| last.start_ms < at && at <= segment.start_ms);
                 let joins = last.speaker == segment.speaker
                     && !cut
                     && segment.start_ms.saturating_sub(last.end_ms) <= PARAGRAPH_GAP_MS
@@ -851,6 +858,19 @@ impl Transcript {
         paragraphs
     }
 
+    /// Where the talk is not continuous, in order: `gaps_ms` (where the
+    /// microphone was away) and where each stretch the speech model could
+    /// not get through starts. No paragraph or quote runs across one.
+    pub fn cuts_ms(&self, gaps_ms: &[u64]) -> Vec<u64> {
+        let mut cuts: Vec<u64> = gaps_ms
+            .iter()
+            .copied()
+            .chain(self.missed.iter().map(|stretch| stretch.start_ms))
+            .collect();
+        cuts.sort_unstable();
+        cuts
+    }
+
     /// Plain text: one paragraph per line, with its time and speaker.
     pub fn to_text(&self) -> String {
         self.to_text_with_gaps(&[])
@@ -872,11 +892,12 @@ impl Transcript {
             )
             .collect();
         notes.sort_by_key(|(at_ms, _)| *at_ms);
+        let gaps_ms: Vec<u64> = gaps.iter().map(|gap| gap.at_ms).collect();
         let mut gaps = notes.into_iter().peekable();
         let gap_line = |out: &mut String, (at_ms, note): (u64, String)| {
             out.push_str(&format!("[{}] {}\n", clock(at_ms), note));
         };
-        for paragraph in self.paragraphs() {
+        for paragraph in self.paragraphs_cut_at(&gaps_ms) {
             while let Some(gap) = gaps.next_if(|(at_ms, _)| *at_ms <= paragraph.start_ms) {
                 gap_line(&mut out, gap);
             }
@@ -1327,6 +1348,33 @@ mod tests {
         // Meetings saved before keep reading as they did.
         let json = serde_json::to_string(&Transcript::default()).unwrap();
         assert!(!json.contains("missed"));
+    }
+
+    /// #119: one speaker talks through a lid close. The recording holds no
+    /// silence for the gap, so the line after it starts right where the one
+    /// before ended; the gap line goes between them, not after both.
+    #[test]
+    fn the_gap_line_sits_between_the_words_on_either_side_of_it() {
+        use super::super::store::Gap;
+        let transcript = Transcript {
+            segments: vec![
+                segment(0, 5_000, 1, "계약은 그대로 하고"),
+                segment(5_200, 9_000, 1, "다음 주에 취소합니다."),
+            ],
+            speakers: vec![Speaker {
+                id: 1,
+                name: "화자 1".into(),
+            }],
+            ..Default::default()
+        };
+        let gaps = [Gap {
+            at_ms: 5_100,
+            gap_ms: 40_000,
+        }];
+        assert_eq!(
+            transcript.to_text_with_gaps(&gaps),
+            "[00:00:00] 계약은 그대로 하고\n[00:00:05] (40초 끊김)\n[00:00:05] 다음 주에 취소합니다.\n"
+        );
     }
 
     #[test]

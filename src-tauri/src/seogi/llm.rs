@@ -139,6 +139,29 @@ impl Provider {
             _ => false,
         }
     }
+
+    /// Whether each request is paid for: a saved key for a service
+    /// elsewhere. A signed-in plan and a model on this computer cost nothing
+    /// per call.
+    pub fn costs_per_call(&self) -> bool {
+        match self {
+            Provider::Anthropic { .. } => true,
+            Provider::OpenAiCompatible { key, .. } => !key.is_empty() && !self.is_local(),
+            _ => false,
+        }
+    }
+}
+
+/// Whether minutes that hit a limit after trying the ways in `tried`, in
+/// order, may wait it out by trying again every hour: the last way, the one
+/// whose error came back, is a signed-in plan, and no way tried costs per
+/// call. A key's limit (a per-minute one can be hit partway through a long
+/// meeting) would make every hour pay again for the calls before it (#140).
+pub fn waits_out_limit(tried: &[Provider]) -> bool {
+    matches!(
+        tried.last(),
+        Some(Provider::ClaudeCli { .. } | Provider::CodexCli { .. })
+    ) && !tried.iter().any(Provider::costs_per_call)
 }
 
 /// One request: instructions, the material, and the shape of the answer.
@@ -395,7 +418,10 @@ impl Ways {
 
 /// The code a failed minutes run is shown with: why, in the user's words.
 pub fn trouble_code(error: &str) -> &'static str {
-    if refuses_model(error) {
+    if error.contains(CUT_OFF) {
+        // The model was reached; its answer was longer than it may be.
+        "summary_cut_off"
+    } else if refuses_model(error) {
         "summary_model_refused"
     } else if hit_limit(error) {
         "summary_limit"
@@ -548,11 +574,19 @@ pub fn parse_json(text: &str) -> Result<Value> {
 
 /// What a provider's error says when the model ran out of room for its
 /// answer. Callers look for it to ask about less at a time.
-pub const CUT_OFF: &str = "the answer was cut off at the model's output limit";
+/// The key providers' cut-off answers say it too.
+pub const CUT_OFF: &str = crate::llm_client::CUT_OFF;
 
 /// The most tokens a local model may answer with. An answer that needs more
 /// is reported as cut off, and the caller asks about less at a time.
 const ANSWER_TOKENS: u32 = 8_192;
+
+/// The most tokens a model behind an Anthropic key may answer with (the API
+/// needs a number). Thinking counts toward it, and a window of a busy meeting
+/// asks for many items each with a quote: 4,096, which is plenty for a
+/// dictation, cut such answers off. Large, yet small enough that an answer
+/// comes back without streaming.
+const KEY_ANSWER_TOKENS: u32 = 16_000;
 
 /// A context size that holds the request and its answer. Korean runs about a
 /// token per character, sometimes more.
@@ -653,11 +687,21 @@ fn open_ai_compatible(
 }
 
 fn anthropic(model: &str, api_key: String, request: &Request<'_>) -> Result<String> {
+    anthropic_at("https://api.anthropic.com/v1", model, api_key, request)
+}
+
+/// [`anthropic`] at `base_url`, which tests point at this computer.
+fn anthropic_at(
+    base_url: &str,
+    model: &str,
+    api_key: String,
+    request: &Request<'_>,
+) -> Result<String> {
     use crate::settings::{PostProcessApiFormat, PostProcessProvider};
     let provider = PostProcessProvider {
         id: "anthropic".to_string(),
         label: "Anthropic".to_string(),
-        base_url: "https://api.anthropic.com/v1".to_string(),
+        base_url: base_url.to_string(),
         allow_base_url_edit: false,
         models_endpoint: None,
         supports_structured_output: false,
@@ -667,11 +711,52 @@ fn anthropic(model: &str, api_key: String, request: &Request<'_>) -> Result<Stri
         "{}\n\nAnswer with one JSON object that fits this JSON Schema, and nothing else:\n{}\n\n{}",
         request.system, request.schema, request.user
     );
-    let answer = tauri::async_runtime::block_on(async {
-        crate::llm_client::send_chat_completion(&provider, api_key, model, prompt, true).await
-    })
+    let send = |max_tokens: u32| {
+        tauri::async_runtime::block_on(crate::llm_client::send_anthropic_message(
+            &provider,
+            api_key.clone(),
+            model,
+            prompt.clone(),
+            max_tokens,
+        ))
+    };
+    let answer = match send(KEY_ANSWER_TOKENS) {
+        Err(e) => match output_room(&e) {
+            Some(room) => {
+                warn!("{model} may answer with at most {room} tokens; asking again within that");
+                send(room)
+            }
+            None => Err(e),
+        },
+        answered => answered,
+    }
     .map_err(|e| anyhow!(e))?;
     answer.ok_or_else(|| anyhow!("Anthropic's answer has no text"))
+}
+
+/// The room a model behind an Anthropic key may answer within, when `error`
+/// says it refused [`KEY_ANSWER_TOKENS`] as more than its maximum (400
+/// "max_tokens: 16000 > 8192, which is the maximum allowed…"). 4,096, which
+/// every model allows, when the error names no number below the room asked.
+fn output_room(error: &str) -> Option<u32> {
+    let error = error.to_lowercase();
+    if !error.contains("status 400") || !error.contains("maximum") {
+        return None;
+    }
+    let after = &error[error.find("max_tokens")?..];
+    let named = after.split_once('>').and_then(|(_, rest)| {
+        let digits: String = rest
+            .trim_start()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u32>().ok()
+    });
+    Some(
+        named
+            .filter(|&room| room > 0 && room < KEY_ANSWER_TOKENS)
+            .unwrap_or(4_096),
+    )
 }
 
 /// The models the company behind `provider` offers to the user's key, from
@@ -741,6 +826,7 @@ fn text_models(names: Vec<String>) -> Vec<String> {
                 .any(|start| lower.starts_with(start))
                 && !NOT_TEXT.iter().any(|word| lower.contains(word))
                 && !lower.starts_with("gpt-oss")
+                && !crate::llm_client::openai_responses_only(&lower)
         })
         .collect();
     models.sort_by(|a, b| b.cmp(a));
@@ -1120,8 +1206,15 @@ pub fn ollama_pull(base_url: &str, model: &str) -> Result<()> {
 }
 
 /// The models an Ollama server has, the largest first, for the settings
-/// screen. Empty when it is not running.
+/// screen. Empty when it is not running, or when it runs with none yet.
 pub fn ollama_models(base_url: &str) -> Vec<String> {
+    ollama_listing(base_url).unwrap_or_default()
+}
+
+/// What an Ollama server lists: `None` when it does not answer, its models
+/// (the largest first, possibly none) when it does. A fresh Ollama answers
+/// with none, and that is when the first one is offered.
+pub fn ollama_listing(base_url: &str) -> Option<Vec<String>> {
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
     let listed: Result<Value> = tauri::async_runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1130,10 +1223,15 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
             .build()?;
         Ok(client.get(&url).send().await?.json::<Value>().await?)
     });
-    let mut models: Vec<(u64, String)> = listed
-        .ok()
-        .and_then(|value| value.get("models").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    listed_models(listed.ok())
+}
+
+/// The models in an answer from `/api/tags`, the largest first; `None` when
+/// there was no answer, or it is not Ollama's list.
+fn listed_models(listed: Option<Value>) -> Option<Vec<String>> {
+    let mut models: Vec<(u64, String)> = listed?
+        .get("models")?
+        .as_array()?
         .iter()
         .filter_map(|model| {
             let name = model.get("name").and_then(Value::as_str)?.to_string();
@@ -1143,12 +1241,34 @@ pub fn ollama_models(base_url: &str) -> Vec<String> {
         .collect();
     // The largest first: on this computer it writes the best minutes.
     models.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
-    models.into_iter().map(|(_, name)| name).collect()
+    Some(models.into_iter().map(|(_, name)| name).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_with_no_models_still_answers() {
+        // A fresh Ollama: running, nothing pulled yet. The settings must
+        // offer the first model rather than say Ollama is not running.
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "models": [] }))),
+            Some(Vec::new())
+        );
+        assert_eq!(listed_models(None), None);
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "error": "x" }))),
+            None
+        );
+        assert_eq!(
+            listed_models(Some(serde_json::json!({ "models": [
+                { "name": "small", "size": 1 },
+                { "name": "large", "size": 9 }
+            ] }))),
+            Some(vec!["large".to_string(), "small".to_string()])
+        );
+    }
 
     #[test]
     fn json_is_found_inside_fences_thinking_and_prose() {
@@ -1190,6 +1310,153 @@ mod tests {
         })
         .unwrap();
         assert_eq!(crate::llm_client::open_object(&sent), None);
+    }
+
+    /// Answers HTTP requests on this computer, one connection each, with
+    /// `answers` in turn (a status line such as `200 OK`, and a body), and
+    /// hands back the body of each request.
+    fn answer_each(
+        answers: Vec<(&'static str, &'static str)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::thread::spawn(move || {
+            let mut bodies = Vec::new();
+            for (status, body) in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                let body_at = loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        if n == 0 {
+                            break got.len();
+                        }
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if n == 0 || got.len() >= end + 4 + length {
+                        break end + 4;
+                    }
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+                bodies.push(String::from_utf8_lossy(&got[body_at.min(got.len())..]).to_string());
+            }
+            bodies
+        });
+        (url, asked)
+    }
+
+    /// Answers one HTTP request on this computer with `body`, and hands back
+    /// the body of what was asked.
+    fn answer_once(body: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        answer_each(vec![("200 OK", body)])
+    }
+
+    #[test]
+    fn an_answer_cut_off_behind_a_key_reads_as_cut_off() {
+        // The minutes and the polish ask about less at a time only when the
+        // error says CUT_OFF; a key provider's cut-off answer must say it too.
+        let schema = json!({ "type": "object" });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &schema,
+        };
+        let (url, _) = answer_once(
+            r#"{"type":"message","stop_reason":"max_tokens","content":[{"type":"text","text":"{\"ok\""}]}"#,
+        );
+        let error = anthropic_at(&url, "claude-test", "key".into(), &request).unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_OFF), "{error:#}");
+
+        let (url, _) = answer_once(
+            r#"{"choices":[{"message":{"content":"{\"ok\""},"finish_reason":"length"}]}"#,
+        );
+        let error = open_ai_compatible(&url, "test-model", "key".into(), &request).unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_OFF), "{error:#}");
+    }
+
+    #[test]
+    fn a_key_model_has_more_room_to_answer_than_a_local_one() {
+        let schema = json!({ "type": "object" });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &schema,
+        };
+        let (url, asked) = answer_once(
+            r#"{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"{\"ok\": true}"}]}"#,
+        );
+        assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
+        let sent: Value = serde_json::from_str(&asked.join().unwrap()[0]).unwrap();
+        let room = sent["max_tokens"].as_u64().unwrap();
+        assert!(room > u64::from(ANSWER_TOKENS), "max_tokens {room}");
+    }
+
+    #[test]
+    fn a_key_model_with_less_room_is_asked_again_within_its_room() {
+        // A model that may answer with fewer tokens refuses the request
+        // outright; asking again within the room it names gets the answer
+        // instead of failing every try.
+        let schema = json!({ "type": "object" });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &schema,
+        };
+        let ok = r#"{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"{\"ok\": true}"}]}"#;
+        let room_of = |asked: std::thread::JoinHandle<Vec<String>>| -> Vec<u64> {
+            asked
+                .join()
+                .unwrap()
+                .iter()
+                .map(|body| {
+                    let sent: Value = serde_json::from_str(body).unwrap();
+                    sent["max_tokens"].as_u64().unwrap()
+                })
+                .collect()
+        };
+
+        let (url, asked) = answer_each(vec![
+            (
+                "400 Bad Request",
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 16000 > 8192, which is the maximum allowed number of output tokens for claude-test"}}"#,
+            ),
+            ("200 OK", ok),
+        ]);
+        assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
+        assert_eq!(room_of(asked), [u64::from(KEY_ANSWER_TOKENS), 8192]);
+
+        // Without a number it can read, it asks within a room every model has.
+        let (url, asked) = answer_each(vec![
+            (
+                "400 Bad Request",
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens is larger than the maximum allowed for this model"}}"#,
+            ),
+            ("200 OK", ok),
+        ]);
+        assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
+        assert_eq!(room_of(asked), [u64::from(KEY_ANSWER_TOKENS), 4096]);
+
+        // Another refusal is not asked again.
+        let (url, asked) = answer_each(vec![(
+            "400 Bad Request",
+            r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages: at least one message is required"}}"#,
+        )]);
+        let error = anthropic_at(&url, "claude-test", "key".into(), &request).unwrap_err();
+        assert!(format!("{error:#}").contains("400"), "{error:#}");
+        assert_eq!(room_of(asked).len(), 1);
     }
 
     #[test]
@@ -1241,7 +1508,13 @@ mod tests {
             trouble_code("Claude Code is not installed"),
             "summary_model"
         );
-        assert_eq!(trouble_code(CUT_OFF), "summary_model");
+        // A cut-off answer reached the model: it is told as cut off, not as
+        // a model out of reach.
+        assert_eq!(trouble_code(CUT_OFF), "summary_cut_off");
+        assert_eq!(
+            trouble_code(&format!("Response was truncated: {CUT_OFF} (16000 tokens)")),
+            "summary_cut_off"
+        );
     }
 
     #[test]
@@ -1340,7 +1613,15 @@ mod tests {
             "text-embedding-3-large",
             "omni-moderation-latest",
             "gpt-oss-120b",
+            "gpt-5.5-pro",
+            "gpt-5.1-codex",
+            "gpt-daybreak-blue-latest",
+            "gpt-6-rosalind",
+            "gpt-6.2-astra-law",
+            "gpt-6-astra-healthcare",
+            "gpt-6.1-sol-healthcare",
             "models/gemini-4-carbon",
+            "models/gemini-2.5-pro",
             "models/gemini-3.8-flash-tts",
             "models/text-embedding-004",
             "claude-opus-5-5",
@@ -1353,6 +1634,7 @@ mod tests {
                 "gpt-6.2-astra",
                 "gpt-6-luna",
                 "gemini-4-carbon",
+                "gemini-2.5-pro",
                 "claude-opus-5-5"
             ]
         );
@@ -1436,6 +1718,50 @@ mod tests {
         let list = ways(true, false, &[], &[]).to_try(&chosen);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].label(), "claude");
+    }
+
+    /// A limit is waited out an hour at a time only when nothing tried
+    /// costs per call: a signed-in plan hit it, and no saved key was tried
+    /// before it. A key's per-minute limit partway through a long meeting
+    /// would otherwise rerun the paid calls every hour without end (#140).
+    #[test]
+    fn only_a_plans_limit_is_waited_out_and_never_with_a_paid_key_tried() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let codex = Provider::CodexCli {
+            model: "gpt-6.2-astra".into(),
+        };
+        assert!(waits_out_limit(&[claude.clone()]));
+        assert!(waits_out_limit(&[codex.clone(), claude.clone()]));
+
+        // A key was the last way tried, or one was tried before the plan.
+        assert!(!waits_out_limit(&[claude.clone(), anthropic_key()]));
+        assert!(!waits_out_limit(&[anthropic_key(), claude.clone()]));
+        let gemini = ways(false, false, &["gemini"], &[])
+            .to_try(&anthropic_key())
+            .remove(0);
+        assert!(gemini.costs_per_call());
+        assert!(!waits_out_limit(&[claude.clone(), gemini]));
+
+        // A model here is the last way: its error is not a plan's limit.
+        assert!(!waits_out_limit(&[
+            claude.clone(),
+            Provider::default_ollama()
+        ]));
+        assert!(!waits_out_limit(&[]));
+
+        // What costs per call: a key for a service elsewhere, nothing else.
+        assert!(anthropic_key().costs_per_call());
+        assert!(!claude.costs_per_call());
+        assert!(!codex.costs_per_call());
+        assert!(!Provider::default_ollama().costs_per_call());
+        assert!(!Provider::OpenAiCompatible {
+            base_url: "http://localhost:1234/v1".into(),
+            model: "local".into(),
+            key: String::new(),
+        }
+        .costs_per_call());
     }
 
     #[test]

@@ -956,7 +956,9 @@ pub fn status(app: &AppHandle) -> DictationStatus {
         Provider::Ollama { base_url, .. } => base_url.clone(),
         _ => "http://localhost:11434".to_string(),
     };
-    let ollama = llm::ollama_models(&ollama_url);
+    let ollama_listing = llm::ollama_listing(&ollama_url);
+    let ollama_running = ollama_listing.is_some();
+    let ollama = ollama_listing.unwrap_or_default();
     DictationStatus {
         permitted,
         active: ACTIVE.load(Ordering::SeqCst),
@@ -970,7 +972,7 @@ pub fn status(app: &AppHandle) -> DictationStatus {
         },
         models: speech_choices(app),
         tidy_choices: tidy_choices(&config, &ollama_url, &ollama),
-        ollama_running: !ollama.is_empty(),
+        ollama_running,
         recent: recent(app),
     }
 }
@@ -1138,7 +1140,9 @@ fn key_set(keys: &str) -> Vec<String> {
     parts
 }
 
-fn same_keys(a: &str, b: &str) -> bool {
+/// Whether two ways of writing keys name the same keys (`Ctrl+Alt+R`,
+/// `option+ctrl+r`); empty keys are never the same as anything.
+pub(crate) fn same_keys(a: &str, b: &str) -> bool {
     let a = key_set(a);
     !a.is_empty() && a == key_set(b)
 }

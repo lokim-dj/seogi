@@ -10,7 +10,8 @@ use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
 use super::app::{
-    Banner, CalendarCheck, CalendarStatus, MeetingInfo, RecordingState, Secretary, Upcoming,
+    Banner, CalendarCheck, CalendarStatus, MeetingInfo, RecordingState, Secretary, ShortcutKind,
+    Upcoming,
 };
 use super::calendar::{self, Event, TitleRule};
 use super::config::{self, Config};
@@ -499,6 +500,34 @@ pub async fn seogi_stop_recording(secretary: State<'_, Arc<Secretary>>) -> Resul
     off_screen(move || secretary.stop_recording().map_err(text)).await
 }
 
+/// Agrees to restart for a new version that is downloaded: true when nothing
+/// is being recorded or written up, and then no recording starts until the
+/// app goes. False means ask again when the recording or minutes end.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_begin_restart_for_update(
+    secretary: State<'_, Arc<Secretary>>,
+) -> Result<bool, String> {
+    // Off the main thread: it waits on the recording's lock, which a start
+    // holds while the microphone opens.
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.begin_restart_for_update())).await
+}
+
+/// The new version could not be put in place: recordings may start again.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_cancel_restart_for_update(
+    secretary: State<'_, Arc<Secretary>>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary.cancel_restart_for_update();
+        Ok(())
+    })
+    .await
+}
+
 /// Marks this moment of the recording as important.
 #[tauri::command]
 #[specta::specta]
@@ -533,15 +562,39 @@ pub fn seogi_config(secretary: State<'_, Arc<Secretary>>) -> Config {
 #[specta::specta]
 pub async fn seogi_set_config(
     secretary: State<'_, Arc<Secretary>>,
-    mut config: Config,
+    before: Config,
+    mut after: Config,
 ) -> Result<(), String> {
     let secretary = secretary.inner().clone();
     off_screen(move || {
         // Only a model its tool lists is kept.
-        config.summary = config.summary.tidied(&llm::codex_models());
-        secretary.set_config(config).map_err(text)
+        after.summary = after.summary.tidied(&llm::codex_models());
+        secretary.set_config(&before, &after).map_err(text)
     })
     .await
+}
+
+/// Changes the record or mark shortcut: the key is registered with the
+/// system at once and saved only if it works. An error is a code:
+/// `shortcut_refused`, `shortcut_taken:<record|mark|dictation>`, or a reason.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_set_shortcut(
+    secretary: State<'_, Arc<Secretary>>,
+    kind: ShortcutKind,
+    keys: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || secretary.set_shortcut(kind, &keys)).await
+}
+
+/// The meeting shortcuts whose saved key does not work: the system would
+/// not take it when the app started (another program holds it, or it is not
+/// a key), so the settings can say so.
+#[tauri::command]
+#[specta::specta]
+pub fn seogi_shortcuts_not_working(secretary: State<'_, Arc<Secretary>>) -> Vec<ShortcutKind> {
+    secretary.shortcuts_not_working()
 }
 
 /// Starts watching a folder for new recordings, making it if need be.
@@ -932,6 +985,7 @@ pub struct Readiness {
     /// ffmpeg is installed. Needed only for file kinds the built-in decoder
     /// cannot read (3gp, amr, wma).
     pub ffmpeg: bool,
+    /// Ollama answers, whether or not it has any model yet.
     pub ollama_running: bool,
     pub ollama_models: Vec<String>,
     pub claude_cli: bool,
@@ -1000,7 +1054,11 @@ pub async fn seogi_readiness(
             Provider::Ollama { base_url, .. } => base_url.clone(),
             _ => "http://localhost:11434".to_string(),
         };
-        let ollama_models = llm::ollama_models(&ollama_url);
+        // Whether Ollama answers and which models it has are two things:
+        // a fresh Ollama answers with none, and then the first is offered.
+        let ollama_listing = llm::ollama_listing(&ollama_url);
+        let ollama_running = ollama_listing.is_some();
+        let ollama_models = ollama_listing.unwrap_or_default();
         let claude_cli = llm::find_claude_cli().is_some();
         let codex_cli = llm::find_codex_cli().is_some();
         let summary_ready = match &config.summary {
@@ -1049,7 +1107,7 @@ pub async fn seogi_readiness(
             speech_models,
             diarizer_ready: models.diarizer_path().is_some(),
             ffmpeg: audio_in::find_ffmpeg().is_some(),
-            ollama_running: !ollama_models.is_empty(),
+            ollama_running,
             ollama_models,
             claude_cli,
             codex_cli,

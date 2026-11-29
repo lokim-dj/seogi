@@ -92,9 +92,18 @@ fun BrandBar(named: Boolean = true, right: @Composable () -> Unit = {}) {
     }
 }
 
-/** The top bar of the inner screens: "← 홈" and a quiet name on the right. */
+/**
+ * The top bar of the inner screens: "← 홈" (or [back], where back leads
+ * somewhere else) and a quiet name on the right.
+ */
 @Composable
-fun BackBar(title: String?, onBack: () -> Unit, action: String? = null, onAction: () -> Unit = {}) {
+fun BackBar(
+    title: String?,
+    onBack: () -> Unit,
+    back: String = stringResource(R.string.home),
+    action: String? = null,
+    onAction: () -> Unit = {},
+) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.clickable(role = Role.Button, onClick = onBack).padding(vertical = 8.dp),
@@ -102,7 +111,7 @@ fun BackBar(title: String?, onBack: () -> Unit, action: String? = null, onAction
         ) {
             Icon(R.drawable.ic_back, 16.dp, pal.t3)
             Spacer(Modifier.width(8.dp))
-            T(stringResource(R.string.home), size = 13.5.sp, color = pal.t3, quiet = true)
+            T(back, size = 13.5.sp, color = pal.t3, quiet = true)
         }
         Spacer(Modifier.weight(1f))
         if (title != null) T(title, size = 12.5.sp, color = pal.t3, quiet = true)

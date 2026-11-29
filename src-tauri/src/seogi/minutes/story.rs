@@ -366,6 +366,7 @@ pub(super) enum ToldPlace {
 /// of its entries: they are found again among `told` by their first time.
 pub(super) fn told_claims(
     transcript: &Transcript,
+    gaps: &[crate::seogi::store::Gap],
     story: &Story,
     feedback: Option<&super::feedback::Feedback>,
     told: &[(String, Entry)],
@@ -390,7 +391,7 @@ pub(super) fn told_claims(
                     .iter()
                     .map(|&at| story.cited[at].text.clone())
                     .collect(),
-                lines: lines_around(transcript, &times),
+                lines: lines_around(transcript, gaps, &times),
             });
             places.push(ToldPlace::Story(p, s));
         }
@@ -412,7 +413,7 @@ pub(super) fn told_claims(
                 claims.push(Claim {
                     text: point.text.clone(),
                     items,
-                    lines: lines_around(transcript, &times),
+                    lines: lines_around(transcript, gaps, &times),
                 });
                 places.push(ToldPlace::Point(k, n));
             }
@@ -436,7 +437,8 @@ pub(super) fn check_told(
 ) -> ToldChecked {
     use super::claims::{self, Judgement};
 
-    let (claims_list, places) = told_claims(transcript, story, feedback.as_deref(), told);
+    let (claims_list, places) =
+        told_claims(transcript, input.gaps, story, feedback.as_deref(), told);
     if claims_list.is_empty() {
         return ToldChecked::default();
     }
@@ -742,7 +744,7 @@ mod tests {
             ("materials".to_string(), too_strong.clone()),
             ("concerns".to_string(), worry.clone()),
         ];
-        let (claims, places) = told_claims(&transcript, &story, Some(&feedback), &told);
+        let (claims, places) = told_claims(&transcript, &[], &story, Some(&feedback), &told);
         assert_eq!(claims[0].items, ["주방을 옮기는 안은 무리라고 판단함"]);
         assert_eq!(claims[4].items, ["공사가 커질까 걱정함"]);
         assert_eq!(claims.len(), 5);

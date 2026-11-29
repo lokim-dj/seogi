@@ -57,6 +57,18 @@ object Edits {
     fun lineKey(startMs: Long) = "line:$startMs"
     fun speakerKey(id: Int) = "speaker:$id"
 
+    /**
+     * Two phones' changes in one `고친것-폰.json` (issue #166): every key
+     * from either, and for a key in both the later change; at the very same
+     * moment, [mine], the one this phone is sending now. Both are phones,
+     * so nothing here is a faint line: that is only between phone and computer.
+     */
+    fun union(theirs: Map<String, Edit>, mine: Map<String, Edit>): Map<String, Edit> {
+        val out = LinkedHashMap(theirs)
+        mine.forEach { (key, e) -> if ((out[key]?.atMs ?: Long.MIN_VALUE) <= e.atMs) out[key] = e }
+        return out
+    }
+
     /** For each key, the change that stands, and the others that said something else. */
     fun merge(computer: Map<String, Edit>, phone: Map<String, Edit>): Pair<Map<String, Edit>, List<OtherEdit>> {
         val winners = LinkedHashMap<String, Edit>()

@@ -91,23 +91,52 @@ export function friendlyPath(path: string): string {
   return parts.join(" › ");
 }
 
-/** A shortcut as the keyboard shows it: Control + Option + R. */
-export function keysLabel(shortcut: string, mac: boolean): string {
+/** The words for a key of one side only, from the screen's language. */
+export interface KeySides {
+  left: string;
+  right: string;
+}
+
+/** A shortcut in words, as people say it: Control+Option+R on a Mac,
+ *  Ctrl+Alt+R on Windows. Words rather than the Mac's menu symbols (⌃⌥R):
+ *  ⌃ is easily read as Shift, and then the key "does nothing". */
+export function keysLabel(
+  shortcut: string,
+  mac: boolean,
+  sides: KeySides,
+): string {
   return shortcut
     .split("+")
     .map((key) => key.trim())
     .filter(Boolean)
     .map((key) => {
-      const lower = key.toLowerCase();
-      if (lower === "alt" || lower === "option") return mac ? "Option" : "Alt";
-      if (lower === "ctrl" || lower === "control")
-        return mac ? "Control" : "Ctrl";
-      if (lower === "cmd" || lower === "super" || lower === "meta")
-        return mac ? "Command" : "Win";
-      if (lower === "shift") return "Shift";
-      return key.length === 1 ? key.toUpperCase() : key;
+      const side = /_(left|right)$/i.exec(key)?.[1].toLowerCase();
+      const name = keyName(key.replace(/_(left|right)$/i, ""), mac);
+      if (!side) return name;
+      // A key of one side only: the other one does not work for it.
+      return `${side === "left" ? sides.left : sides.right} ${name}`;
     })
-    .join(" + ");
+    .join("+");
+}
+
+/** One key of a shortcut by its name: Option, Ctrl, Space, F13. */
+function keyName(key: string, mac: boolean): string {
+  const lower = key.toLowerCase();
+  if (lower === "alt" || lower === "option" || lower === "opt")
+    return mac ? "Option" : "Alt";
+  if (lower === "ctrl" || lower === "control") return mac ? "Control" : "Ctrl";
+  if (["cmd", "command", "super", "meta", "win"].includes(lower))
+    return mac ? "Command" : "Win";
+  // Tauri's "the system's main key": Command on a Mac, Ctrl on Windows.
+  if (lower === "cmdorctrl" || lower === "commandorcontrol")
+    return mac ? "Command" : "Ctrl";
+  if (lower === "shift") return "Shift";
+  if (lower === "fn") return "fn"; // as the key is printed
+  if (lower === "esc" || lower === "escape") return "Esc";
+  if (/^f\d{1,2}$/.test(lower)) return lower.toUpperCase();
+  if (key.length === 1) return key.toUpperCase();
+  // Space, Return, Tab, Up, Backspace: a named key starts with a capital.
+  return key.charAt(0).toUpperCase() + key.slice(1);
 }
 
 /** A model as people know it: whisper-large-v3-turbo, without the file's
@@ -115,31 +144,4 @@ export function keysLabel(shortcut: string, mac: boolean): string {
 export function shortModel(id: string): string {
   const file = id.split("/").pop() ?? id;
   return file.replace(/\.gguf$/i, "").replace(/-(Q\d\w*|F16|F32|BF16)$/i, "");
-}
-
-/** A shortcut as the Mac menus write it, ⌃⌥R; on Windows, Ctrl+Alt+R. */
-export function keysShort(shortcut: string, mac: boolean): string {
-  const keys = shortcut
-    .split("+")
-    .map((key) => key.trim())
-    .filter(Boolean);
-  if (!mac) return keys.join("+");
-  const symbols: Record<string, string> = {
-    ctrl: "⌃",
-    control: "⌃",
-    alt: "⌥",
-    option: "⌥",
-    shift: "⇧",
-    cmd: "⌘",
-    command: "⌘",
-    super: "⌘",
-    meta: "⌘",
-  };
-  return keys
-    .map(
-      (key) =>
-        symbols[key.toLowerCase()] ??
-        (key.length === 1 ? key.toUpperCase() : key),
-    )
-    .join("");
 }

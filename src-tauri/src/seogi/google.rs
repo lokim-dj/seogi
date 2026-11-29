@@ -338,6 +338,16 @@ impl Google {
         }
     }
 
+    /// Signs in as `account` in memory only, for other modules' tests.
+    #[cfg(test)]
+    pub(crate) fn sign_in_for_test(&self, account: &str) {
+        *lock(&self.saved) = Some(Saved {
+            refresh_token: "test".into(),
+            account: account.into(),
+            lost: false,
+        });
+    }
+
     fn update_saved(&self, change: impl FnOnce(&mut Saved)) {
         let mut guard = lock(&self.saved);
         if let Some(saved) = guard.as_mut() {
@@ -621,9 +631,19 @@ fn quoted(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
+/// Whether more than one marked folder was already written in the log this run.
+static MANY_FOLDERS_SAID: AtomicBool = AtomicBool::new(false);
+
+/// True the first time this run that [`find_or_make_folder`] finds more
+/// than one marked folder, so the log says it once, not at every look.
+fn first_time_many(count: usize, said: &AtomicBool) -> bool {
+    count > 1 && !said.swap(true, Ordering::Relaxed)
+}
+
 /// The shared folder: the oldest marked one, made (with the marker, as the
 /// phone makes it) when there is none, so a phone signed in later uploads
 /// into the same one. One still named [`OLD_FOLDER_NAME`] is renamed.
+/// More than one marked folder is written in the log once a run.
 pub fn find_or_make_folder(token: &str) -> Result<String> {
     tauri::async_runtime::block_on(async {
         let client = http()?;
@@ -646,6 +666,14 @@ pub fn find_or_make_folder(token: &str) -> Result<String> {
         .await
         .map_err(reached)?;
         if let Some(id) = found["files"][0]["id"].as_str() {
+            let count = found["files"].as_array().map_or(0, Vec::len);
+            if first_time_many(count, &MANY_FOLDERS_SAID) {
+                // No dialog after stop (principle 3): the phone moves its
+                // recordings into the oldest; this is for whoever reads the log.
+                log::warn!(
+                    "{count} marked Seogi folders in Drive; the oldest ({id}) is the shared one (issue #123)"
+                );
+            }
             if found["files"][0]["name"].as_str() == Some(OLD_FOLDER_NAME) {
                 // Only the name changes; the folder, its id and what is in
                 // it stay. A failed rename is tried at the next look.
@@ -1324,6 +1352,15 @@ fn account_of(token: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn more_than_one_marked_folder_is_said_once() {
+        let said = AtomicBool::new(false);
+        assert!(!first_time_many(1, &said));
+        assert!(first_time_many(2, &said));
+        assert!(!first_time_many(2, &said));
+        assert!(!first_time_many(3, &said));
+    }
 
     #[test]
     fn the_challenge_is_rfc_7636s() {

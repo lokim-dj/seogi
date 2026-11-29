@@ -77,6 +77,8 @@ fun MeetingScreen(
     onFixLine: (startMs: Long, text: String) -> Unit = { _, _ -> },
     onNameSpeaker: (id: Int, name: String) -> Unit = { _, _ -> },
     onTake: (OtherEdit) -> Unit = {},
+    /** Changes made here that could not reach Drive yet (#186). */
+    unsent: Boolean = false,
 ) {
     val zone = ZoneId.systemDefault()
     var more by rememberSaveable { mutableStateOf(false) }
@@ -95,6 +97,9 @@ fun MeetingScreen(
                         stringResource(if (fromPhone) R.string.m_from_phone else R.string.m_from_computer),
                     ).joinToString(" · ")
                     T(sub, size = 12.5.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 3.dp))
+                    if (unsent) {
+                        T(stringResource(R.string.e_unsent), size = 12.5.sp, color = pal.rt, quiet = true, modifier = Modifier.padding(top = 10.dp))
+                    }
                     if (doc != null && doc.summary.isNotBlank()) {
                         T(doc.summary, size = 14.sp, color = pal.t2, quiet = true, modifier = Modifier.padding(top = 12.dp))
                     }
@@ -113,15 +118,30 @@ fun MeetingScreen(
                 item { Spacer(Modifier.height(18.dp)) }
             }
             item { Label(stringResource(R.string.m_tasks)); Hairline() }
-            if (doc.tasks.isEmpty()) {
+            val groups = doc.taskGroups
+            if (groups.all { it.entries.isEmpty() }) {
                 item {
                     T(stringResource(R.string.m_no_tasks), size = 13.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(vertical = 12.dp))
                     Hairline()
                 }
-            }
-            items(doc.tasks) { t ->
-                TaskLine(t, onPlayAt) { if (t.id.isNotEmpty()) onTick(t.id, !t.done) }
-                Hairline()
+            } else {
+                // Each group under its title, as the minutes wrote them: "우리 할 일", then "상대 할 일".
+                groups.forEach { group ->
+                    val groupTitle = group.title
+                    if (groupTitle != null) {
+                        item { T(groupTitle, size = 13.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)) }
+                    }
+                    if (group.entries.isEmpty()) {
+                        item {
+                            T(stringResource(R.string.m_group_empty), size = 13.sp, color = pal.t3, quiet = true, modifier = Modifier.padding(vertical = 12.dp))
+                            Hairline()
+                        }
+                    }
+                    items(group.entries) { t ->
+                        TaskLine(t, onPlayAt) { if (t.id.isNotEmpty()) onTick(t.id, !t.done) }
+                        Hairline()
+                    }
+                }
             }
             if (doc.story.isNotEmpty()) {
                 item { Spacer(Modifier.height(22.dp)); Label(stringResource(R.string.m_story)); Hairline() }

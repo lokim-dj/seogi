@@ -12,6 +12,27 @@ are several. Its name is `서기`. A folder still named `서기 폰 녹음` (its
 while only the phone wrote to it) is renamed to `서기` by the computer; a name the user chose is
 left alone.
 
+Both devices follow this rule, and neither trusts a folder it saved (issue
+#123):
+
+- The phone asks Drive for the oldest marked folder every time it looks at
+  the meetings (each time the app is opened) and once in each upload run. It
+  uses the folder it saved only when Drive cannot answer (offline).
+- When the phone finds more than one marked folder, it moves the phone
+  recordings and their JSON lying loose in a newer one into the oldest:
+  every file carrying `seogi_rec` (so a second phone's too, which the
+  computer would otherwise never see) and the older uploads it knows by id. The files are
+  the same Drive files (same id), moved, never copied; nothing is deleted.
+  A file the oldest folder already holds (same name, same recording) stays
+  where it is, so nothing is doubled. Recordings not uploaded yet go to the
+  oldest. The newer folder, and the meeting folders in it, are left in place,
+  neither deleted nor trashed.
+- A recording whose JSON was left in a marked folder that went to the trash
+  starts its upload over in the oldest folder, so the computer gets both
+  the recording and its JSON.
+- When the computer finds more than one marked folder, it writes one line in
+  its log, once a run. It shows no dialog.
+
 ## What is in it
 
 ```
