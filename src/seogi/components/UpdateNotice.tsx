@@ -15,8 +15,13 @@ import { LOOK_EVERY_MS, makeUpdates } from "../lib/update";
 
 const updates = makeUpdates({
   check,
-  agree: () => commands.seogiBeginRestartForUpdate(),
-  cancel: () => commands.seogiCancelRestartForUpdate(),
+  agree: async () => {
+    const answer = await commands.seogiBeginRestartForUpdate();
+    return answer.status === "ok" && answer.data;
+  },
+  cancel: async () => {
+    await commands.seogiCancelRestartForUpdate();
+  },
   relaunch,
   setTimer: (run, ms) => window.setTimeout(run, ms),
   clearTimer: (id) => window.clearTimeout(id),

@@ -504,15 +504,27 @@ pub async fn seogi_stop_recording(secretary: State<'_, Arc<Secretary>>) -> Resul
 /// app goes. False means ask again when the recording or minutes end.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_begin_restart_for_update(secretary: State<'_, Arc<Secretary>>) -> bool {
-    secretary.begin_restart_for_update()
+pub async fn seogi_begin_restart_for_update(
+    secretary: State<'_, Arc<Secretary>>,
+) -> Result<bool, String> {
+    // Off the main thread: it waits on the recording's lock, which a start
+    // holds while the microphone opens.
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.begin_restart_for_update())).await
 }
 
 /// The new version could not be put in place: recordings may start again.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_cancel_restart_for_update(secretary: State<'_, Arc<Secretary>>) {
-    secretary.cancel_restart_for_update();
+pub async fn seogi_cancel_restart_for_update(
+    secretary: State<'_, Arc<Secretary>>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary.cancel_restart_for_update();
+        Ok(())
+    })
+    .await
 }
 
 /// Marks this moment of the recording as important.
