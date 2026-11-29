@@ -190,6 +190,27 @@ pub struct Transcript {
     /// Words the user's vocabulary corrected in the text.
     #[serde(default)]
     pub corrections: Vec<Corrected>,
+    /// Stretches of speech the speech model could not get through, in order.
+    /// Their words are missing; the rest of the transcript is kept. Absent when
+    /// every stretch was transcribed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Missed>,
+}
+
+/// A stretch of speech the speech model could not get through, however it
+/// was cut: its words are missing from the transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct Missed {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+impl Missed {
+    /// The note the transcript puts where the stretch starts:
+    /// `(받아쓰지 못한 구간, 00:01:52까지)`.
+    pub fn note(&self) -> String {
+        format!("(받아쓰지 못한 구간, {}까지)", clock(self.end_ms))
+    }
 }
 
 /// A word the user's vocabulary corrected, and where: the minutes list these
@@ -793,12 +814,17 @@ impl Transcript {
     }
 
     /// The segments grouped for reading: consecutive lines by one speaker
-    /// become one paragraph, timed from its first line.
+    /// become one paragraph, timed from its first line. A paragraph never
+    /// runs across a stretch the speech model could not get through.
     pub fn paragraphs(&self) -> Vec<Segment> {
         let mut paragraphs: Vec<Segment> = Vec::new();
         for segment in &self.segments {
             if let Some(last) = paragraphs.last_mut() {
+                let cut = self.missed.iter().any(|stretch| {
+                    last.start_ms < stretch.start_ms && stretch.start_ms <= segment.start_ms
+                });
                 let joins = last.speaker == segment.speaker
+                    && !cut
                     && segment.start_ms.saturating_sub(last.end_ms) <= PARAGRAPH_GAP_MS
                     && last.text.chars().count() + segment.text.chars().count()
                         <= PARAGRAPH_MAX_CHARS;
@@ -827,18 +853,27 @@ impl Transcript {
     }
 
     /// [`Transcript::to_text`], with a line `[time] (12초 끊김)` where the
-    /// microphone was away while recording, so a reader knows the talk
-    /// around it is not continuous.
+    /// microphone was away while recording, and `[time] (받아쓰지 못한 구간,
+    /// …까지)` where the speech model could not get through, so a reader
+    /// knows the talk around it is not continuous.
     pub fn to_text_with_gaps(&self, gaps: &[super::store::Gap]) -> String {
         let mut out = String::new();
-        let mut gaps: Vec<&super::store::Gap> = gaps.iter().collect();
-        gaps.sort_by_key(|gap| gap.at_ms);
-        let mut gaps = gaps.into_iter().peekable();
-        let gap_line = |out: &mut String, gap: &super::store::Gap| {
-            out.push_str(&format!("[{}] {}\n", clock(gap.at_ms), gap.note()));
+        let mut notes: Vec<(u64, String)> = gaps
+            .iter()
+            .map(|gap| (gap.at_ms, gap.note()))
+            .chain(
+                self.missed
+                    .iter()
+                    .map(|stretch| (stretch.start_ms, stretch.note())),
+            )
+            .collect();
+        notes.sort_by_key(|(at_ms, _)| *at_ms);
+        let mut gaps = notes.into_iter().peekable();
+        let gap_line = |out: &mut String, (at_ms, note): (u64, String)| {
+            out.push_str(&format!("[{}] {}\n", clock(at_ms), note));
         };
         for paragraph in self.paragraphs() {
-            while let Some(gap) = gaps.next_if(|gap| gap.at_ms <= paragraph.start_ms) {
+            while let Some(gap) = gaps.next_if(|(at_ms, _)| *at_ms <= paragraph.start_ms) {
                 gap_line(&mut out, gap);
             }
             out.push_str(&format!("[{}] ", clock(paragraph.start_ms)));
@@ -1262,6 +1297,32 @@ mod tests {
         assert!(transcript
             .to_srt()
             .contains("00:00:00,000 --> 00:00:01,000\n혼자 말합니다."));
+    }
+
+    /// #122: a stretch the speech model could not get through is a line of
+    /// the transcript, and the words on either side of it stay apart even
+    /// when they are close.
+    #[test]
+    fn a_stretch_left_out_is_marked_between_the_words_around_it() {
+        let transcript = Transcript {
+            segments: vec![
+                segment(0, 1_000, 1, "앞의 이야기."),
+                segment(2_500, 3_000, 1, "뒤의 이야기."),
+            ],
+            missed: vec![Missed {
+                start_ms: 1_000,
+                end_ms: 2_500,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(transcript.paragraphs().len(), 2);
+        assert_eq!(
+            transcript.to_text(),
+            "[00:00:00] 앞의 이야기.\n[00:00:01] (받아쓰지 못한 구간, 00:00:02까지)\n[00:00:02] 뒤의 이야기.\n"
+        );
+        // Meetings saved before keep reading as they did.
+        let json = serde_json::to_string(&Transcript::default()).unwrap();
+        assert!(!json.contains("missed"));
     }
 
     #[test]

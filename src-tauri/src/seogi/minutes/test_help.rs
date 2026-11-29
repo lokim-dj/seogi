@@ -78,6 +78,7 @@ pub(super) fn transcript() -> Transcript {
             },
         ],
         corrections: Vec::new(),
+        missed: Vec::new(),
     }
 }
 

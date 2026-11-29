@@ -182,6 +182,18 @@ pub(super) fn windows(
             (ms, text)
         })
         .collect();
+    // A stretch the speech model could not get through, where it starts:
+    // the talk on either side of it is not continuous.
+    marks.extend(transcript.missed.iter().map(|stretch| {
+        (
+            stretch.start_ms,
+            format!(
+                "[받아쓰지 못한 구간 {}–{}: 이 사이의 말은 전사에 없습니다]",
+                clock(stretch.start_ms),
+                clock(stretch.end_ms)
+            ),
+        )
+    }));
     marks.sort_by_key(|(ms, _)| *ms);
     let mut marks = marks.into_iter().peekable();
 
@@ -314,5 +326,23 @@ mod tests {
         assert!(windows.iter().all(|w| {
             w.iter().map(|l| l.text.chars().count()).sum::<usize>() <= WINDOW_CHARS + 400
         }));
+    }
+
+    /// #122: the model reads where a stretch was left out, between the lines
+    /// on either side of it.
+    #[test]
+    fn a_stretch_left_out_is_a_line_the_model_reads() {
+        let mut transcript = transcript();
+        transcript.missed = vec![crate::seogi::transcript::Missed {
+            start_ms: 12_000,
+            end_ms: 15_000,
+        }];
+        let windows = windows(&transcript, &[], &[], None);
+        let (text, _) = numbered(&windows[0]);
+        let at = text
+            .find("   [받아쓰지 못한 구간 00:00:12–00:00:15")
+            .unwrap();
+        assert!(text.find("3. [00:00:11]").unwrap() < at);
+        assert!(at < text.find("4. [00:00:16]").unwrap());
     }
 }

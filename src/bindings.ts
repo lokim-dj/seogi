@@ -3194,6 +3194,11 @@ added_on: string;
  */
 meeting: string }
 /**
+ * A stretch of speech the speech model could not get through, however it
+ * was cut: its words are missing from the transcript.
+ */
+export type Missed = { start_ms: number; end_ms: number }
+/**
  * A model the user can pick from a list.
  */
 export type ModelChoice = { 
@@ -4119,7 +4124,13 @@ model: string; segments: Segment[]; speakers: Speaker[];
 /**
  * Words the user's vocabulary corrected in the text.
  */
-corrections?: Corrected[] }
+corrections?: Corrected[]; 
+/**
+ * Stretches of speech the speech model could not get through, in order.
+ * Their words are missing; the rest of the transcript is kept. Absent when
+ * every stretch was transcribed.
+ */
+missed?: Missed[] }
 /**
  * Emitted when a dictation finishes (not on cancel); onboarding uses it to measure speed.
  */

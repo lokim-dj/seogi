@@ -458,6 +458,7 @@ const en: Strings = {
     gap: "({{length}} lost)",
     gapOpen: "(lost)",
     gapLength: { h: "{{n}} h", m: "{{n}} min", s: "{{n}} s" },
+    missed: "(not transcribed, until {{until}})",
     openFolder: "Open folder",
     rewrite: "Write the minutes again",
     showMinutesFile: "Show the minutes file",

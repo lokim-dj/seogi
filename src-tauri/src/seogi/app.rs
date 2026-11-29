@@ -589,6 +589,7 @@ mod tests {
                     segments: Vec::new(),
                     speakers: Vec::new(),
                     corrections: Vec::new(),
+                    missed: Vec::new(),
                 },
                 stats: pipeline::Stats::default(),
             }))

@@ -2,13 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  commands,
-  type Gap,
-  type Meeting,
-  type Segment,
-  type WordFix,
-} from "@/bindings";
+import { commands, type Meeting, type Segment, type WordFix } from "@/bindings";
 import { TimeKey, useSpeakerName } from "../../components/common";
 import { Marked } from "../../components/Found";
 import {
@@ -62,12 +56,20 @@ interface Paragraph {
   lines: Segment[];
 }
 
+/** A line between the paragraphs saying the talk is not continuous there. */
+interface Note {
+  at_ms: number;
+  key: string;
+  text: string;
+}
+
 /** `more` after `words` with a space, leaving out nothing said. */
 const joined = (words: string, more: string) =>
   more.trim() ? (words ? `${words} ${more}` : more) : words;
 
-/** Lines by the same speaker with no real pause between them, as one. */
-function paragraphs(segments: Segment[]): Paragraph[] {
+/** Lines by the same speaker with no real pause between them, as one;
+ *  never across a cut (a stretch the speech model could not get through). */
+function paragraphs(segments: Segment[], cuts: number[]): Paragraph[] {
   const out: Paragraph[] = [];
   for (const line of segments) {
     const last = out[out.length - 1];
@@ -77,7 +79,8 @@ function paragraphs(segments: Segment[]): Paragraph[] {
     if (
       last &&
       last.speaker === line.speaker &&
-      line.start_ms - last.endMs <= 2000
+      line.start_ms - last.endMs <= 2000 &&
+      !cuts.some((cut) => last.startMs < cut && cut <= line.start_ms)
     ) {
       last.text = joined(last.text, said);
       last.original = joined(last.original, line.text);
@@ -146,21 +149,42 @@ export function Transcript({
   const transcript = meeting.transcript;
   const marks = meeting.marks_ms ?? [];
   const gapText = useGapText();
-  const gaps = [...(meeting.gaps ?? [])].sort((a, b) => a.at_ms - b.at_ms);
-  const gapRow = (gap: Gap) => (
+  // Where the talk is not continuous: the microphone was away, or the
+  // speech model could not get through a stretch.
+  const missed = useMemo(() => transcript?.missed ?? [], [transcript]);
+  const gaps: Note[] = [
+    ...(meeting.gaps ?? []).map((gap) => ({
+      at_ms: gap.at_ms,
+      key: `gap-${gap.at_ms}`,
+      text: gapText(gap),
+    })),
+    ...missed.map((stretch) => ({
+      at_ms: stretch.start_ms,
+      key: `missed-${stretch.start_ms}`,
+      text: t("minutes.missed", { until: clock(stretch.end_ms) }),
+    })),
+  ].sort((a, b) => a.at_ms - b.at_ms);
+  const gapRow = (note: Note) => (
     <div
-      key={`gap-${gap.at_ms}`}
+      key={note.key}
       className="flex items-center gap-2.5 py-1.5 text-[13px] t3"
     >
-      <TimeKey ms={gap.at_ms} onListen={(ms) => player.seek(ms)} icon={false} />
-      <span>{gapText(gap)}</span>
+      <TimeKey
+        ms={note.at_ms}
+        onListen={(ms) => player.seek(ms)}
+        icon={false}
+      />
+      <span>{note.text}</span>
     </div>
   );
 
   const lines = useMemo(() => {
     const segments = transcript?.segments ?? [];
-    return paragraphs(reading ? withPolish(segments, polished) : segments);
-  }, [transcript, polished, reading]);
+    return paragraphs(
+      reading ? withPolish(segments, polished) : segments,
+      missed.map((stretch) => stretch.start_ms),
+    );
+  }, [transcript, polished, reading, missed]);
   // Each speaker's tone, by number: a new name keeps it.
   const tones = useMemo(() => tonesOf(transcript), [transcript]);
   // A line the speech model made up is shown faintly; the minutes did not

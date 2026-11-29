@@ -228,6 +228,7 @@ mod tests {
                 name: "김서윤 실장".into(),
             }],
             corrections: Vec::new(),
+            missed: Vec::new(),
         }
     }
 

@@ -26,7 +26,8 @@ use transcribe_cpp::{RunOptions, TimestampKind};
 use super::chunks::{self, Chunk, Rules, Turn, RATE};
 use super::diarize;
 use super::transcript::{
-    collapse_loops, is_hallucinated_line, number_speakers, Corrected, Segment, Transcript, WordFix,
+    collapse_loops, is_hallucinated_line, number_speakers, Corrected, Missed, Segment, Transcript,
+    WordFix,
 };
 use super::vocab::{Span, Vocabulary};
 use crate::audio_toolkit::chunking::speech_segments;
@@ -96,7 +97,9 @@ pub struct Stats {
     /// How much of the audio is speech.
     pub speech_ms: u64,
     pub chunks: u32,
-    /// Chunks the speech model could not transcribe, and so are missing.
+    /// Chunks the speech model could not transcribe all of, however they
+    /// were cut: each counts once, in the same unit as `chunks`. What is
+    /// missing is in the transcript's `missed`.
     pub failed_chunks: u32,
     /// Lines dropped as made up over silence.
     pub dropped_lines: u32,
@@ -190,7 +193,12 @@ pub fn transcribe(
     };
     let decoded = decode_chunks(&job, request, &speech, &turns, monitor, &mut stats);
     tm.end_recording_job(&model);
-    let Some((mut segments, corrections)) = decoded? else {
+    let Some(Decoded {
+        mut segments,
+        corrections,
+        missed,
+    }) = decoded?
+    else {
         return Ok(None);
     };
     stats.transcribe_ms = started.elapsed().as_millis() as u64;
@@ -214,6 +222,7 @@ pub fn transcribe(
             segments,
             speakers,
             corrections,
+            missed,
         },
         stats,
     }))
@@ -308,7 +317,7 @@ fn decode_chunks(
     turns: &[Turn],
     monitor: &dyn Monitor,
     stats: &mut Stats,
-) -> Result<Option<(Vec<Segment>, Vec<Corrected>)>> {
+) -> Result<Option<Decoded>> {
     let model = job.model;
     // A model without timestamps gives one line per chunk, so its chunks are
     // kept shorter: the lines stay readable and their times stay useful.
@@ -353,14 +362,27 @@ fn decode_chunks(
     decode_plan(&with, &plan, turns, stats)
 }
 
-/// Every chunk of `plan` decoded, in order: the lines and what the
-/// vocabulary corrected in them. `None` if cancelled.
+/// A recording's chunks, decoded.
+#[derive(Debug)]
+struct Decoded {
+    /// Every chunk's lines, in order.
+    segments: Vec<Segment>,
+    /// What the vocabulary corrected in them.
+    corrections: Vec<Corrected>,
+    /// The stretches the speech model could not get through, in order.
+    missed: Vec<Missed>,
+}
+
+/// Every chunk of `plan` decoded, in order. A stretch the speech model
+/// cannot get through is left out and kept in `missed`, and the rest of the
+/// transcript is kept; only an engine that fails on many chunks fails it.
+/// `None` if cancelled.
 fn decode_plan(
     with: &Decoding<'_>,
     plan: &[Chunk],
     turns: &[Turn],
     stats: &mut Stats,
-) -> Result<Option<(Vec<Segment>, Vec<Corrected>)>> {
+) -> Result<Option<Decoded>> {
     let monitor = with.monitor;
     stats.chunks = plan.len() as u32;
     let total: usize = plan
@@ -371,11 +393,19 @@ fn decode_plan(
     let mut done = 0usize;
     let mut segments: Vec<Segment> = Vec::new();
     let mut corrections: Vec<Corrected> = Vec::new();
+    let mut missed: Vec<Range<usize>> = Vec::new();
     monitor.progress(Stage::Transcribing, 0.0);
     for chunk in plan {
-        let Some(lines) = decode_chunk(with, chunk, stats, &mut corrections, 0)? else {
+        let before = missed.len();
+        let Some(lines) = decode_chunk(with, chunk, stats, &mut corrections, &mut missed, 0)?
+        else {
             return Ok(None);
         };
+        // A chunk counts once however many of its pieces failed: the limit
+        // below is in chunks of the plan.
+        if missed.len() > before {
+            stats.failed_chunks += 1;
+        }
         for mut line in lines {
             line.overlap = overlaps_another_speaker(&line, turns);
             segments.push(line);
@@ -385,7 +415,8 @@ fn decode_plan(
 
         // More than a few missing chunks means the engine is broken, not
         // that a stretch of audio was hard: stop, the transcript would not
-        // be worth trusting.
+        // be worth trusting. Fewer are hard stretches (music, a noise the
+        // model loops on): left out and marked, the rest is kept.
         let tolerated = (stats.chunks / 10).max(2);
         if stats.failed_chunks > tolerated {
             return Err(anyhow!(
@@ -394,17 +425,42 @@ fn decode_plan(
             ));
         }
     }
-    Ok(Some((segments, corrections)))
+    Ok(Some(Decoded {
+        segments,
+        corrections,
+        missed: missed_stretches(missed),
+    }))
+}
+
+/// Pieces of the recording left out, in samples and in order, as stretches
+/// in milliseconds: pieces that touch are one stretch.
+fn missed_stretches(pieces: Vec<Range<usize>>) -> Vec<Missed> {
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for piece in pieces {
+        match merged.last_mut() {
+            Some(last) if last.end >= piece.start => last.end = last.end.max(piece.end),
+            _ => merged.push(piece),
+        }
+    }
+    merged
+        .into_iter()
+        .map(|range| Missed {
+            start_ms: (range.start * 1000 / RATE) as u64,
+            end_ms: (range.end * 1000 / RATE) as u64,
+        })
+        .collect()
 }
 
 /// One chunk's lines. A chunk the model cannot get through (it stops when
 /// its output starts looping) is cut in two and tried again: the halves give
-/// the model a different run to decode. `None` if cancelled.
+/// the model a different run to decode. A piece that still fails is left
+/// out and added to `missed`. `None` if cancelled.
 fn decode_chunk(
     with: &Decoding<'_>,
     chunk: &Chunk,
     stats: &mut Stats,
     corrections: &mut Vec<Corrected>,
+    missed: &mut Vec<Range<usize>>,
     depth: u32,
 ) -> Result<Option<Vec<Segment>>> {
     let Decoding {
@@ -450,7 +506,7 @@ fn decode_chunk(
                     );
                     let mut lines = Vec::new();
                     for half in [first, second] {
-                        match decode_chunk(with, &half, stats, corrections, depth + 1)? {
+                        match decode_chunk(with, &half, stats, corrections, missed, depth + 1)? {
                             Some(more) => lines.extend(more),
                             None => return Ok(None),
                         }
@@ -463,7 +519,7 @@ fn decode_chunk(
                         chunk.range.start as f64 / RATE as f64,
                         chunk.range.end as f64 / RATE as f64
                     );
-                    stats.failed_chunks += 1;
+                    missed.push(chunk.range.clone());
                     Ok(Some(Vec::new()))
                 }
             }
@@ -725,10 +781,7 @@ mod tests {
     }
 
     /// `chunks` chunks of 28 s; the ones in `hard` cannot be transcribed.
-    fn decode(
-        chunks: usize,
-        hard: &[usize],
-    ) -> (Result<Option<(Vec<Segment>, Vec<Corrected>)>>, Stats) {
+    fn decode(chunks: usize, hard: &[usize]) -> (Result<Option<Decoded>>, Stats) {
         let len = 28 * RATE;
         let mut pcm = vec![0.0f32; chunks * len];
         for &k in hard {
@@ -775,8 +828,48 @@ mod tests {
                 stats.chunks, stats.failed_chunks
             )
         });
-        let (lines, _) = decoded.expect("not cancelled");
-        assert_eq!(lines.len(), 29, "every other chunk's words are kept");
+        let decoded = decoded.expect("not cancelled");
+        assert_eq!(
+            decoded.segments.len(),
+            29,
+            "every other chunk's words are kept"
+        );
+        assert_eq!(
+            stats.failed_chunks, 1,
+            "one chunk of the plan, counted once"
+        );
+        assert_eq!(
+            decoded.missed,
+            vec![Missed {
+                start_ms: 84_000,
+                end_ms: 112_000
+            }],
+            "the stretch left out is marked, as one"
+        );
+    }
+
+    /// Three hard stretches in thirty chunks are still hard stretches, not a
+    /// broken engine: each is marked on its own.
+    #[test]
+    fn hard_stretches_up_to_the_limit_are_each_marked() {
+        let (decoded, stats) = decode(30, &[3, 10, 11]);
+        let decoded = decoded.expect("within the limit").expect("not cancelled");
+        assert_eq!(stats.failed_chunks, 3);
+        assert_eq!(decoded.segments.len(), 27);
+        assert_eq!(
+            decoded.missed,
+            vec![
+                Missed {
+                    start_ms: 84_000,
+                    end_ms: 112_000
+                },
+                // Two chunks side by side are one stretch.
+                Missed {
+                    start_ms: 280_000,
+                    end_ms: 336_000
+                },
+            ]
+        );
     }
 
     /// An engine that fails on most of the recording is broken: the
