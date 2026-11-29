@@ -1048,7 +1048,15 @@ const en: Strings = {
     shortcuts: "Shortcuts",
     recordKey: "Start and stop recording",
     markKey: "Mark this",
-    shortcutHint: "Applied the next time the app starts.",
+    shortcutHint: "Works from any app. A new key takes effect at once.",
+    shortcutDefault: "default",
+    shortcutRefused:
+      "That key cannot be used. Another program may be using it. Pick another key.",
+    shortcutTaken: "That key is already used for '{{by}}'. Pick another key.",
+    shortcutTakenBy: "used for '{{by}}'",
+    shortcutNone: "None",
+    shortcutNotWorking:
+      "This key does not work right now. Another program may be using it. Pick another key.",
     microphone: "Microphone",
     micDefault: "The system's default",
     saved: "Saved.",

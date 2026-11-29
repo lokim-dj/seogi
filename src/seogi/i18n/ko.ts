@@ -1029,7 +1029,17 @@ const ko = {
     shortcuts: "단축키",
     recordKey: "녹음 시작과 끝",
     markKey: "중요 표시",
-    shortcutHint: "앱을 다시 켜면 적용됩니다.",
+    shortcutHint:
+      "다른 앱을 쓰는 중에도 이 키로 할 수 있어요. 고르면 바로 바뀌어요.",
+    shortcutDefault: "기본",
+    shortcutRefused:
+      "그 키를 쓸 수 없어요. 다른 프로그램이 쓰고 있을 수 있어요. 다른 키를 골라 주세요.",
+    shortcutTaken:
+      "그 키는 이미 '{{by}}'에 쓰고 있어요. 다른 키를 골라 주세요.",
+    shortcutTakenBy: "'{{by}}'에 쓰는 중",
+    shortcutNone: "없음",
+    shortcutNotWorking:
+      "지금 이 키가 듣지 않아요. 다른 프로그램이 쓰고 있을 수 있어요. 다른 키를 골라 주세요.",
     microphone: "마이크",
     micDefault: "시스템 기본 마이크",
     saved: "저장했습니다.",

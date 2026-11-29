@@ -10,7 +10,8 @@ use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
 use super::app::{
-    Banner, CalendarCheck, CalendarStatus, MeetingInfo, RecordingState, Secretary, Upcoming,
+    Banner, CalendarCheck, CalendarStatus, MeetingInfo, RecordingState, Secretary, ShortcutKind,
+    Upcoming,
 };
 use super::calendar::{self, Event, TitleRule};
 use super::config::{self, Config};
@@ -571,6 +572,29 @@ pub async fn seogi_set_config(
         secretary.set_config(&before, &after).map_err(text)
     })
     .await
+}
+
+/// Changes the record or mark shortcut: the key is registered with the
+/// system at once and saved only if it works. An error is a code:
+/// `shortcut_refused`, `shortcut_taken:<record|mark|dictation>`, or a reason.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_set_shortcut(
+    secretary: State<'_, Arc<Secretary>>,
+    kind: ShortcutKind,
+    keys: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || secretary.set_shortcut(kind, &keys)).await
+}
+
+/// The meeting shortcuts whose saved key does not work: the system would
+/// not take it when the app started (another program holds it, or it is not
+/// a key), so the settings can say so.
+#[tauri::command]
+#[specta::specta]
+pub fn seogi_shortcuts_not_working(secretary: State<'_, Arc<Secretary>>) -> Vec<ShortcutKind> {
+    secretary.shortcuts_not_working()
 }
 
 /// Starts watching a folder for new recordings, making it if need be.

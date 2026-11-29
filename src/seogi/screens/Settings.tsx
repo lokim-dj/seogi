@@ -21,6 +21,7 @@ import {
   type Config,
   type LoginItem,
   type MacCalendar,
+  type ShortcutKind,
   type Microphone,
   type SignIns,
   type SummaryTry,
@@ -42,6 +43,7 @@ import {
   shortModel,
 } from "../lib/format";
 import { gigabytes, minutesToDownload, speechAbout } from "../lib/speech";
+import { keyChoices, MEETING_KEYS, sameKeys } from "../lib/keys";
 import SpeechDownload from "../components/SpeechDownload";
 import {
   KEY_OWNERS,
@@ -110,6 +112,8 @@ export default function Settings() {
   const [macUnreadable, setMacUnreadable] = useState(false);
   const [asking, setAsking] = useState(false);
   const [microphones, setMicrophones] = useState<Microphone[]>([]);
+  // The meeting shortcuts whose saved key the system does not hold.
+  const [keysNotWorking, setKeysNotWorking] = useState<ShortcutKind[]>([]);
   // Whether Seogi opens when the user logs in: what the setting wants, and
   // what the system has (it may be switched off in System Settings). Null
   // until read.
@@ -132,6 +136,7 @@ export default function Settings() {
     void commands.seogiMicrophones().then((result) => {
       if (result.status === "ok") setMicrophones(result.data);
     });
+    void commands.seogiShortcutsNotWorking().then(setKeysNotWorking);
   }, []);
 
   useEffect(() => {
@@ -245,6 +250,37 @@ export default function Settings() {
   const save = async (next: Config) => {
     const error = await saveConfig(config, next);
     setNote(error ? t("failed", { reason: error }) : t("settings.saved"));
+  };
+
+  /** What a shortcut is used for, as the settings name it. */
+  const shortcutUse = (by: string) =>
+    by === "record"
+      ? t("settings.recordKey")
+      : by === "mark"
+        ? t("settings.markKey")
+        : t("dictation.title");
+
+  // A shortcut is registered by the app the moment it is picked; one the
+  // system will not take is said at once and the key before stays.
+  const setShortcut = async (kind: ShortcutKind, keys: string) => {
+    const result = await commands.seogiSetShortcut(kind, keys);
+    setKeysNotWorking(await commands.seogiShortcutsNotWorking());
+    if (result.status === "error") {
+      const [code, by] = result.error.split(":");
+      setNote(
+        code === "shortcut_refused"
+          ? t("settings.shortcutRefused")
+          : code === "shortcut_taken"
+            ? t("settings.shortcutTaken", { by: shortcutUse(by ?? "") })
+            : t("failed", { reason: result.error }),
+      );
+      return;
+    }
+    const field = kind === "record" ? "record_shortcut" : "mark_shortcut";
+    useSeogi.setState((s) =>
+      s.config ? { config: { ...s.config, [field]: keys } } : {},
+    );
+    setNote(t("settings.saved"));
   };
 
   const chooseMode = (next: Mode) => {
@@ -1020,38 +1056,67 @@ export default function Settings() {
                   ) : null}
                   {(
                     [
-                      ["record_shortcut", "settings.recordKey"],
-                      ["mark_shortcut", "settings.markKey"],
+                      ["record", "record_shortcut", "mark_shortcut"],
+                      ["mark", "mark_shortcut", "record_shortcut"],
                     ] as const
-                  ).map(([field, label]) => (
-                    <div key={field} className="srow">
-                      <div>
-                        <div className="l">{t(label)}</div>
-                        <div className="h">
-                          {keysLabel(config[field], mac, {
-                            left: t("keySides.left"),
-                            right: t("keySides.right"),
-                          })}{" "}
-                          · {t("settings.shortcutHint")}
+                  ).map(([kind, field, other]) => {
+                    const label =
+                      kind === "record"
+                        ? "settings.recordKey"
+                        : "settings.markKey";
+                    const choices = keyChoices(
+                      MEETING_KEYS[kind],
+                      config[field],
+                    );
+                    return (
+                      <div key={field} className="srow">
+                        <div>
+                          <div className="l">{t(label)}</div>
+                          <div className="h">{t("settings.shortcutHint")}</div>
+                          {keysNotWorking.includes(kind) ? (
+                            <span className="block rt">
+                              {t("settings.shortcutNotWorking")}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="v">
+                          <select
+                            aria-label={t(label)}
+                            value={
+                              choices.find((k) => sameKeys(k, config[field])) ??
+                              ""
+                            }
+                            onChange={(event) =>
+                              void setShortcut(kind, event.target.value)
+                            }
+                            className="sel"
+                          >
+                            <option value="">
+                              {t("settings.shortcutNone")}
+                            </option>
+                            {choices.map((keys, index) => (
+                              <option key={keys} value={keys}>
+                                {keysLabel(keys, mac, {
+                                  left: t("keySides.left"),
+                                  right: t("keySides.right"),
+                                })}
+                                {index === 0
+                                  ? ` (${t("settings.shortcutDefault")})`
+                                  : ""}
+                                {sameKeys(keys, config[other])
+                                  ? ` — ${t("settings.shortcutTakenBy", {
+                                      by: shortcutUse(
+                                        kind === "record" ? "mark" : "record",
+                                      ),
+                                    })}`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </div>
-                      <div className="v">
-                        <input
-                          type="text"
-                          key={config[field]}
-                          defaultValue={config[field]}
-                          onBlur={(event) => {
-                            const value = event.target.value.trim();
-                            if (value !== config[field]) {
-                              void save({ ...config, [field]: value });
-                            }
-                          }}
-                          aria-label={t(label)}
-                          className="ul !w-[140px] text-right"
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </More>
               </>
             ) : null}

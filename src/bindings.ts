@@ -1208,6 +1208,27 @@ async seogiSetConfig(before: Config, after: Config) : Promise<Result<null, strin
 }
 },
 /**
+ * Changes the record or mark shortcut: the key is registered with the
+ * system at once and saved only if it works. An error is a code:
+ * `shortcut_refused`, `shortcut_taken:<record|mark|dictation>`, or a reason.
+ */
+async seogiSetShortcut(kind: ShortcutKind, keys: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_set_shortcut", { kind, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The meeting shortcuts whose saved key does not work: the system would
+ * not take it when the app started (another program holds it, or it is not
+ * a key), so the settings can say so.
+ */
+async seogiShortcutsNotWorking() : Promise<ShortcutKind[]> {
+    return await TAURI_INVOKE("seogi_shortcuts_not_working");
+},
+/**
  * Starts watching a folder for new recordings, making it if need be.
  */
 async seogiWatchFolder(path: string) : Promise<Result<null, string>> {
@@ -3826,6 +3847,18 @@ export type ShortcutActivation =
  */
 "hold_or_toggle"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+/**
+ * Which of the two meeting shortcuts.
+ */
+export type ShortcutKind = 
+/**
+ * Starts and ends a recording.
+ */
+"record" | 
+/**
+ * Marks a moment as important.
+ */
+"mark"
 /**
  * Which side made a change.
  */

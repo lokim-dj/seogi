@@ -57,6 +57,7 @@ mod update;
 use changes::*;
 pub use changes::{tidy_names, KeptTask, Naming};
 pub use library::to_trash;
+pub use recording::ShortcutKind;
 pub use schedule::{CalendarCheck, CalendarStatus};
 pub use tray::{tray_action, tray_menu};
 use update::RestartGate;
@@ -263,6 +264,9 @@ pub struct Secretary {
     calendar_status: Mutex<CalendarStatus>,
     /// What the banner window shows, if anything.
     banner: Mutex<Option<Banner>>,
+    /// The meeting shortcuts the system holds now; also held for the whole
+    /// of a shortcut change.
+    shortcuts: Mutex<recording::HeldShortcuts>,
     /// A run from the command line: no notifications, tray or shortcuts.
     quiet: bool,
     /// The phone's recordings in the user's Google Drive.
@@ -339,6 +343,7 @@ impl Secretary {
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
+            shortcuts: Mutex::new(Default::default()),
             quiet,
         });
         secretary.read_library();
@@ -458,6 +463,7 @@ impl Secretary {
             let mut config = current.clone();
             change(&mut config)?;
             config.keep_dictation_of(&current);
+            config.keep_shortcuts_of(&current);
             config.save(&self.data_dir)?;
             let moved = current.library() != config.library();
             *current = config;
