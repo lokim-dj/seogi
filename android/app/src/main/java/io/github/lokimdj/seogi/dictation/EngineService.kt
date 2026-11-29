@@ -263,10 +263,16 @@ class RemoteEngine internal constructor(
         val pid = try {
             context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
                 ?.firstOrNull { it.processName == name }?.pid
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "could not look up the engine's process", e)
             null
         }
-        if (pid != null && pid != Process.myPid()) Process.killProcess(pid)
+        if (pid == null || pid == Process.myPid()) {
+            // The stuck call then stays until Android ends the engine itself; the next sentences may fail meanwhile.
+            Log.w(TAG, "the engine's process was not found: it is left running")
+            return
+        }
+        Process.killProcess(pid)
     }
 
     override fun close() {
