@@ -1,19 +1,55 @@
-// A new version, offered in the band: found quietly when the app starts and
-// every few hours, downloaded when the user presses the key, and put in place
-// with a restart only once the backend agrees that nothing is being recorded
-// or written up. The backend then refuses new recordings (the shortcut, the
-// banner, the screens) until the app goes.
+// A new version, offered in the band on the home: what it says and the key
+// that downloads it. The looking and the waiting to put it in place live in
+// `../lib/update` and are kept going by the window (`useUpdates`), so a
+// recording that takes the home away does not stop them.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { useStore } from "zustand";
+import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { commands } from "@/bindings";
 import { NS } from "../i18n";
 import { useSeogi } from "../store";
+import { LOOK_EVERY_MS, makeUpdates } from "../lib/update";
 
-const LOOK_EVERY_MS = 6 * 60 * 60 * 1000;
-const ASK_AGAIN_MS = 30 * 1000;
+const updates = makeUpdates({
+  check,
+  agree: () => commands.seogiBeginRestartForUpdate(),
+  cancel: () => commands.seogiCancelRestartForUpdate(),
+  relaunch,
+  setTimer: (run, ms) => window.setTimeout(run, ms),
+  clearTimer: (id) => window.clearTimeout(id),
+});
+
+/** What decides whether the app may restart, as far as the screens know. */
+function workKey(state: {
+  recording: unknown;
+  meetings: { id: string; status: string }[];
+}): string {
+  const statuses = state.meetings.map((m) => `${m.id}:${m.status}`).join(",");
+  return `${state.recording !== null}|${statuses}`;
+}
+
+/** Keeps the new version looked for and, once downloaded, put in place as
+ *  soon as the backend agrees. For the window, which stays while the
+ *  screens change. */
+export function useUpdates() {
+  useEffect(() => {
+    updates.start();
+    const timer = window.setInterval(() => void updates.look(), LOOK_EVERY_MS);
+    // A recording started or ended, or a meeting moved on: the answer may
+    // have changed too. Not the clock or the level meter, which tick.
+    const off = useSeogi.subscribe((now, before) => {
+      if (workKey(now) !== workKey(before)) updates.nudge();
+    });
+    return () => {
+      window.clearInterval(timer);
+      off();
+      updates.stop();
+    };
+  }, []);
+}
 
 /** The first lines of the release notes that say what changed. */
 function changes(body: string | undefined): string {
@@ -35,65 +71,7 @@ export default function UpdateNotice() {
   const { t } = useTranslation(NS);
   const recording = useSeogi((s) => s.recording);
   const meetings = useSeogi((s) => s.meetings);
-  const [update, setUpdate] = useState<Update | null>(null);
-  const [percent, setPercent] = useState(-1);
-  const [downloaded, setDownloaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  // Bumped to ask the backend again even when nothing on screen changed.
-  const [askAgain, setAskAgain] = useState(0);
-  const installing = useRef(false);
-  const applying = useRef(false);
-
-  useEffect(() => {
-    let stop = false;
-    const look = async () => {
-      if (installing.current) return;
-      try {
-        const found = await check();
-        if (!stop) setUpdate(found);
-      } catch {
-        // No connection, or no release yet: looked at again later.
-      }
-    };
-    void look();
-    const timer = window.setInterval(() => void look(), LOOK_EVERY_MS);
-    return () => {
-      stop = true;
-      window.clearInterval(timer);
-    };
-  }, []);
-
-  // Once downloaded, asks the backend whether it may restart now; asked
-  // again whenever a recording or a meeting's state changes, and every half
-  // minute in case the answer changed without the screen hearing of it.
-  useEffect(() => {
-    if (!update || !downloaded || applying.current) return;
-    applying.current = true;
-    void (async () => {
-      let agreed = false;
-      try {
-        agreed = await commands.seogiBeginRestartForUpdate();
-      } catch {
-        agreed = false;
-      }
-      if (!agreed) {
-        applying.current = false;
-        window.setTimeout(() => setAskAgain((n) => n + 1), ASK_AGAIN_MS);
-        return;
-      }
-      try {
-        await update.install();
-        await relaunch();
-      } catch {
-        await commands.seogiCancelRestartForUpdate().catch(() => undefined);
-        installing.current = false;
-        applying.current = false;
-        setDownloaded(false);
-        setPercent(-1);
-        setFailed(true);
-      }
-    })();
-  }, [update, downloaded, recording, meetings, askAgain]);
+  const { update, percent, downloaded, failed } = useStore(updates.store);
 
   if (!update) return null;
 
@@ -103,30 +81,6 @@ export default function UpdateNotice() {
       (meeting) =>
         meeting.status === "recording" || meeting.status === "working",
     );
-
-  const download = async () => {
-    if (installing.current) return;
-    installing.current = true;
-    setFailed(false);
-    setPercent(0);
-    let total = 0;
-    let received = 0;
-    try {
-      await update.download((event) => {
-        if (event.event === "Started") total = event.data.contentLength ?? 0;
-        if (event.event === "Progress") {
-          received += event.data.chunkLength;
-          if (total > 0) setPercent(Math.round((received / total) * 100));
-        }
-      });
-      setPercent(100);
-      setDownloaded(true);
-    } catch {
-      installing.current = false;
-      setPercent(-1);
-      setFailed(true);
-    }
-  };
 
   const about = changes(update.body);
   return (
@@ -146,7 +100,7 @@ export default function UpdateNotice() {
         <button
           type="button"
           disabled={percent >= 0}
-          onClick={() => void download()}
+          onClick={() => void updates.download()}
           className="btn solid !h-[26px]"
         >
           {downloaded
