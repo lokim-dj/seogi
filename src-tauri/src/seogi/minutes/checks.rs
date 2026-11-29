@@ -717,7 +717,7 @@ mod tests {
         let transcript = transcript();
         let index = Index::new(&transcript);
         let template = built_in().remove(1);
-        let windows = windows(&transcript, &[], &[], Some(16_000));
+        let windows = windows(&transcript, &[], &[], Some(16_000), &[]);
         let text: Vec<&str> = windows[0].iter().map(|l| l.text.as_str()).collect();
         assert_eq!(text[3], AFTER_THE_END);
         let item = check_item(
@@ -915,6 +915,7 @@ mod tests {
         };
         let input = Input {
             transcript: &transcript,
+            gaps: &[],
             templates: &templates,
             template_id: Some("consult"),
             marks_ms: &[],

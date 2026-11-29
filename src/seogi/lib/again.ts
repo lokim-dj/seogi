@@ -73,3 +73,21 @@ export function againNote(
   const onItsWay = !meeting.error && meeting.status !== "failed";
   return onItsWay ? said.note : "";
 }
+
+/** Where minutes asked to be written again stand, while the old ones stay
+ *  on the screen until the new ones are saved (#177, #210): waiting their
+ *  turn, being written, failed and to be tried again later, or failed and
+ *  given up on. "" when no rewrite is pending, or there are no old minutes
+ *  (the "no minutes" lines say it then). */
+export function rewriteState(
+  meeting: Pick<Meeting, "status" | "error" | "retry_at_ms" | "minutes"> &
+    Partial<Pick<Meeting, "rewrite_minutes">>,
+): "" | "waiting" | "writing" | "retrying" | "failed" {
+  if (!meeting.rewrite_minutes || (meeting.minutes?.length ?? 0) === 0)
+    return "";
+  if (meeting.status === "working") return "writing";
+  if (meeting.status === "failed") return "failed";
+  if (meeting.error)
+    return (meeting.retry_at_ms ?? 0) > 0 ? "retrying" : "failed";
+  return "waiting";
+}

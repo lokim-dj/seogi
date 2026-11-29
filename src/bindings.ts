@@ -1208,6 +1208,27 @@ async seogiSetConfig(before: Config, after: Config) : Promise<Result<null, strin
 }
 },
 /**
+ * Changes the record or mark shortcut: the key is registered with the
+ * system at once and saved only if it works. An error is a code:
+ * `shortcut_refused`, `shortcut_taken:<record|mark|dictation>`, or a reason.
+ */
+async seogiSetShortcut(kind: ShortcutKind, keys: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_set_shortcut", { kind, keys }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The meeting shortcuts whose saved key does not work: the system would
+ * not take it when the app started (another program holds it, or it is not
+ * a key), so the settings can say so.
+ */
+async seogiShortcutsNotWorking() : Promise<ShortcutKind[]> {
+    return await TAURI_INVOKE("seogi_shortcuts_not_working");
+},
+/**
  * Starts watching a folder for new recordings, making it if need be.
  */
 async seogiWatchFolder(path: string) : Promise<Result<null, string>> {
@@ -2505,9 +2526,11 @@ muted_events: string[];
 minutes_beside_source: boolean; 
 /**
  * With Google connected, put the meetings recorded or brought in on
- * this computer in the shared Drive folder too, once their minutes are
- * ready ("이 컴퓨터에서 녹음한 회의도 올리기"). A phone's meetings always
- * get their minutes there.
+ * this computer (imported files and watched folders too) in the shared
+ * Drive folder, once their minutes are ready ("이 컴퓨터의 회의도
+ * 올리기 (녹음·가져온 파일)"). A phone's meetings always get their
+ * minutes there. Off for a new install (ADR 0002, decision 3); a file
+ * saved before this setting existed was on and stays on.
  */
 drive_upload_own: boolean; 
 /**
@@ -3034,6 +3057,8 @@ stage?: string; percent?: number;
  * `summary_cut_off`, `summary_login`, `summary_key`, `summary_credit`,
  * `summary_rate_limit`, `summary_offline`, `summary_unavailable`,
  * `no_speech`, `too_short`.
+ * Minutes that failed keep theirs; with `retry_at_ms` 0 nothing
+ * tries them again.
  */
 error?: string; 
 /**
@@ -3106,6 +3131,13 @@ capture_note?: string; transcript?: Transcript | null; stats?: Stats | null;
  */
 minutes?: Minutes[]; 
 /**
+ * The user asked for the minutes to be written again. The ones there
+ * are stay, on the screen and on disk, until the new ones are written
+ * (#157). Not written while unset, so a record that asks for nothing
+ * reads as it always did.
+ */
+rewrite_minutes?: boolean; 
+/**
  * How long writing the minutes took, and the whole of the processing.
  */
 minutes_ms?: number; total_ms?: number; 
@@ -3168,7 +3200,12 @@ to_check: number;
 /**
  * Tasks ticked off.
  */
-done: number; speakers: number; folder: string }
+done: number; speakers: number; folder: string;
+/**
+ * When it is next tried again after a failure; 0 when it is not
+ * waiting. Transcribed with an error and 0: the minutes stopped.
+ */
+retry_at_ms?: number }
 /**
  * A microphone the system offers.
  */
@@ -3601,7 +3638,11 @@ diarizer_ready: boolean;
  * ffmpeg is installed. Needed only for file kinds the built-in decoder
  * cannot read (3gp, amr, wma).
  */
-ffmpeg: boolean; ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli: boolean; 
+ffmpeg: boolean; 
+/**
+ * Ollama answers, whether or not it has any model yet.
+ */
+ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli: boolean; 
 /**
  * The model that writes minutes, and whether it can be reached.
  */
@@ -3846,6 +3887,18 @@ export type ShortcutActivation =
  */
 "hold_or_toggle"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+/**
+ * Which of the two meeting shortcuts.
+ */
+export type ShortcutKind = 
+/**
+ * Starts and ends a recording.
+ */
+"record" | 
+/**
+ * Marks a moment as important.
+ */
+"mark"
 /**
  * Which side made a change.
  */

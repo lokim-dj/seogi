@@ -20,7 +20,10 @@
 //!
 //! What was uploaded, and where, is kept in `drive-uploads.json` in the
 //! app's data folder, so nothing goes up twice and an upload resumes after
-//! a restart.
+//! a restart. It is kept per Google account (ADR 0002, decision 1): each
+//! account's Drive is a different place. An account connected here for the
+//! first time gets the meetings made from then on; older ones go up only
+//! with "지난 회의 올리기".
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -135,21 +138,118 @@ impl Up {
     }
 }
 
+/// What is known about one Google account's Drive.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Saved {
+struct Record {
     #[serde(default)]
     meetings: BTreeMap<String, Up>,
     /// The user has been told that recordings wait for room.
     #[serde(default)]
     low_space_said: bool,
+    /// When the account was first connected here (milliseconds since
+    /// 1970): meetings made before then go up only when asked. 0 for an
+    /// account that had a record before accounts were told apart, so
+    /// nothing changes for it.
+    #[serde(default)]
+    connected_at_ms: i64,
+}
+
+/// `drive-uploads.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Saved {
+    /// By the account's address. Under `""`: the account signed in now,
+    /// while Drive has not said whose it is; it joins that account's record
+    /// once the address is known.
+    #[serde(default)]
+    accounts: BTreeMap<String, Record>,
+    /// A record from before accounts were told apart, read when no account
+    /// was signed in: whose Drive it is is not known yet. Each meeting is
+    /// given to the next account whose Drive has its folder (see
+    /// [`Uploads::claim_old_record`]). Written back where it was read from.
+    #[serde(
+        default,
+        rename = "meetings",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    unclaimed: BTreeMap<String, Up>,
+    #[serde(
+        default,
+        rename = "low_space_said",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    unclaimed_low_space_said: bool,
 }
 
 impl Saved {
-    fn load(data_dir: &Path) -> Self {
-        std::fs::read_to_string(data_dir.join(STATE_NAME))
+    /// Reads the file. The account signed in when the app starts (`account`,
+    /// `""` when its address is not known yet) was signed in before this
+    /// version too, so with no record yet it gets one that takes every
+    /// meeting, as before; a record from before accounts were told apart
+    /// is its own: that sign-in is the one it was written for, since
+    /// signing in with another account replaces it.
+    fn load(data_dir: &Path, account: Option<&str>) -> Self {
+        let mut saved: Self = std::fs::read_to_string(data_dir.join(STATE_NAME))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(account) = account {
+            if !saved.accounts.contains_key(account) {
+                saved.accounts.insert(
+                    account.to_string(),
+                    Record {
+                        meetings: std::mem::take(&mut saved.unclaimed),
+                        low_space_said: saved.unclaimed_low_space_said,
+                        connected_at_ms: 0,
+                    },
+                );
+                saved.unclaimed_low_space_said = false;
+                if let Err(e) = saved.save(data_dir) {
+                    warn!("Could not save what was put in Drive: {e:#}");
+                }
+            }
+        }
+        saved
+    }
+
+    /// Joins the record kept under `""` (changes made before Drive said
+    /// whose account it is) to `account`'s. Returns whether anything moved.
+    fn settle(&mut self, account: &str) -> bool {
+        if account.is_empty() {
+            return false;
+        }
+        let Some(pending) = self.accounts.remove("") else {
+            return false;
+        };
+        let Some(record) = self.accounts.get_mut(account) else {
+            self.accounts.insert(account.to_string(), pending);
+            return true;
+        };
+        record.low_space_said |= pending.low_space_said;
+        for (id, up) in pending.meetings {
+            match record.meetings.get_mut(&id) {
+                None => {
+                    record.meetings.insert(id, up);
+                }
+                Some(known) => {
+                    known.asks += up.asks;
+                    for file in up.phone_files {
+                        if !known.phone_files.contains(&file) {
+                            known.phone_files.push(file);
+                        }
+                    }
+                    if up.excluded {
+                        known.excluded = true;
+                        known.to_trash = true;
+                        known.wanted = false;
+                    } else if up.wanted {
+                        known.excluded = false;
+                        known.to_trash = false;
+                        known.wanted = true;
+                    }
+                }
+            }
+        }
+        true
     }
 
     fn save(&self, data_dir: &Path) -> Result<()> {
@@ -324,6 +424,22 @@ impl Remote for Live<'_> {
     }
 }
 
+/// The address of the account signed in now, also while its sign-in needs
+/// renewing; `""` while Drive has not said whose it is; `None` when no one
+/// is signed in.
+fn account_of(google: &Google) -> Option<String> {
+    match google.standing() {
+        Standing::Connected { account } | Standing::Lost { account } => Some(account),
+        Standing::NotConnected => None,
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -409,10 +525,11 @@ pub struct Uploads {
 
 impl Uploads {
     pub fn new(data_dir: &Path, google: Arc<Google>) -> Self {
+        let saved = Saved::load(data_dir, account_of(&google).as_deref());
         Self {
             google,
             data_dir: data_dir.to_path_buf(),
-            saved: Mutex::new(Saved::load(data_dir)),
+            saved: Mutex::new(saved),
             uploading: AtomicBool::new(false),
             trouble: Mutex::new(String::new()),
             wake: (Mutex::new(false), Condvar::new()),
@@ -423,16 +540,80 @@ impl Uploads {
         matches!(self.google.standing(), Standing::Connected { .. })
     }
 
-    fn change(&self, change: impl FnOnce(&mut Saved)) {
+    /// The record kept for the account signed in now, with what was kept
+    /// before Drive said whose it is joined to it.
+    fn settled(&self) -> (Option<String>, MutexGuard<'_, Saved>) {
+        let account = account_of(&self.google);
         let mut saved = lock(&self.saved);
-        change(&mut saved);
+        if account
+            .as_deref()
+            .is_some_and(|account| saved.settle(account))
+        {
+            if let Err(e) = saved.save(&self.data_dir) {
+                warn!("Could not save what was put in Drive: {e:#}");
+            }
+        }
+        (account, saved)
+    }
+
+    /// Reads the record of the account signed in now; an empty one while no
+    /// one is signed in.
+    fn read<R>(&self, read: impl FnOnce(&Record) -> R) -> R {
+        let (account, saved) = self.settled();
+        match account.and_then(|account| saved.accounts.get(&account)) {
+            Some(record) => read(record),
+            None => read(&Record::default()),
+        }
+    }
+
+    /// Changes the record of the account signed in now. With no one signed
+    /// in there is no Drive to keep a record for, and nothing is changed.
+    fn change(&self, change: impl FnOnce(&mut Record)) {
+        let (Some(account), mut saved) = self.settled() else {
+            return;
+        };
+        // Every sign-in gets its record when the app starts or when it is
+        // made (`note_new_connection`); this is only a fallback.
+        change(saved.accounts.entry(account).or_default());
+        if let Err(e) = saved.save(&self.data_dir) {
+            warn!("Could not save what was put in Drive: {e:#}");
+        }
+    }
+
+    /// Google was just connected in the browser: an account never connected
+    /// here before gets the meetings made from now on.
+    pub fn note_new_connection(&self) {
+        self.note_new_connection_at(now_ms());
+    }
+
+    fn note_new_connection_at(&self, at_ms: i64) {
+        let Some(account) = account_of(&self.google) else {
+            return;
+        };
+        let mut saved = lock(&self.saved);
+        // What was kept for an earlier sign-in whose address never came is
+        // not this one's.
+        saved.accounts.remove("");
+        if saved.accounts.contains_key(&account) {
+            return;
+        }
+        saved.accounts.insert(
+            account,
+            Record {
+                connected_at_ms: at_ms,
+                ..Record::default()
+            },
+        );
         if let Err(e) = saved.save(&self.data_dir) {
             warn!("Could not save what was put in Drive: {e:#}");
         }
     }
 
     pub fn status(&self) -> DriveStatus {
-        let saved = lock(&self.saved);
+        self.read(|saved| self.status_of(saved))
+    }
+
+    fn status_of(&self, saved: &Record) -> DriveStatus {
         let ids = |keep: &dyn Fn(&Up) -> bool| -> Vec<String> {
             saved
                 .meetings
@@ -457,18 +638,16 @@ impl Uploads {
 
     /// Whether the user took this meeting out of Drive.
     pub fn is_excluded(&self, id: &str) -> bool {
-        lock(&self.saved)
-            .meetings
-            .get(id)
-            .is_some_and(|up| up.excluded)
+        self.read(|saved| saved.meetings.get(id).is_some_and(|up| up.excluded))
     }
 
     /// Whether a meeting is in Drive (or on its way there).
     pub fn in_drive(&self, id: &str) -> bool {
-        lock(&self.saved)
-            .meetings
-            .get(id)
-            .is_some_and(|up| !up.excluded && (up.uploaded() || up.wanted || !up.folder.is_empty()))
+        self.read(|saved| {
+            saved.meetings.get(id).is_some_and(|up| {
+                !up.excluded && (up.uploaded() || up.wanted || !up.folder.is_empty())
+            })
+        })
     }
 
     /// Has a meeting put in Drive (again, when it changed) at the next turn,
@@ -485,6 +664,29 @@ impl Uploads {
         });
         if wanted {
             self.wake_up();
+        }
+    }
+
+    /// The sign-in was forgotten: what was kept for it while its address
+    /// was not known has no account to go to.
+    pub fn note_disconnected(&self) {
+        let mut saved = lock(&self.saved);
+        if saved.accounts.remove("").is_some() {
+            if let Err(e) = saved.save(&self.data_dir) {
+                warn!("Could not save what was put in Drive: {e:#}");
+            }
+        }
+    }
+
+    /// [`Self::want`] for a meeting of this computer whose minutes are
+    /// ready: only when it was made (`made_at_ms`) after the account was
+    /// connected here, or the account already holds it. Older meetings go
+    /// up with "지난 회의 올리기".
+    pub fn want_if_new(&self, id: &str, made_at_ms: i64) {
+        let new = self
+            .read(|saved| saved.meetings.contains_key(id) || made_at_ms >= saved.connected_at_ms);
+        if new {
+            self.want(id);
         }
     }
 
@@ -611,14 +813,13 @@ impl Uploads {
         if !self.connected() {
             return;
         }
-        let busy = {
-            let saved = lock(&self.saved);
-            // A meeting in Drive may have changes from the phone to read.
+        // A meeting in Drive may have changes from the phone to read.
+        let busy = self.read(|saved| {
             saved
                 .meetings
                 .values()
                 .any(|up| up.wanted || up.to_trash || (up.uploaded() && !up.excluded))
-        };
+        }) || !lock(&self.saved).unclaimed.is_empty();
         if !busy || self.uploading.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -649,12 +850,15 @@ impl Uploads {
 
     fn run_once(&self, remote: &dyn Remote, library: &dyn Library) -> Result<()> {
         let root = remote.root()?;
-        let to_trash: Vec<String> = lock(&self.saved)
-            .meetings
-            .iter()
-            .filter(|(_, up)| up.to_trash)
-            .map(|(id, _)| id.clone())
-            .collect();
+        self.claim_old_record(remote)?;
+        let to_trash: Vec<String> = self.read(|saved| {
+            saved
+                .meetings
+                .iter()
+                .filter(|(_, up)| up.to_trash)
+                .map(|(id, _)| id.clone())
+                .collect()
+        });
         let mut local_trouble = None;
         for id in to_trash {
             match self.trash_folder(remote, &root, &id) {
@@ -682,12 +886,14 @@ impl Uploads {
                 local_trouble = Some(e);
             }
         }
-        let wanted: Vec<String> = lock(&self.saved)
-            .meetings
-            .iter()
-            .filter(|(_, up)| up.wanted && !up.excluded)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let wanted: Vec<String> = self.read(|saved| {
+            saved
+                .meetings
+                .iter()
+                .filter(|(_, up)| up.wanted && !up.excluded)
+                .map(|(id, _)| id.clone())
+                .collect()
+        });
         for id in wanted {
             if !remote.connected() {
                 break;
@@ -709,6 +915,63 @@ impl Uploads {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    /// Gives the meetings of a record from before accounts were told apart,
+    /// read when no one was signed in, to the account signed in now when
+    /// its Drive has their folder (in the trash too: it is still this
+    /// account's), so nothing goes up twice. One its Drive does not have
+    /// (404) belongs to another account: it is let go, not taken as
+    /// removed from Drive. One that cannot be asked about now waits for a
+    /// later turn.
+    fn claim_old_record(&self, remote: &dyn Remote) -> Result<()> {
+        let Some(account) = account_of(&self.google).filter(|a| !a.is_empty()) else {
+            return Ok(());
+        };
+        let entries: Vec<(String, Option<String>)> = lock(&self.saved)
+            .unclaimed
+            .iter()
+            .map(|(id, up)| {
+                let file = Some(up.folder.clone())
+                    .filter(|folder| !folder.is_empty())
+                    .or_else(|| up.phone_files.first().cloned());
+                (id.clone(), file)
+            })
+            .collect();
+        for (id, file) in entries {
+            let ours = match file {
+                // Nothing in Drive ties it to an account.
+                None => false,
+                Some(file) => match remote.info(&file) {
+                    Ok(found) => found.is_some(),
+                    Err(e) if stops_the_turn(&e) => return Err(e),
+                    Err(e) => {
+                        warn!("Could not tell whose Drive meeting {id} was put in yet: {e:#}");
+                        continue;
+                    }
+                },
+            };
+            let mut saved = lock(&self.saved);
+            if let Some(up) = saved.unclaimed.remove(&id) {
+                if ours {
+                    info!("Meeting {id}'s Drive folder is in this account's Drive");
+                    saved
+                        .accounts
+                        .entry(account.clone())
+                        .or_default()
+                        .meetings
+                        .entry(id)
+                        .or_insert(up);
+                }
+            }
+            if saved.unclaimed.is_empty() {
+                saved.unclaimed_low_space_said = false;
+            }
+            if let Err(e) = saved.save(&self.data_dir) {
+                warn!("Could not save what was put in Drive: {e:#}");
+            }
+        }
+        Ok(())
     }
 
     /// Notes that a meeting's Drive folder was put in Drive's trash: the
@@ -736,12 +999,14 @@ impl Uploads {
     /// Meetings whose Drive folder was put in Drive's trash (on the phone,
     /// or by hand) are taken out of Drive: one search for all of them.
     fn notice_trashed_folders(&self, remote: &dyn Remote, root: &str) -> Result<()> {
-        let folders: BTreeMap<String, String> = lock(&self.saved)
-            .meetings
-            .iter()
-            .filter(|(_, up)| !up.excluded && !up.folder.is_empty())
-            .map(|(id, up)| (up.folder.clone(), id.clone()))
-            .collect();
+        let folders: BTreeMap<String, String> = self.read(|saved| {
+            saved
+                .meetings
+                .iter()
+                .filter(|(_, up)| !up.excluded && !up.folder.is_empty())
+                .map(|(id, up)| (up.folder.clone(), id.clone()))
+                .collect()
+        });
         if folders.is_empty() {
             return Ok(());
         }
@@ -757,12 +1022,14 @@ impl Uploads {
     /// last turn (one search for all meetings) and makes the phone's
     /// changes that stand here. A meeting that changed goes up again.
     fn pull_phone_edits(&self, remote: &dyn Remote, library: &dyn Library) -> Result<()> {
-        let folders: BTreeMap<String, String> = lock(&self.saved)
-            .meetings
-            .iter()
-            .filter(|(_, up)| up.uploaded() && !up.excluded && !up.folder.is_empty())
-            .map(|(id, up)| (up.folder.clone(), id.clone()))
-            .collect();
+        let folders: BTreeMap<String, String> = self.read(|saved| {
+            saved
+                .meetings
+                .iter()
+                .filter(|(_, up)| up.uploaded() && !up.excluded && !up.folder.is_empty())
+                .map(|(id, up)| (up.folder.clone(), id.clone()))
+                .collect()
+        });
         if folders.is_empty() {
             return Ok(());
         }
@@ -838,11 +1105,7 @@ impl Uploads {
     }
 
     fn up(&self, id: &str) -> Up {
-        lock(&self.saved)
-            .meetings
-            .get(id)
-            .cloned()
-            .unwrap_or_default()
+        self.read(|saved| saved.meetings.get(id).cloned().unwrap_or_default())
     }
 
     fn put_up(&self, id: &str, change: impl FnOnce(&mut Up)) {
@@ -1239,7 +1502,14 @@ impl Uploads {
         meetings: impl Iterator<Item = &'a (Meeting, PathBuf)>,
         settings: Settings,
     ) -> (Vec<String>, Backlog) {
-        let saved = lock(&self.saved);
+        self.read(|saved| Self::backlog_in(saved, meetings, settings))
+    }
+
+    fn backlog_in<'a>(
+        saved: &Record,
+        meetings: impl Iterator<Item = &'a (Meeting, PathBuf)>,
+        settings: Settings,
+    ) -> (Vec<String>, Backlog) {
         let mut ids = Vec::new();
         let mut backlog = Backlog::default();
         for (meeting, folder) in meetings {
@@ -1400,6 +1670,8 @@ mod tests {
         next: Mutex<u32>,
         /// Drive's version of each file: it goes up with every change.
         versions: Mutex<HashMap<String, u64>>,
+        /// Asked about, these answer with this HTTP status.
+        broken: Mutex<HashMap<String, u16>>,
     }
 
     impl FakeDrive {
@@ -1450,6 +1722,10 @@ mod tests {
             Ok("ROOT".into())
         }
         fn info(&self, id: &str) -> Result<Option<FileInfo>> {
+            self.note("info");
+            if let Some(status) = lock(&self.broken).get(id) {
+                return Err(google::HttpStatus(*status).into());
+            }
             Ok(lock(&self.files).get(id).cloned())
         }
         fn find_meeting_folder(&self, root: &str, meeting_id: &str) -> Result<Option<String>> {
@@ -1676,7 +1952,216 @@ mod tests {
     }
 
     fn uploads(dir: &Path) -> Uploads {
-        Uploads::new(dir, Arc::new(Google::new(dir)))
+        signed_in(dir, "a@example.com").0
+    }
+
+    /// Uploads with Google signed in as `account`, and that Google.
+    fn signed_in(dir: &Path, account: &str) -> (Uploads, Arc<Google>) {
+        let google = Arc::new(Google::new(dir));
+        google.sign_in_for_test(account);
+        (Uploads::new(dir, google.clone()), google)
+    }
+
+    #[test]
+    fn each_account_keeps_its_own_record_of_what_went_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let (uploads, google) = signed_in(&dir.path().join("data"), "a@example.com");
+        let library = FakeLibrary::new();
+        let (m, folder) = meeting(dir.path(), "m1", Origin::Recorded, b"RIFF-a");
+        lock(&library.meetings).insert("m1".into(), (m, folder));
+        let first = FakeDrive::default();
+        uploads.want("m1");
+        uploads.run_once(&first, &library).unwrap();
+        let first_folder = uploads.up("m1").folder;
+        assert!(uploads.in_drive("m1"));
+
+        // Another account: its Drive never got the meeting, so it is not
+        // in Drive there and "지난 회의 올리기" offers it.
+        google.sign_in_for_test("b@example.com");
+        assert!(!uploads.in_drive("m1"));
+        assert!(uploads.status().uploaded.is_empty());
+        let meetings: Vec<(Meeting, PathBuf)> = lock(&library.meetings).values().cloned().collect();
+        let (ids, _) = uploads.backlog_of(meetings.iter(), library.settings);
+        assert_eq!(ids, vec!["m1".to_string()]);
+
+        // It goes up there into a folder of its own; the first account's
+        // folder, which this Drive does not know (404), is not asked about
+        // and not taken as gone.
+        let second = FakeDrive::default();
+        uploads.want("m1");
+        uploads.run_once(&second, &library).unwrap();
+        assert_eq!(second.called("info"), 0);
+        assert_eq!(second.in_folder("ROOT"), vec!["2026-11-27 1000 회의 m1"]);
+
+        // Back to the first account: what it had is still there, and
+        // nothing goes up twice.
+        google.sign_in_for_test("a@example.com");
+        assert!(uploads.in_drive("m1"));
+        assert_eq!(uploads.up("m1").folder, first_folder);
+        assert!(!uploads.up("m1").excluded);
+        let creates = first.called("create");
+        uploads.want("m1");
+        uploads.run_once(&first, &library).unwrap();
+        assert_eq!(first.called("create"), creates);
+        assert_eq!(first.called("mkdir"), 1);
+    }
+
+    #[test]
+    fn a_new_account_takes_only_meetings_made_after_it_was_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let google = Arc::new(Google::new(&data));
+        let uploads = Uploads::new(&data, google.clone());
+        google.sign_in_for_test("a@example.com");
+        uploads.note_new_connection_at(1_000);
+        uploads.want_if_new("old", 999);
+        uploads.want_if_new("new", 1_000);
+        assert!(!uploads.in_drive("old"));
+        assert!(uploads.in_drive("new"));
+
+        // A meeting the account already holds goes up again when it
+        // changes, however old.
+        uploads.want("old");
+        uploads.want_if_new("old", 0);
+        assert!(uploads.in_drive("old"));
+
+        // Coming back to an account keeps the moment it was first connected.
+        google.sign_in_for_test("b@example.com");
+        uploads.note_new_connection_at(5_000);
+        google.sign_in_for_test("a@example.com");
+        uploads.note_new_connection_at(9_000);
+        uploads.want_if_new("between", 2_000);
+        assert!(uploads.in_drive("between"));
+    }
+
+    #[test]
+    fn an_account_signed_in_when_the_app_starts_takes_every_meeting() {
+        // Signed in before this version, with nothing put in Drive yet: no
+        // file, or one with no meetings. A meeting queued across the update
+        // still goes up as it would have.
+        for file in [None, Some(json!({"meetings": {}, "low_space_said": false}))] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("data");
+            if let Some(file) = file {
+                std::fs::create_dir_all(&data).unwrap();
+                std::fs::write(data.join(STATE_NAME), file.to_string()).unwrap();
+            }
+            let (uploads, _) = signed_in(&data, "a@example.com");
+            uploads.want_if_new("old", 1);
+            assert!(uploads.in_drive("old"));
+        }
+    }
+
+    #[test]
+    fn changes_before_drive_says_whose_account_it_is_are_kept_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let google = Arc::new(Google::new(&data));
+        let uploads = Uploads::new(&data, google.clone());
+        // Connected, but Drive did not say whose account it is yet.
+        google.sign_in_for_test("");
+        uploads.note_new_connection_at(1_000);
+        uploads.want("m1");
+        uploads.note_phone_files("p1", &["AUDIO".to_string()]);
+        uploads.want_if_new("old", 999);
+        google.sign_in_for_test("a@example.com");
+        assert!(uploads.in_drive("m1"));
+        assert_eq!(uploads.up("p1").phone_files, vec!["AUDIO".to_string()]);
+        assert!(!uploads.in_drive("old"));
+        // The moment of connecting is the one kept, not when the address came.
+        uploads.want_if_new("new", 1_000);
+        assert!(uploads.in_drive("new"));
+    }
+
+    #[test]
+    fn an_old_record_goes_to_the_next_account_whose_drive_has_its_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let up = |folder: &str| {
+            json!({"folder": folder, "files": {
+                MEETING_JSON: {"id": format!("J{folder}"), "sha256": "s"}
+            }})
+        };
+        let old = json!({"meetings": {
+            "m1": up("F1"), "m2": up("F2"), "m3": up("F3")
+        }});
+        std::fs::write(data.join(STATE_NAME), old.to_string()).unwrap();
+        let google = Arc::new(Google::new(&data));
+        let uploads = Uploads::new(&data, google.clone());
+        google.sign_in_for_test("a@example.com");
+        uploads.note_new_connection_at(1_000);
+
+        let drive = FakeDrive::default();
+        drive.put_file("F1", "2026-11-27 1000 회의 m1", "ROOT", b"");
+        // F2 is not in this account's Drive (404); F3 cannot be asked about now.
+        lock(&drive.broken).insert("F3".into(), 403);
+        uploads.run_once(&drive, &FakeLibrary::new()).ok();
+
+        // Its folder is in this Drive: the record is this account's, and
+        // nothing is sent twice.
+        assert!(uploads.in_drive("m1"));
+        assert_eq!(uploads.up("m1").files[MEETING_JSON].id, "JF1");
+        // Not in this Drive: not this account's, and not taken as removed.
+        assert!(!uploads.in_drive("m2"));
+        assert!(!uploads.is_excluded("m2"));
+        // Not known yet: asked again at a later turn.
+        assert!(!uploads.in_drive("m3"));
+        lock(&drive.broken).clear();
+        drive.put_file("F3", "2026-11-27 1000 회의 m3", "ROOT", b"");
+        uploads.run_once(&drive, &FakeLibrary::new()).ok();
+        assert!(uploads.in_drive("m3"));
+        // Once every entry is settled, nothing is left unclaimed.
+        let text = std::fs::read_to_string(data.join(STATE_NAME)).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(file.get("meetings").is_none());
+    }
+
+    /// A record written before accounts were told apart.
+    fn old_record(data: &Path) {
+        std::fs::create_dir_all(data).unwrap();
+        let old = json!({
+            "meetings": {"m1": {"folder": "F1", "files": {
+                MEETING_JSON: {"id": "J1", "sha256": "s"}
+            }}},
+            "low_space_said": false
+        });
+        std::fs::write(data.join(STATE_NAME), old.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_record_from_before_accounts_is_the_signed_in_accounts() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        old_record(&data);
+        let (uploads, google) = signed_in(&data, "a@example.com");
+        assert!(uploads.in_drive("m1"));
+        // Nothing changes for someone who already uses it: any meeting goes
+        // up when its minutes are ready, as before.
+        uploads.want_if_new("old", 0);
+        assert!(uploads.in_drive("old"));
+        google.sign_in_for_test("b@example.com");
+        assert!(!uploads.in_drive("m1"));
+        // Read again, it is still the first account's.
+        let (again, _) = signed_in(&data, "a@example.com");
+        assert!(again.in_drive("m1"));
+    }
+
+    #[test]
+    fn a_record_from_before_accounts_with_no_one_signed_in_is_kept_for_no_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        old_record(&data);
+        let google = Arc::new(Google::new(&data));
+        let uploads = Uploads::new(&data, google.clone());
+        // Whoever connects next may not be the account that holds it.
+        google.sign_in_for_test("b@example.com");
+        uploads.note_new_connection_at(1_000);
+        assert!(!uploads.in_drive("m1"));
+        uploads.want_if_new("m2", 2_000);
+        // ...and it is not lost from the file.
+        let text = std::fs::read_to_string(data.join(STATE_NAME)).unwrap();
+        assert!(text.contains("F1"));
     }
 
     #[test]

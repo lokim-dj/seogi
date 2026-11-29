@@ -119,9 +119,12 @@ pub struct Config {
     /// files, so it is where the minutes are looked for on the phone.
     pub minutes_beside_source: bool,
     /// With Google connected, put the meetings recorded or brought in on
-    /// this computer in the shared Drive folder too, once their minutes are
-    /// ready ("이 컴퓨터에서 녹음한 회의도 올리기"). A phone's meetings always
-    /// get their minutes there.
+    /// this computer (imported files and watched folders too) in the shared
+    /// Drive folder, once their minutes are ready ("이 컴퓨터의 회의도
+    /// 올리기 (녹음·가져온 파일)"). A phone's meetings always get their
+    /// minutes there. Off for a new install (ADR 0002, decision 3); a file
+    /// saved before this setting existed was on and stays on.
+    #[serde(default = "yes")]
     pub drive_upload_own: bool,
     /// And their recordings with them ("녹음 파일도 올리기"); the text goes
     /// either way.
@@ -156,7 +159,7 @@ impl Default for Config {
             mark_shortcut: "Ctrl+Alt+M".to_string(),
             muted_events: Vec::new(),
             minutes_beside_source: true,
-            drive_upload_own: true,
+            drive_upload_own: false,
             drive_upload_audio: true,
             polish: false,
             dictation: DictationConfig::default(),
@@ -193,13 +196,23 @@ impl Config {
         self.dictation = current.dictation.clone();
     }
 
+    /// The two meeting shortcuts as they are saved in `current`. They change
+    /// only through `Secretary::set_shortcut`, which registers a key with
+    /// the system before saving it, so the settings screen sending every
+    /// setting back cannot save a key that was never registered.
+    pub fn keep_shortcuts_of(&mut self, current: &Config) {
+        self.record_shortcut = current.record_shortcut.clone();
+        self.mark_shortcut = current.mark_shortcut.clone();
+    }
+
     /// These settings with what a screen changed put on them: each setting
     /// that differs between `before`, the copy the screen read, and `after`,
     /// what it sends back, is taken from `after`; every other one stays as
     /// it is now. So a screen holding a copy from before another place
     /// changed a setting (an event muted in the banner, a folder watched)
     /// cannot undo that change by saving something else. The dictation
-    /// settings stay as they are either way ([`Config::keep_dictation_of`]).
+    /// settings and the meeting shortcuts stay as they are either way
+    /// ([`Config::keep_dictation_of`], [`Config::keep_shortcuts_of`]).
     pub fn with_changes(&self, before: &Config, after: &Config) -> Result<Config> {
         let mut merged = serde_json::to_value(self)?;
         let before = serde_json::to_value(before)?;
@@ -217,6 +230,7 @@ impl Config {
         }
         let mut config: Config = serde_json::from_value(merged)?;
         config.keep_dictation_of(self);
+        config.keep_shortcuts_of(self);
         Ok(config)
     }
 
@@ -418,6 +432,29 @@ mod tests {
         }
     }
 
+    /// A new install puts only the phone's meetings in Drive (ADR 0002,
+    /// decision 3). A file from before the setting existed was on, today's
+    /// value, and stays on; a file that says either way keeps it.
+    #[test]
+    fn computer_meetings_stay_off_drive_for_a_new_install_only() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!Config::load(dir.path()).drive_upload_own);
+        assert!(!Config::default().drive_upload_own);
+
+        std::fs::write(dir.path().join(FILE_NAME), r#"{"set_up": true}"#).unwrap();
+        assert!(Config::load(dir.path()).drive_upload_own);
+
+        for saved in [false, true] {
+            let text = format!(r#"{{"set_up": true, "drive_upload_own": {saved}}}"#);
+            std::fs::write(dir.path().join(FILE_NAME), text).unwrap();
+            assert_eq!(Config::load(dir.path()).drive_upload_own, saved);
+        }
+
+        // A new install's first save writes the key, so it stays off.
+        Config::default().save(dir.path()).unwrap();
+        assert!(!Config::load(dir.path()).drive_upload_own);
+    }
+
     const QWEN: &str = "handy-computer/Qwen3-ASR-1.7B-gguf/Qwen3-ASR-1.7B-Q8_0.gguf";
     const TURBO: &str =
         "handy-computer/whisper-large-v3-turbo-gguf/whisper-large-v3-turbo-Q8_0.gguf";
@@ -535,10 +572,31 @@ mod tests {
         assert!(!from_screen.remind);
     }
 
+    /// The shortcuts change only through `Secretary::set_shortcut`, which
+    /// registers them first; a screen sending every setting back with an old
+    /// copy must not put back a key that is no longer registered.
+    #[test]
+    fn the_settings_screen_cannot_undo_a_shortcut() {
+        let saved = Config {
+            record_shortcut: "Ctrl+Shift+F9".to_string(),
+            ..Config::default()
+        };
+        let mut from_screen = Config {
+            record_shortcut: "아무 글자".to_string(),
+            mark_shortcut: String::new(),
+            remind: false,
+            ..Config::default()
+        };
+        from_screen.keep_shortcuts_of(&saved);
+        assert_eq!(from_screen.record_shortcut, "Ctrl+Shift+F9");
+        assert_eq!(from_screen.mark_shortcut, saved.mark_shortcut);
+        assert!(!from_screen.remind);
+    }
+
     #[test]
     fn a_config_from_the_screen_keeps_the_events_muted_in_the_banner() {
         // #127: the settings screen read its copy before the banner muted an
-        // event, then saved a new shortcut from that copy.
+        // event, then saved another setting from that copy.
         let read_by_screen = Config::default();
         let mut now = read_by_screen.clone();
         now.muted_events = vec!["weekly-standup".to_string()];
@@ -549,11 +607,17 @@ mod tests {
             since_ms: 1,
         });
         let mut from_screen = read_by_screen.clone();
+        from_screen.remind_minutes_before = read_by_screen.remind_minutes_before + 5;
         from_screen.record_shortcut = "Ctrl+Alt+Q".to_string();
         let saved = now.with_changes(&read_by_screen, &from_screen).unwrap();
         assert_eq!(saved.muted_events, vec!["weekly-standup".to_string()]);
         assert_eq!(saved.watched, now.watched);
-        assert_eq!(saved.record_shortcut, "Ctrl+Alt+Q");
+        assert_eq!(
+            saved.remind_minutes_before,
+            from_screen.remind_minutes_before
+        );
+        // The shortcuts change only through `Secretary::set_shortcut`.
+        assert_eq!(saved.record_shortcut, now.record_shortcut);
         // What the screen changed is saved, even back to what it read.
         let mut unmuted = now.clone();
         unmuted.muted_events.clear();
