@@ -861,9 +861,12 @@ mod tests {
                 .collect();
             Ok(json!({ "lines": lines }))
         };
-        let Answer::Lines(lines) = ask_with(&[10, 11, 12, 13, 14], &send) else {
-            panic!("a cut-off answer should be asked again in halves");
-        };
+        let answer = ask_with(&[10, 11, 12, 13, 14], &send);
+        assert_eq!(
+            answer.missing, None,
+            "a cut-off answer is asked again in halves"
+        );
+        let lines = answer.lines;
         assert_eq!(
             lines.keys().copied().collect::<Vec<_>>(),
             [10, 11, 12, 13, 14]
@@ -871,9 +874,45 @@ mod tests {
         assert_eq!(lines[&12], "줄 1.");
         assert_eq!(*asked.lock().unwrap(), [5, 2, 3, 1, 2]);
 
-        // One line that still does not fit is not split further.
+        // One line that still does not fit is not split further, and the
+        // note says it was cut off, not that the model was out of reach.
         let always = |_: &[usize]| -> anyhow::Result<Value> { anyhow::bail!("{}", llm::CUT_OFF) };
-        assert!(matches!(ask_with(&[3], &always), Answer::Failed));
+        let answer = ask_with(&[3], &always);
+        assert!(answer.lines.is_empty());
+        assert_eq!(answer.missing, Some(Missing::CutOff));
+        assert_eq!(Missing::CutOff.note(), "cut_off");
+    }
+
+    /// Answers every batch of at most two lines, except one holding line 12,
+    /// which fails with `error`; a longer batch is cut off.
+    fn answer_but_twelve(error: &'static str) -> impl Fn(&[usize]) -> anyhow::Result<Value> {
+        move |batch: &[usize]| {
+            if batch.len() > 2 {
+                anyhow::bail!("Response was truncated: {}", llm::CUT_OFF);
+            }
+            if batch.contains(&12) {
+                anyhow::bail!("{error}");
+            }
+            let lines: Vec<Value> = (1..=batch.len())
+                .map(|id| json!({ "id": id, "text": format!("줄 {id}.") }))
+                .collect();
+            Ok(json!({ "lines": lines }))
+        }
+    }
+
+    #[test]
+    fn lines_one_half_gave_are_kept_when_the_other_half_fails() {
+        // The lines that came back were paid for: a failing half does not
+        // throw them away, and the note still says some are missing.
+        let failing = answer_but_twelve("HTTP request failed: connection refused");
+        let answer = ask_with(&[10, 11, 12, 13], &failing);
+        assert_eq!(answer.lines.keys().copied().collect::<Vec<_>>(), [10, 11]);
+        assert_eq!(answer.missing, Some(Missing::Failed));
+
+        let used_up = answer_but_twelve("API request failed with status 429 Too Many Requests");
+        let answer = ask_with(&[10, 11, 12, 13], &used_up);
+        assert_eq!(answer.lines.keys().copied().collect::<Vec<_>>(), [10, 11]);
+        assert_eq!(answer.missing, Some(Missing::Limit));
     }
 
     #[test]

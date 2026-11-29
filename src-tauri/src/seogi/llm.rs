@@ -1217,43 +1217,56 @@ mod tests {
         assert_eq!(crate::llm_client::open_object(&sent), None);
     }
 
-    /// Answers one HTTP request on this computer with `body`, and hands back
-    /// the body of what was asked.
-    fn answer_once(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+    /// Answers HTTP requests on this computer, one connection each, with
+    /// `answers` in turn (a status line such as `200 OK`, and a body), and
+    /// hands back the body of each request.
+    fn answer_each(
+        answers: Vec<(&'static str, &'static str)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let asked = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut got = Vec::new();
-            let mut buf = [0u8; 4096];
-            let body_at = loop {
-                let n = stream.read(&mut buf).unwrap();
-                got.extend_from_slice(&buf[..n]);
-                let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
-                    if n == 0 {
-                        break got.len();
+            let mut bodies = Vec::new();
+            for (status, body) in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                let body_at = loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        if n == 0 {
+                            break got.len();
+                        }
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if n == 0 || got.len() >= end + 4 + length {
+                        break end + 4;
                     }
-                    continue;
                 };
-                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
-                let length = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:"))
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(0);
-                if n == 0 || got.len() >= end + 4 + length {
-                    break end + 4;
-                }
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            String::from_utf8_lossy(&got[body_at.min(got.len())..]).to_string()
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+                bodies.push(String::from_utf8_lossy(&got[body_at.min(got.len())..]).to_string());
+            }
+            bodies
         });
         (url, asked)
+    }
+
+    /// Answers one HTTP request on this computer with `body`, and hands back
+    /// the body of what was asked.
+    fn answer_once(body: &'static str) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        answer_each(vec![("200 OK", body)])
     }
 
     #[test]
@@ -1291,9 +1304,64 @@ mod tests {
             r#"{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"{\"ok\": true}"}]}"#,
         );
         assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
-        let sent: Value = serde_json::from_str(&asked.join().unwrap()).unwrap();
+        let sent: Value = serde_json::from_str(&asked.join().unwrap()[0]).unwrap();
         let room = sent["max_tokens"].as_u64().unwrap();
         assert!(room > u64::from(ANSWER_TOKENS), "max_tokens {room}");
+    }
+
+    #[test]
+    fn a_key_model_with_less_room_is_asked_again_within_its_room() {
+        // A model that may answer with fewer tokens refuses the request
+        // outright; asking again within the room it names gets the answer
+        // instead of failing every try.
+        let schema = json!({ "type": "object" });
+        let request = Request {
+            system: "규칙",
+            user: "글",
+            schema: &schema,
+        };
+        let ok = r#"{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"{\"ok\": true}"}]}"#;
+        let room_of = |asked: std::thread::JoinHandle<Vec<String>>| -> Vec<u64> {
+            asked
+                .join()
+                .unwrap()
+                .iter()
+                .map(|body| {
+                    let sent: Value = serde_json::from_str(body).unwrap();
+                    sent["max_tokens"].as_u64().unwrap()
+                })
+                .collect()
+        };
+
+        let (url, asked) = answer_each(vec![
+            (
+                "400 Bad Request",
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 16000 > 8192, which is the maximum allowed number of output tokens for claude-test"}}"#,
+            ),
+            ("200 OK", ok),
+        ]);
+        assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
+        assert_eq!(room_of(asked), [u64::from(KEY_ANSWER_TOKENS), 8192]);
+
+        // Without a number it can read, it asks within a room every model has.
+        let (url, asked) = answer_each(vec![
+            (
+                "400 Bad Request",
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens is larger than the maximum allowed for this model"}}"#,
+            ),
+            ("200 OK", ok),
+        ]);
+        assert!(anthropic_at(&url, "claude-test", "key".into(), &request).is_ok());
+        assert_eq!(room_of(asked), [u64::from(KEY_ANSWER_TOKENS), 4096]);
+
+        // Another refusal is not asked again.
+        let (url, asked) = answer_each(vec![(
+            "400 Bad Request",
+            r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages: at least one message is required"}}"#,
+        )]);
+        let error = anthropic_at(&url, "claude-test", "key".into(), &request).unwrap_err();
+        assert!(format!("{error:#}").contains("400"), "{error:#}");
+        assert_eq!(room_of(asked).len(), 1);
     }
 
     #[test]
@@ -1345,7 +1413,13 @@ mod tests {
             trouble_code("Claude Code is not installed"),
             "summary_model"
         );
-        assert_eq!(trouble_code(CUT_OFF), "summary_model");
+        // A cut-off answer reached the model: it is told as cut off, not as
+        // a model out of reach.
+        assert_eq!(trouble_code(CUT_OFF), "summary_cut_off");
+        assert_eq!(
+            trouble_code(&format!("Response was truncated: {CUT_OFF} (16000 tokens)")),
+            "summary_cut_off"
+        );
     }
 
     #[test]
