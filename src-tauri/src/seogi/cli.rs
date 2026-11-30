@@ -188,17 +188,51 @@ fn run_inner(app: &AppHandle, args: &CliArgs) -> Result<(), Failure> {
         feedback_rules: super::feedback::EXAMPLE_RULES,
         provider: &provider,
         secrets: &no_secrets,
+        pace: minutes::Pace::default(),
     };
-    let last_tenth = std::sync::Mutex::new(u32::MAX);
-    let progress = |fraction: f32| {
-        let tenth = (fraction * 10.0) as u32;
-        let mut last = last_tenth.lock().unwrap_or_else(|e| e.into_inner());
-        if *last != tenth {
-            *last = tenth;
-            eprintln!("[Minutes] {}%", tenth * 10);
+    let last = std::sync::Mutex::new(minutes::Progress {
+        stage: "",
+        done: 0,
+        of: 0,
+        fraction: 0.0,
+    });
+    let progress = |now: minutes::Progress| {
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        if (last.stage, last.done, last.of) != (now.stage, now.done, now.of) {
+            *last = now;
+            eprintln!(
+                "[Minutes] {} {}/{} ({:.0}%) at {:.0}s",
+                now.stage,
+                now.done,
+                now.of,
+                now.fraction * 100.0,
+                started.elapsed().as_secs_f32()
+            );
         }
     };
-    let output = minutes::write(&input, &progress, &cancelled)
+    // The draft is written first, as in the app, and saved beside the
+    // minutes: `draft.json`, with when it was ready.
+    let show_draft = |draft: minutes::Output| {
+        let entries: usize = draft.minutes.sections.iter().map(|s| s.entries.len()).sum();
+        eprintln!(
+            "draft in {:.1}s: {entries} entries",
+            started.elapsed().as_secs_f64()
+        );
+        let json = serde_json::json!({
+            "minutes": draft.minutes,
+            "elapsed_secs": started.elapsed().as_secs_f64(),
+        });
+        let saved = std::fs::create_dir_all(out_dir).and_then(|()| {
+            std::fs::write(
+                out_dir.join("draft.json"),
+                serde_json::to_string_pretty(&json).unwrap_or_default(),
+            )
+        });
+        if let Err(e) = saved {
+            eprintln!("could not save the draft: {e}");
+        }
+    };
+    let output = minutes::write(&input, &progress, &cancelled, Some(&show_draft))
         .map_err(Failure::Run)?
         .ok_or_else(|| Failure::Run(anyhow!("cancelled")))?;
 

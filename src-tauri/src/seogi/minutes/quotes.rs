@@ -171,10 +171,15 @@ impl<'a> Index<'a> {
 // ---------------------------------------------------------------------------
 
 /// One line of a window as the model reads it.
+#[derive(Debug, Clone)]
 pub(super) struct Line {
     /// When the line starts; `None` for a "중요 표시" marker, which is not a
     /// line of speech and gets no number.
-    ms: Option<u64>,
+    pub(super) ms: Option<u64>,
+    /// When the line ends, and who said it; for a marker, its time and
+    /// no one.
+    pub(super) end_ms: u64,
+    pub(super) speaker: Option<u32>,
     pub(super) text: String,
 }
 
@@ -189,6 +194,7 @@ pub(super) fn windows(
     mark_notes: &[String],
     end_ms: Option<u64>,
     gaps: &[crate::seogi::store::Gap],
+    window_chars: usize,
 ) -> Vec<Vec<Line>> {
     // A mark as the model reads it, with the note written beside it if any.
     let mut marks: Vec<(u64, String)> = marks_ms
@@ -233,6 +239,8 @@ pub(super) fn windows(
             ended = true;
             lines.push(Line {
                 ms: None,
+                end_ms: paragraph.start_ms,
+                speaker: None,
                 text: AFTER_THE_END.to_string(),
             });
         }
@@ -240,12 +248,19 @@ pub(super) fn windows(
             .peek()
             .is_some_and(|(mark, _)| *mark <= paragraph.start_ms)
         {
-            if let Some((_, text)) = marks.next() {
-                lines.push(Line { ms: None, text });
+            if let Some((at, text)) = marks.next() {
+                lines.push(Line {
+                    ms: None,
+                    end_ms: at,
+                    speaker: None,
+                    text,
+                });
             }
         }
         lines.push(Line {
             ms: Some(paragraph.start_ms),
+            end_ms: paragraph.end_ms,
+            speaker: Some(paragraph.speaker),
             text: format!(
                 "[{}] {}: {}",
                 clock(paragraph.start_ms),
@@ -254,8 +269,13 @@ pub(super) fn windows(
             ),
         });
     }
-    for (_, text) in marks {
-        lines.push(Line { ms: None, text });
+    for (at, text) in marks {
+        lines.push(Line {
+            ms: None,
+            end_ms: at,
+            speaker: None,
+            text,
+        });
     }
 
     let mut windows: Vec<Vec<Line>> = Vec::new();
@@ -264,20 +284,12 @@ pub(super) fn windows(
         let mut end = start;
         let mut chars = 0;
         while end < lines.len()
-            && (end == start || chars + lines[end].text.chars().count() <= WINDOW_CHARS)
+            && (end == start || chars + lines[end].text.chars().count() <= window_chars)
         {
             chars += lines[end].text.chars().count() + 1;
             end += 1;
         }
-        windows.push(
-            lines[start..end]
-                .iter()
-                .map(|line| Line {
-                    ms: line.ms,
-                    text: line.text.clone(),
-                })
-                .collect(),
-        );
+        windows.push(lines[start..end].iter().map(Line::clone).collect());
         if end >= lines.len() {
             break;
         }
@@ -341,7 +353,7 @@ mod tests {
                 &"자재와 일정에 대해서 계속 이야기를 이어 갑니다. ".repeat(6),
             ));
         }
-        let windows = windows(&transcript, &[12_000], &[], None, &[]);
+        let windows = windows(&transcript, &[12_000], &[], None, &[], SMALL.window);
         assert!(windows.len() > 1);
         let (text, starts) = numbered(&windows[0]);
         // The mark sits between the lines it fell between, and has no number.
@@ -353,7 +365,7 @@ mod tests {
         let first = &windows[0];
         assert_eq!(windows[1][0].text, first[first.len() - 2].text);
         assert!(windows.iter().all(|w| {
-            w.iter().map(|l| l.text.chars().count()).sum::<usize>() <= WINDOW_CHARS + 400
+            w.iter().map(|l| l.text.chars().count()).sum::<usize>() <= SMALL.window + 400
         }));
     }
 
@@ -366,7 +378,7 @@ mod tests {
             start_ms: 12_000,
             end_ms: 15_000,
         }];
-        let windows = windows(&transcript, &[], &[], None, &[]);
+        let windows = windows(&transcript, &[], &[], None, &[], SMALL.window);
         let (text, _) = numbered(&windows[0]);
         let at = text
             .find("   [받아쓰지 못한 구간 00:00:12–00:00:15")
@@ -390,7 +402,7 @@ mod tests {
             at_ms: 5_100,
             gap_ms: 40_000,
         }];
-        let windows = windows(&transcript, &[], &[], None, &gaps);
+        let windows = windows(&transcript, &[], &[], None, &gaps, SMALL.window);
         let (text, starts) = numbered(&windows[0]);
         assert_eq!(starts, [0, 5_200], "two paragraphs, not one");
         let at = text.find("   [마이크 끊김 00:00:05 (40초 끊김)").unwrap();

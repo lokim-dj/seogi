@@ -381,8 +381,12 @@ const en: Strings = {
       diarizing: "Telling speakers apart",
       transcribing: "Transcribing",
       writing_minutes: "Writing minutes",
+      reading_minutes: "Reading the transcript",
+      checking_minutes: "Checking sources",
+      finishing_minutes: "Finishing",
     },
     stagePercent: "{{stage}} {{percent}}%",
+    stageSteps: "{{stage}} {{step}}/{{steps}}",
     paneLabel: "Tasks of the chosen meeting",
     pickOne: "Choose a meeting on the left to see its tasks here.",
     when: "When",
@@ -565,6 +569,19 @@ const en: Strings = {
       failed:
         "The new minutes could not be written. {{why}} Below are the old minutes.",
     },
+    draftState: {
+      checking:
+        "This is a draft. Once the rest is read and the sources are checked, the minutes here will be replaced. Tasks you tick or change stay as you left them.",
+      waiting:
+        "This is a draft, waiting its turn to read the rest. Tasks you tick or change stay as you left them.",
+      retrying:
+        "This is a draft. The rest could not be read yet and will be tried again shortly. {{why}}",
+      failed: "This is a draft. The rest could not be read. {{why}}",
+    },
+    readSpan: "{{from}}–{{to}} read",
+    partUnread:
+      "{{from}}–{{to}} could not be read and is not in these minutes.",
+    partFull: "{{from}}–{{to}} had a lot going on: some tasks may be missing.",
     notReady: "There are no minutes yet.",
     triedOften: "Tried several times.",
     speechFailed: "The recording could not be transcribed.",

@@ -104,6 +104,31 @@ const done = consultMeeting as unknown as Meeting;
     done.retry_at_ms = rewrite === "retrying" ? Date.now() + 600_000 : 0;
   }
 }
+// A draft shown while the meeting is read: `&draft=checking`, `waiting`,
+// `retrying` or `failed`; and finished minutes with a part that could not
+// be read and one that may miss a task: `&parts=said` (#227).
+const draft = new URLSearchParams(window.location.search).get("draft");
+if (draft && done.minutes?.[0]) {
+  done.minutes[0].draft = true;
+  done.minutes[0].parts = [
+    { from_ms: 0, to_ms: 26 * minute, state: "read" },
+    { from_ms: 25 * minute, to_ms: 52 * minute, state: "waiting" },
+  ];
+  done.status = draft === "checking" ? "working" : "transcribed";
+  done.error =
+    draft === "retrying" || draft === "failed" ? "summary_model" : "";
+  done.retry_at_ms = draft === "retrying" ? Date.now() + 600_000 : 0;
+}
+if (
+  new URLSearchParams(window.location.search).get("parts") === "said" &&
+  done.minutes?.[0]
+) {
+  done.minutes[0].parts = [
+    { from_ms: 0, to_ms: 18 * minute, state: "full" },
+    { from_ms: 17 * minute, to_ms: 35 * minute, state: "read" },
+    { from_ms: 34 * minute, to_ms: 52 * minute, state: "unread" },
+  ];
+}
 // Every task has its id, as a meeting in Drive does (issue #67).
 (done.minutes?.[0]?.sections ?? []).forEach((section, s) =>
   section.entries.forEach((entry, e) => {
@@ -544,6 +569,15 @@ const meetings: MeetingSummary[] = [
     actions: 8,
     verified: minutes?.verified ?? 0,
     to_check: 1,
+    ...(draft === "checking"
+      ? {
+          status: "working" as const,
+          stage: "reading_minutes",
+          percent: 88,
+          step: 1,
+          steps: 2,
+        }
+      : {}),
   }),
   summary({
     id: "working",
@@ -552,8 +586,10 @@ const meetings: MeetingSummary[] = [
     duration_ms: 38 * minute,
     origin: "watched",
     status: "working",
-    stage: "writing_minutes",
-    percent: 82,
+    stage: "reading_minutes",
+    percent: 86,
+    step: 4,
+    steps: 9,
     template_id: "vendor",
   }),
   summary({

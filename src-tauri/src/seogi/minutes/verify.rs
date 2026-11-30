@@ -108,15 +108,15 @@ pub(super) fn mark_disagreements(
 pub(super) type Verdict = (String, bool, bool, String);
 
 /// Groups entries of the given sizes (in characters) into requests: in
-/// order, each of at most `VERIFY_ENTRIES` entries and `VERIFY_CHARS`
-/// characters. An entry longer than that goes alone.
-pub(super) fn verify_batches(sizes: &[usize]) -> Vec<Vec<usize>> {
+/// order, each of at most `most.verify_entries` entries and
+/// `most.verify_chars` characters. An entry longer than that goes alone.
+pub(super) fn verify_batches(sizes: &[usize], most: Sizes) -> Vec<Vec<usize>> {
     let mut batches: Vec<Vec<usize>> = Vec::new();
     let mut chars = 0;
     for (position, &size) in sizes.iter().enumerate() {
-        let full = batches
-            .last()
-            .is_none_or(|batch| batch.len() >= VERIFY_ENTRIES || chars + size > VERIFY_CHARS);
+        let full = batches.last().is_none_or(|batch| {
+            batch.len() >= most.verify_entries || chars + size > most.verify_chars
+        });
         if full {
             batches.push(Vec::new());
             chars = 0;
@@ -166,6 +166,39 @@ pub(super) fn read_verdicts(answer: &Value) -> BTreeMap<usize, Verdict> {
     verdicts
 }
 
+/// Applies the checker's verdict on one entry: an owner or a date the
+/// lines do not give goes, a doubt is marked. Returns whether the lines do
+/// not back it at all, and it is to go.
+pub(super) fn judge(entry: &mut Entry, verdict: &Verdict) -> bool {
+    let (verdict, owner_stated, due_stated, doubt) = verdict;
+    if !owner_stated {
+        entry.owner.clear();
+    }
+    if !due_stated {
+        entry.due.clear();
+    }
+    match verdict.as_str() {
+        "supported" => false,
+        "unsupported" => true,
+        // What exactly is in doubt, so the person knows what to listen for.
+        _ => {
+            push_reason(
+                entry,
+                match doubt.as_str() {
+                    "who" => CheckReason::OwnerUnclear,
+                    "when" => CheckReason::DueUnclear,
+                    "decided" => CheckReason::NotSettled,
+                    "differs" => CheckReason::SaidDifferently,
+                    "number" => CheckReason::NumbersDiffer,
+                    "subject" => CheckReason::OtherSubject,
+                    _ => CheckReason::WeakSupport,
+                },
+            );
+            false
+        }
+    }
+}
+
 /// Applies the checker's answers. `targets` are the entries that were put to
 /// it, `batches` how they were grouped (positions in `targets`), `answers`
 /// one per batch, `None` where the request failed. Entries the lines do not
@@ -186,30 +219,9 @@ pub(super) fn apply_verdicts(
                 .as_ref()
                 .and_then(|verdicts| verdicts.get(&(number + 1)))
             {
-                Some((verdict, owner_stated, due_stated, doubt)) => {
-                    if !owner_stated {
-                        entry.owner.clear();
-                    }
-                    if !due_stated {
-                        entry.due.clear();
-                    }
-                    match verdict.as_str() {
-                        "supported" => {}
-                        "unsupported" => remove.push(at),
-                        // What exactly is in doubt, so the person knows what
-                        // to listen for.
-                        _ => push_reason(
-                            entry,
-                            match doubt.as_str() {
-                                "who" => CheckReason::OwnerUnclear,
-                                "when" => CheckReason::DueUnclear,
-                                "decided" => CheckReason::NotSettled,
-                                "differs" => CheckReason::SaidDifferently,
-                                "number" => CheckReason::NumbersDiffer,
-                                "subject" => CheckReason::OtherSubject,
-                                _ => CheckReason::WeakSupport,
-                            },
-                        ),
+                Some(verdict) => {
+                    if judge(entry, verdict) {
+                        remove.push(at);
                     }
                 }
                 // No answer for it is not a pass. Unverified is not the same
@@ -266,7 +278,7 @@ pub(super) fn verify(
     entries: &mut Vec<(String, Entry)>,
     index: &Index<'_>,
     transcript: &Transcript,
-    progress: &dyn Fn(f32),
+    progress: &dyn Fn(usize, usize),
     cancelled: &AtomicBool,
 ) -> Option<u32> {
     // What states a commitment: tasks, and anything in a section named as
@@ -288,7 +300,7 @@ pub(super) fn verify(
         .map(|&at| verify_block(&entries[at].1, index, transcript, input.gaps))
         .collect();
     let sizes: Vec<usize> = blocks.iter().map(|block| block.chars().count()).collect();
-    let batches = verify_batches(&sizes);
+    let batches = verify_batches(&sizes, SMALL);
 
     let system = "당신은 회의록을 검수하는 사람입니다. 회의록에 실릴 주장과, 그 근거로 든 녹음의 대목이 번호별로 주어집니다. 대목에 적힌 말만 보고 판정합니다.\n\n\
          verdict:\n\
@@ -326,11 +338,12 @@ pub(super) fn verify(
     // A checker that cannot be reached is not asked again for the rest.
     let unreachable = AtomicBool::new(false);
     let total = batches.len();
-    let (answers, finished) = in_rounds(
+    progress(0, total);
+    let (answers, finished) = in_turns(
         &batches,
-        input.provider.at_once(),
+        &|| input.pace.at_once(input.provider),
         &|_, batch: &Vec<usize>| {
-            if unreachable.load(Ordering::Acquire) {
+            if unreachable.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire) {
                 return None;
             }
             let listing: String = batch
@@ -352,8 +365,8 @@ pub(super) fn verify(
                 }
             }
         },
-        &|answers: &[Option<BTreeMap<usize, Verdict>>]| {
-            progress(0.85 + 0.15 * answers.len() as f32 / total.max(1) as f32);
+        &|done, _: &Option<BTreeMap<usize, Verdict>>| {
+            progress(done, total);
             !cancelled.load(Ordering::Acquire)
         },
     );
@@ -412,25 +425,25 @@ mod tests {
         // Ninety entries of some 300 characters: no request over the limits,
         // every entry in exactly one, in order.
         let sizes = vec![300usize; 90];
-        let batches = verify_batches(&sizes);
+        let batches = verify_batches(&sizes, SMALL);
         assert!(batches.len() >= 6);
         for batch in &batches {
-            assert!(batch.len() <= VERIFY_ENTRIES);
-            assert!(batch.iter().map(|&at| sizes[at]).sum::<usize>() <= VERIFY_CHARS);
+            assert!(batch.len() <= SMALL.verify_entries);
+            assert!(batch.iter().map(|&at| sizes[at]).sum::<usize>() <= SMALL.verify_chars);
         }
         let all: Vec<usize> = batches.iter().flatten().copied().collect();
         assert_eq!(all, (0..90).collect::<Vec<_>>());
 
         // Short entries are held to the count, and one too long for a
         // request still gets asked about, alone.
-        assert!(verify_batches(&[40; 50])
+        assert!(verify_batches(&[40; 50], SMALL)
             .iter()
-            .all(|batch| batch.len() <= VERIFY_ENTRIES));
+            .all(|batch| batch.len() <= SMALL.verify_entries));
         assert_eq!(
-            verify_batches(&[200, 9_000, 200]),
+            verify_batches(&[200, 9_000, 200], SMALL),
             vec![vec![0], vec![1], vec![2]]
         );
-        assert!(verify_batches(&[]).is_empty());
+        assert!(verify_batches(&[], SMALL).is_empty());
     }
 
     #[test]

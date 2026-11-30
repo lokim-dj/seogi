@@ -3,7 +3,7 @@
 // the minutes from the lines already transcribed (issue #139). The original
 // recording is never touched either way.
 
-import type { Meeting } from "@/bindings";
+import type { Meeting, ReadPart } from "@/bindings";
 
 /** Which way to try again a meeting with no minutes offers. */
 export function whatAgain(
@@ -90,4 +90,49 @@ export function rewriteState(
   if (meeting.error)
     return (meeting.retry_at_ms ?? 0) > 0 ? "retrying" : "failed";
   return "waiting";
+}
+
+/** Where a draft of the minutes stands (#227): being checked against the
+ *  transcript, waiting its turn, failed and to be tried again later, or
+ *  failed and given up on. "" when the minutes are not a draft. */
+export function draftState(
+  meeting: Pick<Meeting, "status" | "error" | "retry_at_ms" | "minutes">,
+): "" | "checking" | "waiting" | "retrying" | "failed" {
+  if (!meeting.minutes?.[0]?.draft) return "";
+  if (meeting.status === "working") return "checking";
+  if (meeting.status === "failed") return "failed";
+  if (meeting.error)
+    return (meeting.retry_at_ms ?? 0) > 0 ? "retrying" : "failed";
+  return "waiting";
+}
+
+type Parts = ReadPart[];
+
+/** The stretch of the recording the minutes were read from so far (#227):
+ *  from the start of the first part to the end of the last one read, or
+ *  null when the minutes say nothing of their parts. */
+export function readSpan(
+  parts: Parts | undefined,
+): { from: number; to: number } | null {
+  const read = (parts ?? []).filter(
+    (p) => p.state === "read" || p.state === "full",
+  );
+  if (read.length === 0) return null;
+  return {
+    from: Math.min(...read.map((p) => p.from_ms)),
+    to: Math.max(...read.map((p) => p.to_ms)),
+  };
+}
+
+/** The parts of the recording that could not be read, and those read but
+ *  with as many items as a read may give (some may be missing). */
+export function partsToSay(parts: Parts | undefined): {
+  unread: Parts;
+  full: Parts;
+} {
+  const all = parts ?? [];
+  return {
+    unread: all.filter((p) => p.state === "unread"),
+    full: all.filter((p) => p.state === "full"),
+  };
 }
