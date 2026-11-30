@@ -944,6 +944,8 @@ const ko = {
       notInstalled: "이 컴퓨터에 없음",
       cloud: "컴퓨터 밖 서버에서 도는 모델이라 쓰지 않음",
       notListed: "목록에 없는 이름",
+      heavier:
+        "Astra 같은 무거운 모델은 더 꼼꼼하지만 느리고, 구독 사용량을 더 많이 써요.",
     },
     modelNoOllama: "이 컴퓨터에 받아 둔 정리용 모델이 없습니다.",
     modelRefused:

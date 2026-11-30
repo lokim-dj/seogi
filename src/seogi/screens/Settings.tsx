@@ -794,6 +794,11 @@ export default function Settings() {
                       className={`h ${readiness?.summary_model_refused ? "!text-rt" : ""}`}
                     >
                       {modelHint}
+                      {config.summary.kind === "codex_cli" ? (
+                        <span className="block t2">
+                          {t("settings.models.heavier")}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                   <div className="v">

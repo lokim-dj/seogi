@@ -961,6 +961,8 @@ const en: Strings = {
       notInstalled: "not on this computer",
       cloud: "runs on a server, not on this computer, so not used",
       notListed: "a name not on the list",
+      heavier:
+        "Heavier models such as Astra are more thorough but slower, and use more of your plan.",
     },
     modelNoOllama: "No summary model has been downloaded to this computer.",
     modelRefused:

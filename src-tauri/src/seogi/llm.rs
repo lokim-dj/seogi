@@ -1554,8 +1554,11 @@ pub struct ModelChoice {
 
 /// The models offered for Codex, the recommended one first: the current
 /// ones of those Codex lists for the signed-in account (it keeps the list in
-/// its own folder), the most capable first. Two well-known ones when Codex
-/// has not listed any yet.
+/// its own folder), in Codex's own order, so the recommended one is the
+/// quick everyday model Codex puts first and follows Codex when it changes
+/// it. The heaviest model as the recommendation used up a ChatGPT plan's
+/// allowance on a single long meeting (#228). Two well-known ones, the
+/// quick one first, when Codex has not listed any yet.
 pub fn codex_models() -> Vec<ModelChoice> {
     let home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
@@ -1568,23 +1571,28 @@ pub fn codex_models() -> Vec<ModelChoice> {
     if !listed.is_empty() {
         return listed;
     }
-    [
-        ("gpt-6.2-astra", "GPT-6.2 Astra"),
-        ("gpt-6.2-sol", "GPT-6.2 Sol"),
-    ]
-    .into_iter()
-    .map(|(id, label)| ModelChoice {
-        id: id.to_string(),
-        label: label.to_string(),
-    })
-    .collect()
+    CODEX_UNLISTED
+        .into_iter()
+        .map(|(id, label)| ModelChoice {
+            id: id.to_string(),
+            label: label.to_string(),
+        })
+        .collect()
 }
 
+/// The models offered for Codex before it has listed any, in its order then:
+/// the quick everyday one first.
+const CODEX_UNLISTED: [(&str, &str); 2] = [
+    ("gpt-6.2-sol", "GPT-6.2 Sol"),
+    ("gpt-6.2-astra", "GPT-6.2 Astra"),
+];
+
 /// The models in Codex's list that it shows people and does not call old
-/// ("Legacy", "Previous generation"), the most capable kind (Astra) first,
-/// otherwise in Codex's order.
+/// ("Legacy", "Previous generation"), in Codex's order (`priority`, 1
+/// first); one without a priority goes last, and models of the same
+/// priority keep the order Codex wrote them in.
 fn codex_models_in(cache: &Value) -> Vec<ModelChoice> {
-    let mut listed: Vec<(bool, i64, ModelChoice)> = cache
+    let mut listed: Vec<(i64, ModelChoice)> = cache
         .get("models")
         .and_then(Value::as_array)
         .into_iter()
@@ -1610,12 +1618,11 @@ fn codex_models_in(cache: &Value) -> Vec<ModelChoice> {
                 .get("priority")
                 .and_then(Value::as_i64)
                 .unwrap_or(i64::MAX);
-            let capable = id.contains("astra");
-            Some((!capable, priority, ModelChoice { id, label }))
+            Some((priority, ModelChoice { id, label }))
         })
         .collect();
-    listed.sort_by_key(|(later, priority, _)| (*later, *priority));
-    listed.into_iter().map(|(_, _, model)| model).collect()
+    listed.sort_by_key(|(priority, _)| *priority);
+    listed.into_iter().map(|(_, model)| model).collect()
 }
 
 /// Has Ollama download `model`. Returns when it is there, which for a model
@@ -2253,12 +2260,12 @@ mod tests {
     fn a_saved_model_becomes_one_from_the_list() {
         let codex_list = [
             ModelChoice {
-                id: "gpt-6.2-astra".into(),
-                label: "GPT-6.2 Astra".into(),
-            },
-            ModelChoice {
                 id: "gpt-6.2-sol".into(),
                 label: "GPT-6.2 Sol".into(),
+            },
+            ModelChoice {
+                id: "gpt-6.2-astra".into(),
+                label: "GPT-6.2 Astra".into(),
             },
         ];
         let codex = |model: &str| Provider::CodexCli {
@@ -2267,15 +2274,20 @@ mod tests {
         let claude = |model: &str| Provider::ClaudeCli {
             model: model.into(),
         };
-        // The name people see, typed in, is the model it names.
+        // The name people see, typed in, is the model it names, and a model
+        // already chosen stays even when it is not the recommended one.
         assert_eq!(codex("Astra").tidied(&codex_list), codex("gpt-6.2-astra"));
+        assert_eq!(
+            codex("gpt-6.2-astra").tidied(&codex_list),
+            codex("gpt-6.2-astra")
+        );
         assert_eq!(
             codex("gpt-6.2-sol").tidied(&codex_list),
             codex("gpt-6.2-sol")
         );
         // Nothing, or a name no model has: the recommended one.
-        assert_eq!(codex("").tidied(&codex_list), codex("gpt-6.2-astra"));
-        assert_eq!(codex("o9").tidied(&codex_list), codex("gpt-6.2-astra"));
+        assert_eq!(codex("").tidied(&codex_list), codex("gpt-6.2-sol"));
+        assert_eq!(codex("o9").tidied(&codex_list), codex("gpt-6.2-sol"));
         assert_eq!(claude("sonnet").tidied(&[]), claude("claude-sonnet-5-5"));
         assert_eq!(claude("").tidied(&[]), claude("claude-opus-5-5"));
         assert_eq!(claude("haiku").tidied(&[]), claude("claude-opus-5-5"));
@@ -2286,23 +2298,41 @@ mod tests {
     }
 
     #[test]
-    fn codex_offers_its_current_models_the_most_capable_first() {
+    fn codex_offers_its_current_models_in_its_own_order() {
+        // Shaped like ~/.codex/models_cache.json, written out of order: the
+        // heavy model first in the file, the quick one Codex puts first
+        // (priority 1) after it.
         let cache = json!({
+            "fetched_at": "2026-11-30T00:00:00Z",
             "models": [
-                { "slug": "gpt-9-sol", "display_name": "GPT-9-Sol", "description": "Fast, go-to model.", "visibility": "list", "priority": 1 },
-                { "slug": "gpt-9-astra", "display_name": "GPT-9-Astra", "description": "Most capable.", "visibility": "list", "priority": 2 },
+                { "slug": "gpt-9-astra", "display_name": "GPT-9-Astra", "description": "Most capable model for hard, long tasks.", "visibility": "list", "priority": 2, "supported_reasoning_levels": [] },
+                { "slug": "gpt-9-sol", "display_name": "GPT-9-Sol", "description": "Fast, go-to model for coding and everyday work.", "visibility": "list", "priority": 1, "supported_reasoning_levels": [] },
+                { "slug": "gpt-9-luna", "display_name": "GPT-9-Luna", "description": "Smallest and quickest.", "visibility": "list", "priority": 3 },
+                { "slug": "gpt-9-terra", "display_name": "GPT-9-Terra", "description": "No priority given.", "visibility": "list" },
                 { "slug": "hidden", "display_name": "Hidden", "description": "", "visibility": "hide", "priority": 0 },
-                { "slug": "gpt-8-sol", "display_name": "GPT-8-Sol", "description": "Legacy model.", "visibility": "list", "priority": 3 },
-                { "slug": "gpt-8-astra", "display_name": "GPT-8-Astra", "description": "Previous generation model.", "visibility": "list", "priority": 4 },
+                { "slug": "gpt-8-sol", "display_name": "GPT-8-Sol", "description": "Legacy model.", "visibility": "list", "priority": 4 },
+                { "slug": "gpt-8-astra", "display_name": "GPT-8-Astra", "description": "Previous generation model.", "visibility": "list", "priority": 5 },
             ]
         });
         let models = codex_models_in(&cache);
         assert_eq!(
             models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            ["gpt-9-astra", "gpt-9-sol"]
+            ["gpt-9-sol", "gpt-9-astra", "gpt-9-luna", "gpt-9-terra"]
         );
-        assert_eq!(models[0].label, "GPT-9 Astra");
+        assert_eq!(models[0].label, "GPT-9 Sol");
+        // The first is the one recommended: what an unset choice becomes.
+        let unset = Provider::CodexCli {
+            model: String::new(),
+        };
+        assert_eq!(
+            unset.tidied(&models),
+            Provider::CodexCli {
+                model: "gpt-9-sol".into()
+            }
+        );
         assert!(codex_models_in(&json!({})).is_empty());
+        // Before Codex lists any, the quick one is still first.
+        assert_eq!(CODEX_UNLISTED[0].0, "gpt-6.2-sol");
     }
 
     #[test]
