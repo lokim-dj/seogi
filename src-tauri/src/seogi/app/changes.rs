@@ -479,9 +479,8 @@ pub(super) fn owners_follow(meeting: &mut Meeting, old: &str, name: &str, from: 
 /// is given its name throughout, then each speaker in `joins` is made one
 /// with another. Both go the way a single naming goes: the tasks given to
 /// the old name follow. Refused before anything changes when a speaker is
-/// not there, a name is empty, or a speaker would be joined both away and
-/// into; refused after a part when a naming joined a speaker a join needs
-/// (the caller then keeps the meeting as it was).
+/// not there, a name is empty or already another speaker's (or given to
+/// two), or a speaker would be joined both away and into.
 pub(super) fn tidy_speakers(
     meeting: &mut Meeting,
     names: &[Speaker],
@@ -493,8 +492,21 @@ pub(super) fn tidy_speakers(
         .ok_or_else(|| anyhow!("it has not been transcribed yet"))?;
     let there = |id: u32| transcript.speakers.iter().any(|s| s.id == id);
     for named in names {
-        if !there(named.id) || named.name.trim().is_empty() {
+        let name = named.name.trim();
+        if !there(named.id) || name.is_empty() {
             bail!("there is no speaker {}, or no name", named.id);
+        }
+        // A name another speaker has, or another in this tidy is given,
+        // would make the two one by naming alone (join_named).
+        if transcript
+            .speakers
+            .iter()
+            .any(|s| s.id != named.id && s.name == name)
+            || names
+                .iter()
+                .any(|other| other.id != named.id && other.name.trim() == name)
+        {
+            bail!("the name for speaker {} is another speaker's", named.id);
         }
     }
     for join in joins {
@@ -914,6 +926,11 @@ mod tests {
         let join = |speaker: u32, into: u32| SpeakerJoin { speaker, into };
         refused(&[speaker(9, "보리")], &[]);
         refused(&[speaker(1, "  ")], &[]);
+        // A name another speaker has, or two given the same one: naming
+        // alone would make them one.
+        refused(&[speaker(2, "참석자 3")], &[join(4, 1)]);
+        refused(&[speaker(1, "보리"), speaker(2, "보리")], &[]);
+        refused(&[speaker(1, "참석자 2"), speaker(2, "보리")], &[]);
         refused(&[], &[join(3, 3)]);
         refused(&[], &[join(3, 9)]);
         refused(&[], &[join(3, 2), join(2, 1)]);

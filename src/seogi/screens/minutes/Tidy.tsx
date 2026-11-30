@@ -224,9 +224,16 @@ export function TidySpeakers({
           const isMain = main.includes(id);
           const line = sample(id);
           const name = speakerName(nameOf(id));
-          const taken = main
-            .filter((other) => other !== id)
-            .map((other) => picks[other] || nameOf(other));
+          // Names another speaker has or is given here: naming with one
+          // would make the two one, so they are not offered.
+          const taken = [
+            ...transcript.speakers
+              .filter((other) => other.id !== id)
+              .map((other) => other.name),
+            ...main
+              .filter((other) => other !== id)
+              .map((other) => picks[other]),
+          ];
           return (
             <li
               key={id}
