@@ -362,7 +362,7 @@ class Uploader(
         store.update(id) {
             it.copy(
                 upload = UploadState.UPLOADED, progress = 1f, error = null, driveFileId = fileId, sessionUri = null, account = account,
-                uploadedAt = System.currentTimeMillis(),
+                uploadedAt = System.currentTimeMillis(), computerSawAt = null,
             )
         }
     }

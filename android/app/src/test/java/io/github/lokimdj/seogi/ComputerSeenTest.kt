@@ -82,28 +82,42 @@ class ComputerSeenTest {
         assertEquals(ComputerNote.SILENT, ComputerSeen.note(ComputerState.Unknown, now))
     }
 
-    /** A computer that looked more than a day after the upload and wrote nothing will not write it by waiting. */
+    /** The first look after the upload is kept: from then on the computer has the recording. */
+    @Test fun theComputersFirstLookAfterTheUpload() {
+        val day = 24 * 3600_000L
+        val up = rec(UploadState.UPLOADED).copy(account = me, uploadedAt = 100 * day)
+        assertEquals(100 * day + 5, ComputerSeen.firstLook(up, 100 * day + 5))
+        // A mark from before the upload: the computer has not looked since.
+        assertNull(ComputerSeen.firstLook(up, 100 * day - 5))
+        assertNull(ComputerSeen.firstLook(up, null))
+        // Kept already: not moved by later looks.
+        assertNull(ComputerSeen.firstLook(up.copy(computerSawAt = 100 * day + 5), 103 * day))
+        // Not in Drive yet.
+        assertNull(ComputerSeen.firstLook(up.copy(upload = UploadState.UPLOADING), 103 * day))
+        // Uploaded before the time was kept: after the end of the recording.
+        val old = up.copy(uploadedAt = null, startedAt = 100 * day, durationMs = 3600_000)
+        assertNull(ComputerSeen.firstLook(old, 100 * day + 1800_000))
+        assertEquals(100 * day + 7200_000, ComputerSeen.firstLook(old, 100 * day + 7200_000))
+    }
+
+    /** A computer that kept looking for more than a day after it first had the recording will not write it by waiting. */
     @Test fun minutesThatAreNeverComing() {
         val day = 24 * 3600_000L
         val up = rec(UploadState.UPLOADED).copy(account = me, uploadedAt = 100 * day)
-        assertFalse(ComputerSeen.neverComing(up, ComputerState.Seen(100 * day + day)))
-        assertTrue(ComputerSeen.neverComing(up, ComputerState.Seen(100 * day + day + 1)))
+        // Asleep over the weekend: its first look comes three days after the upload, and it is writing now.
+        assertFalse(ComputerSeen.neverComing(up, ComputerState.Seen(103 * day)))
+        val had = up.copy(computerSawAt = 103 * day)
+        assertFalse(ComputerSeen.neverComing(had, ComputerState.Seen(103 * day)))
+        assertFalse(ComputerSeen.neverComing(had, ComputerState.Seen(104 * day)))
+        assertTrue(ComputerSeen.neverComing(had, ComputerState.Seen(104 * day + 1)))
         // Nothing known of the computer, or none: keeps waiting.
-        assertFalse(ComputerSeen.neverComing(up, ComputerState.Unknown))
-        assertFalse(ComputerSeen.neverComing(up, ComputerState.None))
-        // Not in Drive yet: the computer cannot have seen it.
-        assertFalse(ComputerSeen.neverComing(up.copy(upload = UploadState.WAITING), ComputerState.Seen(200 * day)))
-        // Uploaded before the time was kept: counted from the end of the recording.
-        val old = up.copy(uploadedAt = null, startedAt = 100 * day, durationMs = 3600_000)
-        assertFalse(ComputerSeen.neverComing(old, ComputerState.Seen(101 * day + 3600_000)))
-        assertTrue(ComputerSeen.neverComing(old, ComputerState.Seen(102 * day)))
+        assertFalse(ComputerSeen.neverComing(had, ComputerState.Unknown))
+        assertFalse(ComputerSeen.neverComing(had, ComputerState.None))
         // Such a line no longer waits, nor asks for the sentence.
-        val seen = ComputerState.Seen(102 * day)
-        assertFalse(ComputerSeen.waitsForComputer(ListEntry(old, null), me, seen))
-        assertFalse(ComputerSeen.awaitsMinutes(ListEntry(old, null), me, seen))
-        // Uploaded an hour before the computer looked: still waiting.
-        val fresh = up.copy(uploadedAt = 102 * day - 3600_000)
-        assertTrue(ComputerSeen.waitsForComputer(ListEntry(fresh, null), me, seen))
+        val seen = ComputerState.Seen(105 * day)
+        assertFalse(ComputerSeen.waitsForComputer(ListEntry(had, null), me, seen))
+        assertFalse(ComputerSeen.awaitsMinutes(ListEntry(had, null), me, seen))
+        assertTrue(ComputerSeen.waitsForComputer(ListEntry(up, null), me, seen))
     }
 
     /** From the stop on, whatever the upload: a recording here without minutes awaits the computer. */

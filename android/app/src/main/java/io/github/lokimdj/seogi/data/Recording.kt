@@ -46,6 +46,11 @@ data class Recording(
     val account: String? = null,
     /** When the upload ended, in ms since 1970; null for one uploaded before this was kept. */
     val uploadedAt: Long? = null,
+    /**
+     * The first mark of the computer's look this phone read after the upload
+     * (`seogi_computer_seen`): from then on the computer had the recording.
+     */
+    val computerSawAt: Long? = null,
 ) {
     /** Waiting, half done, or failed for a reason the queue handles by itself. */
     val needsUpload: Boolean

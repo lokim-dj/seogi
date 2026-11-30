@@ -543,6 +543,14 @@ class MainActivity : ComponentActivity() {
                 openAppSettings()
             }
         }
+        // The computer's first look after each upload: from then on it has the recording,
+        // and only a day of looks after that says its minutes are not coming (#232).
+        LaunchedEffect(computerSeen, all) {
+            val firsts = all.mapNotNull { r -> ComputerSeen.firstLook(r, computerSeen)?.let { r.id to it } }
+            if (firsts.isNotEmpty()) withContext(Dispatchers.IO) {
+                firsts.forEach { (id, at) -> app.store.update(id) { it.copy(computerSawAt = it.computerSawAt ?: at) } }
+            }
+        }
         // While a recording waits for its minutes, the meetings are read again as
         // the clock moves, so they show up without a pull (#232); MeetingLook
         // keeps it to once a minute, and only while the app is in front.

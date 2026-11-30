@@ -81,9 +81,9 @@ object ComputerSeen {
     const val FRESH_MS = 30 * 60_000L
 
     /**
-     * A computer that looked this long after a recording reached Drive and
-     * still wrote no minutes will not write them: the meeting was deleted on
-     * the computer, or the recording taken out of Drive.
+     * A computer that kept looking this long after it first had a recording
+     * and still wrote no minutes will not write them: the meeting was deleted
+     * on the computer, or the recording taken out of Drive.
      */
     const val GIVE_UP_MS = 24 * 3600_000L
 
@@ -92,14 +92,29 @@ object ComputerSeen {
         state is ComputerState.Seen && nowMs - state.atMs <= FRESH_MS
 
     /**
-     * Its minutes will not come by waiting: the computer looked more than
-     * [GIVE_UP_MS] after the recording reached Drive (the end of the
-     * recording for one uploaded before the time was kept) and wrote none.
+     * The computer's first look this phone has read since [r] reached Drive
+     * (the end of the recording for one uploaded before the time was kept),
+     * to keep as [Recording.computerSawAt]; null when there is nothing new to
+     * keep. The computer marks the start of a look, and that look takes the
+     * recording in: a long meeting is written from then on.
+     */
+    fun firstLook(r: Recording, seenMs: Long?): Long? {
+        if (seenMs == null || r.upload != UploadState.UPLOADED || r.computerSawAt != null) return null
+        val inDrive = r.uploadedAt ?: (r.startedAt + r.durationMs)
+        return seenMs.takeIf { it > inDrive }
+    }
+
+    /**
+     * Its minutes will not come by waiting: the computer kept looking for
+     * more than [GIVE_UP_MS] after the first look that had the recording, and
+     * wrote none. Not from the upload: a computer asleep over a weekend
+     * takes the recording in at its first look after and needs time to
+     * write it.
      */
     fun neverComing(r: Recording, state: ComputerState): Boolean {
         if (r.upload != UploadState.UPLOADED || state !is ComputerState.Seen) return false
-        val inDrive = r.uploadedAt ?: (r.startedAt + r.durationMs)
-        return state.atMs - inDrive > GIVE_UP_MS
+        val first = r.computerSawAt ?: return false
+        return state.atMs - first > GIVE_UP_MS
     }
 
     /**
