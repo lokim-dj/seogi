@@ -40,6 +40,7 @@ fun SettingsScreen(
     onLicenses: () -> Unit = {},
     dictationState: String = "",
     onDictation: () -> Unit = {},
+    /** Opens the guide to the computer's Seogi (#232). */
     onComputerApp: () -> Unit = {},
     onCopyComputerApp: () -> Unit = {},
 ) {
@@ -96,8 +97,9 @@ fun SettingsScreen(
 }
 
 /**
- * Where to get Seogi for the computer: a tap opens the download page, a long
- * press or "링크 복사" copies its address, to send to the computer.
+ * Seogi for the computer: a tap opens the guide (why, getting it, keeping it
+ * on; #232), a long press or "링크 복사" copies the address to send to the
+ * computer.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -111,7 +113,7 @@ private fun ComputerAppLine(onOpen: () -> Unit, onCopy: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             T(stringResource(R.string.set_computer_app), size = 15.sp)
             Spacer(Modifier.weight(1f))
-            T("↗", size = 13.5.sp, color = pal.t1, maxLines = 1)
+            T("›", size = 13.5.sp, color = pal.t1, maxLines = 1)
         }
         T(
             stringResource(R.string.set_computer_app_why), size = 12.5.sp, color = pal.t3, quiet = true,

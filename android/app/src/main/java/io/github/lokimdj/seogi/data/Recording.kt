@@ -44,6 +44,8 @@ data class Recording(
     val driveFileId: String? = null,
     /** The Google account the Drive copy went to; deleting later checks it is still the same. */
     val account: String? = null,
+    /** When the upload ended, in ms since 1970; null for one uploaded before this was kept. */
+    val uploadedAt: Long? = null,
 ) {
     /** Waiting, half done, or failed for a reason the queue handles by itself. */
     val needsUpload: Boolean

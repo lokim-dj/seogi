@@ -2,8 +2,11 @@ package io.github.lokimdj.seogi.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -12,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
 import io.github.lokimdj.seogi.data.Ago
+import io.github.lokimdj.seogi.data.ComputerNote
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.DriveMeeting
@@ -37,7 +41,10 @@ private fun reason(e: UploadError?) = stringResource(
 
 /** [detailed] is the uploads screen: "지금 다시" and the longer reasons. */
 @Composable
-fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null): LineText {
+fun lineText(
+    r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null,
+    computer: ComputerState = ComputerState.Unknown,
+): LineText {
     val p = pal
     val zone = ZoneId.systemDefault()
     val base = buildList {
@@ -50,11 +57,15 @@ fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, d
             stringResource(R.string.st_uploading, (r.progress * 100).toInt()), p.t1, false, base, r.progress,
         )
         // In Drive, and nothing more happens here: the computer's Seogi writes the minutes (#232).
-        UploadState.UPLOADED -> if (ComputerSeen.waitsForComputer(ListEntry(r, null), account)) {
-            LineText(stringResource(R.string.st_waiting_computer), p.t3, true, "$base · ${stringResource(R.string.sub_waiting_computer)}", null)
-        } else {
+        // Short, so the name keeps its room; the sentence is said once, under the list.
+        UploadState.UPLOADED -> when {
+            ComputerSeen.waitsForComputer(ListEntry(r, null), account, computer) ->
+                LineText(stringResource(R.string.st_waiting_computer), p.t3, true, base, null)
+            // The computer looked long after and wrote none: waiting will not bring them.
+            ComputerSeen.neverComing(r, computer) ->
+                LineText(stringResource(R.string.st_uploaded), p.t3, true, "$base · ${stringResource(R.string.sub_not_coming)}", null)
             // In another account's Drive: its minutes are out of this phone's sight.
-            LineText(stringResource(R.string.st_uploaded), p.t3, true, base, null)
+            else -> LineText(stringResource(R.string.st_uploaded), p.t3, true, base, null)
         }
         UploadState.WAITING -> {
             val behind = all.any { it.upload == UploadState.UPLOADING && it.id != r.id }
@@ -94,8 +105,10 @@ fun meetingLineText(m: DriveMeeting, now: Long): LineText {
 
 /** One line of the meeting list: the meeting when its minutes are in, else the recording's upload. */
 @Composable
-fun entryLineText(e: ListEntry, recordings: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null): LineText =
-    e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed, account)
+fun entryLineText(
+    e: ListEntry, recordings: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null,
+    computer: ComputerState = ComputerState.Unknown,
+): LineText = e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed, account, computer)
 
 /** `방금`, `20분 전`, `3시간 전`, `2일 전`. */
 @Composable
@@ -110,25 +123,41 @@ fun agoText(seenMs: Long, now: Long): String {
 }
 
 /**
- * Under recordings waiting for their minutes (#232): when the computer's
- * Seogi last looked at the shared folder, or, when none ever did, that none
- * is connected yet and where to get it. Nothing for a computer from before
- * #232, which does not say when it looked.
+ * The quiet sentence that the computer's Seogi writes the minutes (#232):
+ * always on the recording screen and while saving, and under recordings
+ * here without minutes. A tap opens the guide.
  */
 @Composable
-fun ComputerLine(state: ComputerState, now: Long, onGetComputer: () -> Unit, modifier: Modifier = Modifier) {
-    when (state) {
-        is ComputerState.Seen -> T(
-            stringResource(R.string.computer_seen, agoText(state.atMs, now)), size = 12.5.sp, color = pal.t3, quiet = true,
-            modifier = modifier,
-        )
-        ComputerState.None -> Column(modifier) {
-            T(stringResource(R.string.computer_none), size = 12.5.sp, color = pal.rt)
-            T(
-                "${stringResource(R.string.set_computer_app)} ↗", size = 12.5.sp, color = pal.t2,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onGetComputer).padding(top = 4.dp, bottom = 4.dp, end = 16.dp),
+fun NeedsComputerLine(onGuide: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onGuide).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        T(stringResource(R.string.needs_computer), size = 11.5.sp, color = pal.t3, quiet = true, modifier = Modifier.weight(1f))
+        T("›", size = 12.5.sp, color = pal.t2, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+    }
+}
+
+/**
+ * Where the computer's Seogi stands, under [NeedsComputerLine] (#232): on
+ * when it looked lately, in red when it looks off or asleep, in red when no
+ * computer was ever connected to [account]. A tap opens the guide.
+ */
+@Composable
+fun ComputerLine(note: ComputerNote, state: ComputerState, account: String?, now: Long, onGuide: () -> Unit, modifier: Modifier = Modifier) {
+    if (note == ComputerNote.SILENT) return
+    Column(modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onGuide).padding(vertical = 4.dp)) {
+        when (note) {
+            ComputerNote.ON -> T(stringResource(R.string.computer_on), size = 12.5.sp, color = pal.t2, quiet = true)
+            ComputerNote.ASLEEP -> T(
+                stringResource(R.string.computer_asleep, (state as? ComputerState.Seen)?.let { agoText(it.atMs, now) }.orEmpty()),
+                size = 12.5.sp, color = pal.rt,
             )
+            ComputerNote.NONE -> {
+                T(stringResource(R.string.computer_none, account?.ifEmpty { null } ?: "Google"), size = 12.5.sp, color = pal.rt)
+                T(stringResource(R.string.computer_none_hint), size = 12.sp, color = pal.t2, modifier = Modifier.padding(top = 3.dp))
+            }
+            ComputerNote.SILENT -> Unit
         }
-        ComputerState.Unknown -> Unit
     }
 }

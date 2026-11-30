@@ -10,10 +10,13 @@ into other apps (말로 입력, a floating microphone key; see below). Design:
 [`docs/specs/2026-11-24-galaxy-app-design.md`](../docs/specs/2026-11-24-galaxy-app-design.md).
 
 The phone writes no transcript and no minutes: without Seogi running on a
-computer, a recording stays "컴퓨터 서기를 기다리는 중". The first run says so
-before anything is asked, with where to get the computer's Seogi, and a
-waiting recording's line says when a computer last looked at the folder, or
-that none is connected yet (issue #232).
+computer, a recording stays "컴퓨터 기다림". The first run says so before
+anything is asked; the recording screen, the screen right after stopping and
+the meeting lists say it in one quiet line whenever a recording here has no
+minutes yet, and the line opens a guide (why a computer, getting Seogi for
+it, keeping it on). Under it the phone says whether the computer's Seogi is
+on (it looked at the folder in the last 30 minutes), looks off or asleep, or
+was never connected to this account (issue #232).
 
 Kotlin and Jetpack Compose, minimum Android 13 (API 33), target API 35.
 

@@ -45,10 +45,13 @@ computer, the latest look stands.
 
 The phone reads it from the shared folder each time it looks at the
 meetings, and keeps the last value it read. A recording uploaded but without
-minutes yet says "컴퓨터 서기를 기다리는 중", and the phone says when a
-computer last looked, or, with no `seogi_computer_seen` and no meeting from a
-computer in the folder, that no computer's Seogi is connected yet, with
-where to get it (issue #232). A computer from before this has no entry; its
+minutes yet says "컴퓨터 기다림", and the phone says whether a computer
+looked in the last 30 minutes (on), longer ago (off or asleep), or, with no
+`seogi_computer_seen` and no meeting from a computer in the folder, that no
+computer's Seogi is connected to this account yet, with a guide (issue #232).
+A recording a computer looked past for more than a day after its upload
+without writing minutes no longer waits: "회의록은 컴퓨터 서기에서 확인해
+주세요". A computer from before this has no entry; its
 meetings still tell the phone that one is connected.
 
 ## What is in it

@@ -58,7 +58,8 @@ fun HomeScreen(
     computer: ComputerState = ComputerState.Unknown,
     /** The Google account signed in now, for which recordings wait for its computer. */
     account: String? = null,
-    onGetComputer: () -> Unit = {},
+    /** Opens the guide to the computer's Seogi (#232). */
+    onGuide: () -> Unit = {},
     onRecord: () -> Unit,
     onSettings: () -> Unit,
     onUploads: () -> Unit,
@@ -138,15 +139,15 @@ fun HomeScreen(
                 )
                 Hairline()
             }
-            val shown = entries.take(3)
-            shown.forEach { e ->
-                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account)
+            entries.take(3).forEach { e ->
+                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account, computer = computer)
                 val r = e.recording
                 ListLine(
                     e.title, l.state, l.sub, l.color, l.quiet, l.progress,
                     onClick = when {
                         e.meeting != null -> ({ onOpen(e) })
                         r != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
+                        ComputerSeen.waitsForComputer(e, account, computer) -> onGuide
                         else -> onUploads
                     },
                     onLongClick = when {
@@ -158,9 +159,12 @@ fun HomeScreen(
                 )
                 Hairline()
             }
-            // The minutes come from the computer: say where it stands while a line waits for it (#232).
-            if (shown.any { ComputerSeen.waitsForComputer(it, account) }) {
-                ComputerLine(computer, now, onGetComputer, Modifier.padding(top = 10.dp))
+            // While a recording here has no minutes, whatever its upload: that the
+            // computer writes them, once, and where it stands (#232).
+            val shown = ComputerSeen.shown(entries, account, computer, now, list = false)
+            if (shown.needsComputer) {
+                NeedsComputerLine(onGuide, Modifier.padding(top = 8.dp))
+                ComputerLine(shown.note, computer, account, now, onGuide)
             }
             Spacer(Modifier.height(10.dp))
         }

@@ -360,7 +360,10 @@ class Uploader(
     private suspend fun done(id: String, fileId: String) {
         finished++
         store.update(id) {
-            it.copy(upload = UploadState.UPLOADED, progress = 1f, error = null, driveFileId = fileId, sessionUri = null, account = account)
+            it.copy(
+                upload = UploadState.UPLOADED, progress = 1f, error = null, driveFileId = fileId, sessionUri = null, account = account,
+                uploadedAt = System.currentTimeMillis(),
+            )
         }
     }
 

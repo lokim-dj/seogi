@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,7 +101,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.withContext
 
-private enum class Screen { ONBOARDING, HOME, RECORDING, UPLOADS, SETTINGS, DICTATION, LICENSES, MEETING }
+private enum class Screen { ONBOARDING, HOME, RECORDING, UPLOADS, SETTINGS, DICTATION, LICENSES, MEETING, COMPUTER_GUIDE }
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as SeogiApp
@@ -464,6 +465,16 @@ class MainActivity : ComponentActivity() {
         var computerIntroDone by rememberSaveable { mutableStateOf(false) }
         var openEntry by rememberSaveable { mutableStateOf<String?>(null) }
         var openedFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
+        // The guide to the computer's Seogi goes back where it was opened (#232).
+        var guideFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
+        fun openGuide() {
+            guideFrom = screen
+            screen = Screen.COMPUTER_GUIDE
+        }
+        fun closeGuide() {
+            // Opened while recording or saving and the recording is done since: home, like the stop.
+            screen = if (guideFrom == Screen.RECORDING && RecorderService.state.value is RecState.Idle) Screen.HOME else guideFrom
+        }
         var dict by remember { mutableStateOf(dictationSetup()) }
         var dictOn by remember { mutableStateOf(DictationPrefs.isOn(this@MainActivity)) }
         val cpuSupported = remember { SpeechEngine.cpuSupportedHere() }
@@ -532,10 +543,15 @@ class MainActivity : ComponentActivity() {
                 openAppSettings()
             }
         }
+        // While a recording waits for its minutes, the meetings are read again as
+        // the clock moves, so they show up without a pull (#232); MeetingLook
+        // keeps it to once a minute, and only while the app is in front.
+        val waiting by rememberUpdatedState(entries.any { ComputerSeen.waitsForComputer(it, account, computer) })
         LaunchedEffect(Unit) {
             while (true) {
                 kotlinx.coroutines.delay(30_000)
                 now = System.currentTimeMillis()
+                if (waiting && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) app.refreshMeetings()
             }
         }
         LaunchedEffect(error) {
@@ -615,6 +631,7 @@ class MainActivity : ComponentActivity() {
             when (screen) {
                 Screen.LICENSES, Screen.DICTATION -> screen = Screen.SETTINGS
                 Screen.MEETING -> closeMeeting()
+                Screen.COMPUTER_GUIDE -> closeGuide()
                 else -> screen = Screen.HOME
             }
         }
@@ -631,6 +648,7 @@ class MainActivity : ComponentActivity() {
                 // First, that the minutes come from the computer (#232); then the questions.
                 Screen.ONBOARDING -> if (!computerIntroDone) {
                     ComputerIntro(
+                        account = account,
                         onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
                         onCopyComputer = { ComputerApp.copyLink(this@MainActivity) },
                         onNext = { computerIntroDone = true },
@@ -647,6 +665,13 @@ class MainActivity : ComponentActivity() {
                         settings.onboarded = true
                         screen = Screen.HOME
                     },
+                    onWhyComputer = ::openGuide,
+                )
+                Screen.COMPUTER_GUIDE -> ComputerIntro(
+                    account = account,
+                    onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
+                    onCopyComputer = { ComputerApp.copyLink(this@MainActivity) },
+                    onClose = ::closeGuide,
                 )
                 Screen.HOME -> HomeScreen(
                     rec = rec,
@@ -658,7 +683,7 @@ class MainActivity : ComponentActivity() {
                     signedIn = account != null,
                     computer = computer,
                     account = account,
-                    onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
+                    onGuide = ::openGuide,
                     onRecord = {
                         when {
                             rec !is RecState.Idle -> screen = Screen.RECORDING
@@ -697,6 +722,7 @@ class MainActivity : ComponentActivity() {
                     onMark = { RecorderService.mark(this@MainActivity) },
                     onStop = { RecorderService.stop(this@MainActivity) },
                     onDiscard = { RecorderService.discard(this@MainActivity) },
+                    onGuide = ::openGuide,
                 )
                 Screen.UPLOADS -> UploadsScreen(
                     recordings = recordings,
@@ -719,7 +745,7 @@ class MainActivity : ComponentActivity() {
                     reading = readingMeetings,
                     onPull = { app.refreshMeetings(now = true, pull = true) },
                     computer = computer,
-                    onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
+                    onGuide = ::openGuide,
                 )
                 Screen.MEETING -> {
                     val e = entries.firstOrNull { it.key == openEntry }
@@ -777,7 +803,7 @@ class MainActivity : ComponentActivity() {
                         else -> stringResource(R.string.off)
                     },
                     onDictation = { screen = Screen.DICTATION },
-                    onComputerApp = { open(ComputerApp.DOWNLOAD_URL) },
+                    onComputerApp = ::openGuide,
                     onCopyComputerApp = { ComputerApp.copyLink(this@MainActivity) },
                 )
                 Screen.DICTATION -> DictationScreen(

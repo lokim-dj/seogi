@@ -1,11 +1,13 @@
 package io.github.lokimdj.seogi
 
 import io.github.lokimdj.seogi.data.Ago
+import io.github.lokimdj.seogi.data.ComputerNote
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.DriveMeeting
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
+import io.github.lokimdj.seogi.data.Shown
 import io.github.lokimdj.seogi.data.UploadState
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +20,8 @@ import org.junit.Test
 
 /** Issue #232: the phone says plainly that the minutes wait for the computer's Seogi. */
 class ComputerSeenTest {
+    private val me = "a@example.com"
+
     private fun props(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 
     /** What the computer writes (docs/drive-folder.md): ms since 1970 as decimal digits. */
@@ -47,7 +51,6 @@ class ComputerSeenTest {
     @Test fun whichLinesWaitForTheComputer() {
         fun entry(state: UploadState, minutes: Boolean, to: String? = "a@example.com") =
             ListEntry(rec(state).copy(account = to), if (minutes) meeting() else null)
-        val me = "a@example.com"
         assertTrue(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = false), me))
         assertFalse(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = true), me))
         for (s in listOf(UploadState.WAITING, UploadState.UPLOADING, UploadState.FAILED)) {
@@ -59,6 +62,84 @@ class ComputerSeenTest {
         assertFalse(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = false, to = "b@example.com"), me))
         // A meeting from the computer alone is done, not waiting.
         assertFalse(ComputerSeen.waitsForComputer(ListEntry(null, meeting()), me))
+    }
+
+    /** The computer writes at most every 15 min and looks every 5: up to 30 min it is on, after that off or asleep. */
+    @Test fun onNowOrOffOrAsleep() {
+        val now = 10L * 24 * 3600_000
+        assertTrue(ComputerSeen.fresh(ComputerState.Seen(now - 1_000), now))
+        assertTrue(ComputerSeen.fresh(ComputerState.Seen(now - 30 * 60_000), now))
+        assertFalse(ComputerSeen.fresh(ComputerState.Seen(now - 30 * 60_000 - 1), now))
+        assertFalse(ComputerSeen.fresh(ComputerState.Seen(now - 3 * 3600_000), now))
+        // Its clock ahead of the phone's: on.
+        assertTrue(ComputerSeen.fresh(ComputerState.Seen(now + 120_000), now))
+        assertFalse(ComputerSeen.fresh(ComputerState.None, now))
+        assertFalse(ComputerSeen.fresh(ComputerState.Unknown, now))
+
+        assertEquals(ComputerNote.ON, ComputerSeen.note(ComputerState.Seen(now - 10 * 60_000), now))
+        assertEquals(ComputerNote.ASLEEP, ComputerSeen.note(ComputerState.Seen(now - 2 * 3600_000), now))
+        assertEquals(ComputerNote.NONE, ComputerSeen.note(ComputerState.None, now))
+        assertEquals(ComputerNote.SILENT, ComputerSeen.note(ComputerState.Unknown, now))
+    }
+
+    /** A computer that looked more than a day after the upload and wrote nothing will not write it by waiting. */
+    @Test fun minutesThatAreNeverComing() {
+        val day = 24 * 3600_000L
+        val up = rec(UploadState.UPLOADED).copy(account = me, uploadedAt = 100 * day)
+        assertFalse(ComputerSeen.neverComing(up, ComputerState.Seen(100 * day + day)))
+        assertTrue(ComputerSeen.neverComing(up, ComputerState.Seen(100 * day + day + 1)))
+        // Nothing known of the computer, or none: keeps waiting.
+        assertFalse(ComputerSeen.neverComing(up, ComputerState.Unknown))
+        assertFalse(ComputerSeen.neverComing(up, ComputerState.None))
+        // Not in Drive yet: the computer cannot have seen it.
+        assertFalse(ComputerSeen.neverComing(up.copy(upload = UploadState.WAITING), ComputerState.Seen(200 * day)))
+        // Uploaded before the time was kept: counted from the end of the recording.
+        val old = up.copy(uploadedAt = null, startedAt = 100 * day, durationMs = 3600_000)
+        assertFalse(ComputerSeen.neverComing(old, ComputerState.Seen(101 * day + 3600_000)))
+        assertTrue(ComputerSeen.neverComing(old, ComputerState.Seen(102 * day)))
+        // Such a line no longer waits, nor asks for the sentence.
+        val seen = ComputerState.Seen(102 * day)
+        assertFalse(ComputerSeen.waitsForComputer(ListEntry(old, null), me, seen))
+        assertFalse(ComputerSeen.awaitsMinutes(ListEntry(old, null), me, seen))
+        // Uploaded an hour before the computer looked: still waiting.
+        val fresh = up.copy(uploadedAt = 102 * day - 3600_000)
+        assertTrue(ComputerSeen.waitsForComputer(ListEntry(fresh, null), me, seen))
+    }
+
+    /** From the stop on, whatever the upload: a recording here without minutes awaits the computer. */
+    @Test fun whichRecordingsAwaitTheirMinutes() {
+        for (s in UploadState.entries) {
+            assertTrue(s.name, ComputerSeen.awaitsMinutes(ListEntry(rec(s).copy(account = me), null), me))
+        }
+        // Not yet uploaded, signed out (the login was skipped): awaits too.
+        assertTrue(ComputerSeen.awaitsMinutes(ListEntry(rec(UploadState.WAITING), null), null))
+        assertFalse(ComputerSeen.awaitsMinutes(ListEntry(rec(UploadState.UPLOADED).copy(account = me), meeting()), me))
+        assertFalse(ComputerSeen.awaitsMinutes(ListEntry(rec(UploadState.UPLOADED).copy(account = "b@example.com"), null), me))
+        assertFalse(ComputerSeen.awaitsMinutes(ListEntry(null, meeting()), me))
+    }
+
+    /** Which lines the home and the list show of the computer. */
+    @Test fun whichLineShowsWhen() {
+        val now = 10L * 24 * 3600_000
+        val on = ComputerState.Seen(now - 5 * 60_000)
+        val asleep = ComputerState.Seen(now - 5 * 3600_000)
+        val uploading = listOf(ListEntry(rec(UploadState.UPLOADING), null))
+        val uploaded = listOf(ListEntry(rec(UploadState.UPLOADED).copy(account = me, uploadedAt = now - 60_000), null))
+        val done = listOf(ListEntry(rec(UploadState.UPLOADED).copy(account = me), meeting()))
+
+        // Still uploading: the sentence already, and where the computer stands.
+        assertEquals(Shown(true, ComputerNote.ON), ComputerSeen.shown(uploading, me, on, now, list = false))
+        assertEquals(Shown(true, ComputerNote.ASLEEP), ComputerSeen.shown(uploaded, me, asleep, now, list = false))
+        assertEquals(Shown(true, ComputerNote.NONE), ComputerSeen.shown(uploaded, me, ComputerState.None, now, list = false))
+        assertEquals(Shown(true, ComputerNote.SILENT), ComputerSeen.shown(uploaded, me, ComputerState.Unknown, now, list = false))
+        // Signed out: the sentence, nothing of a computer this phone cannot see.
+        assertEquals(Shown(true, ComputerNote.SILENT), ComputerSeen.shown(uploading, null, ComputerState.None, now, list = false))
+        // Every recording has its minutes: nothing on the home; on the list, only a computer never connected.
+        assertEquals(Shown(false, ComputerNote.SILENT), ComputerSeen.shown(done, me, asleep, now, list = false))
+        assertEquals(Shown(false, ComputerNote.SILENT), ComputerSeen.shown(done, me, ComputerState.None, now, list = false))
+        assertEquals(Shown(false, ComputerNote.SILENT), ComputerSeen.shown(done, me, asleep, now, list = true))
+        assertEquals(Shown(false, ComputerNote.NONE), ComputerSeen.shown(emptyList(), me, ComputerState.None, now, list = true))
+        assertEquals(Shown(false, ComputerNote.SILENT), ComputerSeen.shown(emptyList(), null, ComputerState.None, now, list = true))
     }
 
     @Test fun howLongAgo() {

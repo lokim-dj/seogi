@@ -55,7 +55,11 @@ import kotlinx.coroutines.delay
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onStop: () -> Unit, onDiscard: () -> Unit = {}) {
+fun RecordingScreen(
+    rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onStop: () -> Unit, onDiscard: () -> Unit = {},
+    /** Opens the guide to the computer's Seogi, which writes the minutes (#232). */
+    onGuide: () -> Unit = {},
+) {
     var askDiscard by remember { mutableStateOf(false) }
     if (askDiscard) {
         ConfirmDialog(
@@ -89,6 +93,8 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
             BackBar(null, onBack)
             Spacer(Modifier.height(30.dp))
             T(stringResource(R.string.saving), size = 18.sp, color = pal.t3, quiet = true)
+            // Right after stopping, too: what happens next, and where (#232).
+            NeedsComputerLine(onGuide, Modifier.padding(top = 14.dp))
         }
         return
     }
@@ -107,6 +113,8 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
             )
             LevelBars(levels, Modifier.padding(top = 22.dp, bottom = 8.dp))
             T(stringResource(R.string.recording_note), size = 11.5.sp, color = pal.t3, quiet = true)
+            // Always here, small: the minutes come from the computer, not from this phone (#232).
+            NeedsComputerLine(onGuide, Modifier.padding(top = 2.dp))
         }
     }
     val marks: @Composable (Modifier) -> Unit = { modifier ->
