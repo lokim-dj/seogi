@@ -121,6 +121,17 @@ impl Secretary {
             let mut slots = lock(&self.slots);
             if let Some(old) = slots.get(&meeting.id) {
                 slot.parked = old.parked;
+                // A change the user made on a draft while the minutes are
+                // written does not set the progress line back (#227).
+                if meeting.status == Status::Working
+                    && meeting.has_draft()
+                    && old.summary.status == Status::Working
+                {
+                    slot.summary.stage = old.summary.stage.clone();
+                    slot.summary.percent = old.summary.percent;
+                    slot.summary.step = old.summary.step;
+                    slot.summary.steps = old.summary.steps;
+                }
             }
             slots.insert(meeting.id.clone(), slot);
         }
@@ -183,10 +194,22 @@ impl Secretary {
     }
 
     pub(super) fn progress(&self, id: &str, stage: &str, percent: u8) {
+        self.progress_steps(id, stage, percent, 0, 0);
+    }
+
+    /// [`progress`](Self::progress) with the requests of the stage done,
+    /// of how many, for the line under the meeting (#227).
+    pub(super) fn progress_steps(&self, id: &str, stage: &str, percent: u8, step: u32, steps: u32) {
         let moved = match lock(&self.slots).get_mut(id) {
-            Some(slot) if slot.summary.stage != stage || slot.summary.percent != percent => {
+            Some(slot)
+                if slot.summary.stage != stage
+                    || slot.summary.percent != percent
+                    || (slot.summary.step, slot.summary.steps) != (step, steps) =>
+            {
                 slot.summary.stage = stage.to_string();
                 slot.summary.percent = percent;
+                slot.summary.step = step;
+                slot.summary.steps = steps;
                 true
             }
             _ => false,

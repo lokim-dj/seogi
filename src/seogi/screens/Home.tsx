@@ -936,7 +936,13 @@ function Status({ meeting }: { meeting: MeetingSummary }) {
         <span className="st grid justify-items-end">
           {meeting.stage === "transcribing"
             ? t("home.stagePercent", { stage, percent: meeting.percent })
-            : stage}
+            : (meeting.steps ?? 0) > 0
+              ? t("home.stageSteps", {
+                  stage,
+                  step: meeting.step ?? 0,
+                  steps: meeting.steps,
+                })
+              : stage}
           <span className="pbar">
             <i
               style={{

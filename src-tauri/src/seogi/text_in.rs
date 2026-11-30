@@ -911,8 +911,9 @@ mod end_to_end {
             feedback_rules: "",
             provider: &provider,
             secrets: &|_| None,
+            pace: minutes::Pace::default(),
         };
-        let output = minutes::write(&input, &|_| {}, &AtomicBool::new(false))
+        let output = minutes::write(&input, &|_| {}, &AtomicBool::new(false), None)
             .unwrap()
             .unwrap();
         let mut written = output.minutes;

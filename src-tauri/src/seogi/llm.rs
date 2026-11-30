@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use log::{debug, warn};
+use log::{debug, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -20,6 +20,106 @@ use super::platform::{find_program, hide_console};
 
 /// How long one request may take before it is given up on.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// What the error says when a request was stopped by [`within`] for taking
+/// far longer than the others, or for saying nothing for too long: the
+/// caller sends it again.
+pub const CUT_SLOW: &str = "took far longer than usual and was stopped";
+
+/// When a request of a command-line tool is stopped (#227): after `quiet`
+/// with no sign of work from the tool, or after `whole` in all. A request
+/// that stalls shows it by going quiet, where one that works goes on
+/// printing its events (see [`run_tool`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub quiet: Duration,
+    pub whole: Duration,
+}
+
+impl Limits {
+    /// Only a time in all, for a tool whose silence says nothing.
+    pub fn whole(whole: Duration) -> Self {
+        Self {
+            quiet: whole,
+            whole,
+        }
+    }
+}
+
+thread_local! {
+    /// The limits [`within`] set for the requests made on this thread.
+    static CALL_LIMIT: std::cell::Cell<Option<Limits>> = const { std::cell::Cell::new(None) };
+    /// What the requests made on this thread sent and got, since it was
+    /// last taken ([`take_tally`]).
+    static TALLY: std::cell::Cell<Tally> = const { std::cell::Cell::new(Tally::ZERO) };
+}
+
+/// Runs `ask` with the requests it makes on this thread stopped at `limit`
+/// instead of [`REQUEST_TIMEOUT`] (#227). Only a command-line tool is
+/// stopped this way: its process is ended, so the stopped request stops
+/// using the plan. A request over HTTP runs to its own end, because a key's
+/// request is paid for however it ends and a model on this computer is not
+/// faster when asked again.
+pub fn within<T>(limit: Option<Limits>, ask: impl FnOnce() -> T) -> T {
+    let before = CALL_LIMIT.with(|cell| cell.replace(limit));
+    let answer = ask();
+    CALL_LIMIT.with(|cell| cell.set(before));
+    answer
+}
+
+/// How much was asked of the models (#227): every request really sent,
+/// a model refused and its tool's own choice asked instead counted twice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Requests sent.
+    pub calls: usize,
+    /// Characters sent (instructions and text), and answered.
+    pub sent: usize,
+    pub answered: usize,
+    /// Tokens, where the tool says: read (cached ones included) and written.
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+}
+
+impl Tally {
+    const ZERO: Tally = Tally {
+        calls: 0,
+        sent: 0,
+        answered: 0,
+        tokens_in: 0,
+        tokens_out: 0,
+    };
+
+    /// Adds `other` to this.
+    pub fn add(&mut self, other: Tally) {
+        self.calls += other.calls;
+        self.sent += other.sent;
+        self.answered += other.answered;
+        self.tokens_in += other.tokens_in;
+        self.tokens_out += other.tokens_out;
+    }
+}
+
+/// What the requests made on this thread sent since the last time, and
+/// starts counting again.
+pub fn take_tally() -> Tally {
+    TALLY.with(|cell| cell.replace(Tally::ZERO))
+}
+
+/// Counts one request as sent, as [`complete`] does, for tests of what
+/// counts the requests.
+#[cfg(test)]
+pub fn tests_count_call() {
+    count(|tally| tally.calls += 1);
+}
+
+fn count(change: impl FnOnce(&mut Tally)) {
+    TALLY.with(|cell| {
+        let mut tally = cell.get();
+        change(&mut tally);
+        cell.set(tally);
+    });
+}
 
 /// Where the summary model runs. The default is local and free.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -85,16 +185,14 @@ impl Provider {
         }
     }
 
-    /// How many requests may be in flight at once. A model on this computer
-    /// answers one at a time whatever is asked of it, and an API key has a
-    /// rate limit that a burst runs into. A signed-in command-line tool takes
-    /// a few side by side, which is what keeps a meeting of two hours from
-    /// taking an hour to write up.
+    /// How many requests may be in flight at once: one, whatever the way.
+    /// A model on this computer answers one at a time whatever is asked of
+    /// it, an API key has a rate limit that a burst runs into, and three at
+    /// once on one signed-in plan made the slow requests of #227 (the
+    /// maintainer's decision there: one at a time, more only when measured
+    /// to be faster).
     pub fn at_once(&self) -> usize {
-        match self {
-            Provider::ClaudeCli { .. } | Provider::CodexCli { .. } => 3,
-            _ => 1,
-        }
+        1
     }
 
     /// The same tool with the model it picks itself, for when the model the
@@ -945,6 +1043,10 @@ fn complete_with(
     secrets: Secrets<'_>,
 ) -> Result<Value> {
     let started = Instant::now();
+    count(|tally| {
+        tally.calls += 1;
+        tally.sent += request.system.chars().count() + request.user.chars().count();
+    });
     // A model saved before ADR 0002 that answers from a server is not sent
     // (decision 2).
     refuse_off_computer(provider)?;
@@ -969,6 +1071,7 @@ fn complete_with(
             anthropic(model, api_key, request)?
         }
     };
+    count(|tally| tally.answered += text.chars().count());
     debug!(
         "{} answered {} chars in {:.1}s",
         provider.label(),
@@ -1274,13 +1377,41 @@ fn text_models(names: Vec<String>) -> Vec<String> {
 }
 
 /// Runs a command-line tool with `input` on its stdin and returns its
-/// stdout. The tool is killed if it runs past the request timeout.
-fn run_tool(mut command: Command, input: &str, name: &str) -> Result<String> {
+/// stdout. The tool is killed if it runs past the request timeout, or the
+/// limits [`within`] set.
+fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
+    run_tool_watched(command, input, name, None).map(|(stdout, _)| stdout)
+}
+
+/// What a tool printed, line by line, with the seconds after its start each
+/// line came.
+type Timeline = Vec<(f32, String)>;
+
+/// [`run_tool`], with the lines of its output timed. With `work`, a tool
+/// that prints no line `work` counts as a sign of work for the `quiet`
+/// limit is stopped then (#227): a tool that prints its events as it goes
+/// can be seen to have stalled long before its time is up.
+fn run_tool_watched(
+    mut command: Command,
+    input: &str,
+    name: &str,
+    work: Option<fn(&str) -> bool>,
+) -> Result<(String, Timeline)> {
+    use std::io::BufRead;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     hide_console(&mut command);
+    // Its own process group, so a request stopped for being slow ends with
+    // whatever the tool started (an npm install's `codex` is a wrapper that
+    // starts the real one).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let started = Instant::now();
     let mut child = command
         .spawn()
         .with_context(|| format!("could not start {name}"))?;
@@ -1293,47 +1424,131 @@ fn run_tool(mut command: Command, input: &str, name: &str) -> Result<String> {
     });
     let stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
-    let read = |mut pipe: Box<dyn std::io::Read + Send>| {
+    // When the last sign of work came, in milliseconds after the start.
+    let worked = Arc::new(AtomicU64::new(0));
+    let out = {
+        let worked = Arc::clone(&worked);
         std::thread::spawn(move || {
             let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            text
+            let mut timeline: Timeline = Vec::new();
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line).unwrap_or(0) > 0 {
+                let said = String::from_utf8_lossy(&line).into_owned();
+                let at = started.elapsed();
+                if work.is_some_and(|work| work(said.trim())) {
+                    worked.store(at.as_millis() as u64, Ordering::Release);
+                }
+                timeline.push((at.as_secs_f32(), said.trim_end().to_string()));
+                text.push_str(&said);
+                line.clear();
+            }
+            (text, timeline)
         })
     };
-    let out = read(Box::new(stdout));
-    let err = read(Box::new(stderr));
+    let err = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut { stderr }, &mut text);
+        text
+    });
 
-    let started = Instant::now();
+    let limit = CALL_LIMIT.with(std::cell::Cell::get);
+    let whole = limit.map_or(REQUEST_TIMEOUT, |limit| limit.whole.min(REQUEST_TIMEOUT));
+    let quiet = limit.filter(|_| work.is_some()).map(|limit| limit.quiet);
     let status = loop {
         match child
             .try_wait()
             .with_context(|| format!("could not wait for {name}"))?
         {
             Some(status) => break status,
-            None if started.elapsed() > REQUEST_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!(
-                    "{name} did not answer within {} minutes",
-                    REQUEST_TIMEOUT.as_secs() / 60
-                );
+            None => {
+                let now = started.elapsed();
+                let last = Duration::from_millis(worked.load(Ordering::Acquire));
+                if quiet.is_some_and(|quiet| now.saturating_sub(last) > quiet) {
+                    end_tree(&mut child);
+                    bail!(
+                        "{name} {CUT_SLOW} after {}s, {}s without a sign of work",
+                        now.as_secs(),
+                        now.saturating_sub(last).as_secs()
+                    );
+                }
+                if now > whole {
+                    end_tree(&mut child);
+                    if limit.is_some() && whole < REQUEST_TIMEOUT {
+                        bail!("{name} {CUT_SLOW} after {}s", now.as_secs());
+                    }
+                    bail!(
+                        "{name} did not answer within {} minutes",
+                        REQUEST_TIMEOUT.as_secs() / 60
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
-            None => std::thread::sleep(Duration::from_millis(100)),
         }
     };
     let _ = writer.join();
-    let stdout = out.join().unwrap_or_default();
+    let (stdout, timeline) = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
+    // A tool that prints its events says what went wrong among them.
+    if !status.success() && work.is_some() {
+        if let Some(reason) = stream_error(&stdout) {
+            bail!("{name} failed: {reason}");
+        }
+    }
     if !status.success() && stdout.trim().is_empty() {
+        // The line that says what went wrong, else the last one.
         let reason = stderr
             .lines()
-            .last()
+            .find(|line| line.trim_start().to_lowercase().starts_with("error"))
+            .or_else(|| stderr.lines().rev().find(|line| !line.trim().is_empty()))
             .unwrap_or("it failed")
             .trim()
             .to_string();
         bail!("{name} failed: {reason}");
     }
-    Ok(stdout)
+    Ok((stdout, timeline))
+}
+
+/// The last error a tool's stream of events gives: Codex's `error` or
+/// `turn.failed` event, or Claude Code's result marked as an error.
+fn stream_error(stdout: &str) -> Option<String> {
+    stdout.lines().rev().find_map(|line| {
+        let event: Value = serde_json::from_str(line.trim()).ok()?;
+        let kind = event.get("type").and_then(Value::as_str)?;
+        let message = match kind {
+            "turn.failed" => event.get("error").and_then(|e| e.get("message")),
+            "error" => event.get("message"),
+            "result" if event.get("is_error").and_then(Value::as_bool) == Some(true) => {
+                event.get("result")
+            }
+            _ => None,
+        };
+        message.and_then(Value::as_str).map(str::to_string)
+    })
+}
+
+/// Ends a tool and every process it started, then waits for it.
+fn end_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The tool leads its own process group (see `run_tool`).
+        if let Ok(group) = i32::try_from(child.id()) {
+            // SAFETY: killpg only sends a signal to the group that `child`
+            // leads; it touches no memory.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut taskkill = Command::new("taskkill");
+        taskkill.args(["/T", "/F", "/PID", &child.id().to_string()]);
+        hide_console(&mut taskkill);
+        let _ = taskkill.output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Where Claude Code's command-line tool is, if it is installed.
@@ -1408,9 +1623,48 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
         // Away from any project folder, so nothing of one is read.
         .current_dir(std::env::temp_dir());
     let envelope: Value = if images.is_empty() {
-        command.args(["--output-format", "json"]);
-        let stdout = run_tool(command, request.user, "Claude Code")?;
-        serde_json::from_str(stdout.trim()).context("Claude Code's answer could not be read")?
+        // Streamed, token by token: a request that stalls goes quiet, and
+        // is stopped then (#227). The last record is the result.
+        command.args([
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+        ]);
+        let (stdout, timeline) =
+            run_tool_watched(command, request.user, "Claude Code", Some(|_| true))?;
+        let result = stdout
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|record| record.get("type").and_then(Value::as_str) == Some("result"))
+            .ok_or_else(|| anyhow!("Claude Code gave no result"))?;
+        let usage = result.get("usage");
+        let tokens = |key: &str| {
+            usage
+                .and_then(|usage| usage.get(key))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        };
+        count(|tally| {
+            tally.tokens_in += tokens("input_tokens")
+                + tokens("cache_creation_input_tokens")
+                + tokens("cache_read_input_tokens");
+            tally.tokens_out += tokens("output_tokens");
+        });
+        let first = timeline
+            .iter()
+            .find(|(_, line)| line.contains("content_block_delta"))
+            .map_or(0.0, |(at, _)| *at);
+        info!(
+            "Claude Code: first words at {first:.0}s, done at {:.0}s; {} tokens read, {} written",
+            timeline.last().map_or(0.0, |(at, _)| *at),
+            tokens("input_tokens")
+                + tokens("cache_creation_input_tokens")
+                + tokens("cache_read_input_tokens"),
+            tokens("output_tokens")
+        );
+        result
     } else {
         // Pictures go in as one message of the streamed form, and the
         // answer comes back as a stream whose last record is the result.
@@ -1467,9 +1721,119 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
         .ok_or_else(|| anyhow!("Claude Code's answer has no text"))
 }
 
+/// Set once Codex said it does not know the options that keep its
+/// requests light (an old Codex): it is asked the plain way from then on.
+static PLAIN_CODEX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The options that keep a request of the minutes light (#227): the
+/// user's own Codex settings (the tools and servers they connected for
+/// their own work, which every request would start) are not read, the
+/// session is not saved, and the events are printed as they come, so a
+/// request that stalls is seen and the log tells where the time went.
+/// Codex still signs in from its own folder.
+const LIGHT_CODEX: [&str; 5] = [
+    "--ignore-user-config",
+    "--ephemeral",
+    "--json",
+    "-c",
+    "model_reasoning_summary=\"auto\"",
+];
+
 fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let plain = PLAIN_CODEX.load(std::sync::atomic::Ordering::Acquire);
+    match codex_cli_as(model, request, images, !plain) {
+        Err(e) if !plain && is_unknown_option(&format!("{e:#}")) => {
+            warn!(
+                "Codex does not know the options of a light request ({e:#}); asking the plain way"
+            );
+            PLAIN_CODEX.store(true, std::sync::atomic::Ordering::Release);
+            codex_cli_as(model, request, images, false)
+        }
+        other => other,
+    }
+}
+
+/// Whether a tool's error says it was given an option it does not know.
+fn is_unknown_option(error: &str) -> bool {
+    error.contains("unexpected argument") || error.contains("unrecognized")
+}
+
+/// Whether a line of `codex exec --json` shows Codex at work: any event
+/// but one that says it lost the connection and is trying again.
+fn codex_works(line: &str) -> bool {
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+    let item_kind = event
+        .get("item")
+        .and_then(|item| item.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    kind != "error" && item_kind != "error"
+}
+
+/// One line for the log from the events of one Codex request: when it
+/// started, when the first item and the end came, the tokens, and every
+/// reconnection or error with its time, to tell where a slow request lost
+/// its time (#227).
+fn codex_story(timeline: &Timeline) -> (String, u64, u64) {
+    let mut steps: Vec<String> = Vec::new();
+    let mut troubles: Vec<String> = Vec::new();
+    let (mut read, mut written) = (0, 0);
+    let mut first_item = None;
+    for (at, line) in timeline {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "thread.started" | "turn.started" | "turn.completed" | "turn.failed" => {
+                steps.push(format!("{kind} {at:.0}s"));
+            }
+            "item.completed" if first_item.is_none() => first_item = Some(*at),
+            _ => {}
+        }
+        let message = event
+            .get("message")
+            .or_else(|| event.get("error").and_then(|e| e.get("message")))
+            .or_else(|| event.get("item").and_then(|i| i.get("message")))
+            .and_then(Value::as_str);
+        if kind == "error" || kind == "turn.failed" || message.is_some() {
+            if let Some(message) = message {
+                troubles.push(format!(
+                    "{at:.0}s {}",
+                    message.chars().take(120).collect::<String>()
+                ));
+            }
+        }
+        if let Some(usage) = event.get("usage") {
+            let get = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            read = get("input_tokens");
+            written = get("output_tokens");
+        }
+    }
+    if let Some(at) = first_item {
+        steps.push(format!("first item {at:.0}s"));
+    }
+    let mut story = steps.join(", ");
+    if read + written > 0 {
+        story.push_str(&format!("; {read} tokens read, {written} written"));
+    }
+    if !troubles.is_empty() {
+        story.push_str(&format!("; {}", troubles.join(" | ")));
+    }
+    (story, read, written)
+}
+
+fn codex_cli_as(
+    model: &str,
+    request: &Request<'_>,
+    images: &[PathBuf],
+    light: bool,
+) -> Result<String> {
     let codex = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
-    // Requests run side by side: each needs a folder of its own.
+    // Requests may run side by side: each needs a folder of its own.
     static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let scratch = std::env::temp_dir().join(format!(
         "seogi-codex-{}-{}-{}",
@@ -1485,8 +1849,11 @@ fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<S
     let result = (|| {
         std::fs::write(&schema_path, request.schema.to_string())?;
         let mut command = Command::new(codex);
+        command.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"]);
+        if light {
+            command.args(LIGHT_CODEX);
+        }
         command
-            .args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"])
             .arg("--output-schema")
             .arg(&schema_path)
             .arg("--output-last-message")
@@ -1500,8 +1867,26 @@ fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<S
         }
         command.arg("-");
         let prompt = format!("{}\n\n{}", request.system, request.user);
-        run_tool(command, &prompt, "Codex")?;
-        std::fs::read_to_string(&answer_path).context("Codex left no answer")
+        // Watched for quiet only when its events are printed.
+        let work: Option<fn(&str) -> bool> = if light { Some(codex_works) } else { None };
+        let (stdout, timeline) = run_tool_watched(command, &prompt, "Codex", work)?;
+        if light {
+            let (story, read, written) = codex_story(&timeline);
+            count(|tally| {
+                tally.tokens_in += read;
+                tally.tokens_out += written;
+            });
+            info!("Codex: {story}");
+        }
+        match std::fs::read_to_string(&answer_path) {
+            Ok(answer) => Ok(answer),
+            // What Codex said went wrong, so a plan run out or a refused
+            // model is told as such.
+            Err(e) => match stream_error(&stdout) {
+                Some(reason) => bail!("Codex failed: {reason}"),
+                None => Err(e).context("Codex left no answer"),
+            },
+        }
     })();
     if let Err(e) = std::fs::remove_dir_all(&scratch) {
         warn!("Could not remove {}: {e}", scratch.display());
@@ -1733,6 +2118,150 @@ fn listed_models(listed: Option<Value>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #227: a tool that takes far longer than the limit set for it is
+    /// ended there, not left to run for the full quarter hour, and says so
+    /// in a way the caller knows to send it again.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_running_past_its_limit_is_stopped() {
+        let started = Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        let error = within(Some(Limits::whole(Duration::from_millis(300))), || {
+            run_tool(slow, "", "Codex")
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_SLOW), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // A tool that is a wrapper around another: the one it started is
+        // ended too.
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("pid");
+        let mut wrapper = Command::new("sh");
+        wrapper.arg("-c").arg(format!(
+            "sleep 30 & echo $! > '{}'; wait",
+            pid_file.display()
+        ));
+        let error = within(Some(Limits::whole(Duration::from_millis(500))), || {
+            run_tool(wrapper, "", "Codex")
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_SLOW), "{error:#}");
+        let inner: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        // Gone, or a zombie waiting to be reaped: not running.
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &inner.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+        assert!(
+            state.is_empty() || state.starts_with('Z'),
+            "the process the wrapper started is still running ({state})"
+        );
+
+        // Without a limit, or after one, a tool that answers in time is
+        // read as before.
+        let mut quick = Command::new("cat");
+        quick.arg("-");
+        assert_eq!(run_tool(quick, "{}", "Codex").unwrap(), "{}");
+        let mut quick = Command::new("cat");
+        quick.arg("-");
+        let answer = within(Some(Limits::whole(Duration::from_secs(20))), || {
+            run_tool(quick, "{\"a\":1}", "Codex")
+        });
+        assert_eq!(answer.unwrap(), "{\"a\":1}");
+        assert_eq!(CALL_LIMIT.with(std::cell::Cell::get), None);
+    }
+
+    /// #227: a tool that prints its events is stopped once it goes quiet,
+    /// long before its time in all is up; one that keeps working is not,
+    /// and lines that only say it is reconnecting are no sign of work.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_goes_quiet_is_stopped() {
+        let limits = Limits {
+            quiet: Duration::from_millis(700),
+            whole: Duration::from_secs(20),
+        };
+        let started = Instant::now();
+        let mut stalls = Command::new("sh");
+        stalls
+            .arg("-c")
+            .arg("echo '{\"type\":\"turn.started\"}'; sleep 30");
+        let error = within(Some(limits), || {
+            run_tool_watched(stalls, "", "Codex", Some(codex_works))
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_SLOW), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // Only reconnecting: quiet all the same.
+        let mut reconnects = Command::new("sh");
+        reconnects.arg("-c").arg(
+            "for i in 1 2 3 4 5 6 7 8 9 10; do echo '{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}'; sleep 0.2; done; sleep 30",
+        );
+        let started = Instant::now();
+        let error = within(Some(limits), || {
+            run_tool_watched(reconnects, "", "Codex", Some(codex_works))
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_SLOW), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // At work all along (a line every 0.3 s for 1.5 s): answered.
+        let mut works = Command::new("sh");
+        works.arg("-c").arg(
+            "for i in 1 2 3 4 5; do echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\"}}'; sleep 0.3; done; echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1200,\"output_tokens\":80}}'",
+        );
+        let (_, timeline) = within(Some(limits), || {
+            run_tool_watched(works, "", "Codex", Some(codex_works))
+        })
+        .unwrap();
+        assert_eq!(timeline.len(), 6);
+        let (story, read, written) = codex_story(&timeline);
+        assert_eq!((read, written), (1200, 80));
+        assert!(story.contains("turn.completed"), "{story}");
+    }
+
+    /// #227: with its events on stdout, Codex's own words for what went
+    /// wrong are what the error says, so a plan run out or a refused model
+    /// is told as such.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_fails_in_its_events_says_why() {
+        let mut fails = Command::new("sh");
+        fails.arg("-c").arg(
+            "echo '{\"type\":\"turn.started\"}'; echo '{\"type\":\"turn.failed\",\"error\":{\"message\":\"You have hit your usage limit.\"}}'; exit 1",
+        );
+        let error = run_tool_watched(fails, "", "Codex", Some(codex_works)).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(hit_limit(&text), "{text}");
+        assert_eq!(
+            stream_error("{\"type\":\"error\",\"message\":\"model is not supported\"}\n"),
+            Some("model is not supported".to_string())
+        );
+        assert_eq!(stream_error("{\"type\":\"turn.completed\"}"), None);
+    }
+
+    #[test]
+    fn an_old_codex_is_told_by_its_unknown_option() {
+        assert!(is_unknown_option(
+            "Codex failed: error: unexpected argument '--ignore-user-config' found"
+        ));
+        assert!(!is_unknown_option("Codex failed: stream disconnected"));
+        assert!(!codex_works(
+            "{\"type\":\"error\",\"message\":\"Reconnecting... 2/5\"}"
+        ));
+        assert!(codex_works("{\"type\":\"turn.started\"}"));
+        assert!(!codex_works("not json"));
+    }
 
     #[test]
     fn a_question_goes_to_the_chosen_way_then_only_to_this_computer() {
