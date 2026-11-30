@@ -458,7 +458,7 @@ class DictationTest {
         assertFalse(s.on)
         assertTrue(s.typed(Mode.IDLE)) // the user types by hand
         assertTrue(s.on)
-        assertFalse("already back", s.typed(Mode.IDLE))
+        assertTrue("every keystroke keeps it back", s.typed(Mode.IDLE))
         s.shown(true) // still typing on that keyboard: it does not grow
         assertTrue(s.on)
         s.shown(false) // the keyboard closes
@@ -478,6 +478,16 @@ class DictationTest {
         assertFalse(s.typed(Mode.LISTENING))
         assertFalse(s.typed(Mode.WORKING))
         assertFalse(s.on)
+    }
+
+    @Test fun typingAfterListeningStepsTheKeyBackAgain() {
+        val s = KeyStepBack()
+        s.shown(true)
+        s.typed(Mode.IDLE)
+        // listening grew the key without a touch (a TalkBack tap); back to idle, typing again
+        assertFalse(s.typed(Mode.LISTENING))
+        assertTrue(s.on)
+        assertTrue(s.typed(Mode.IDLE))
     }
 
     @Test fun withoutAccessibilityTheKeyStaysUp() {

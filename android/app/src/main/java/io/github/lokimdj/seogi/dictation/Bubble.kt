@@ -227,9 +227,12 @@ class KeyStepBack {
     var on = false
         private set
 
-    /** The user typed by hand; true when the key should step back now. */
+    /**
+     * The user typed by hand; true when the key should stand back now (also
+     * on later keystrokes, so a key that grew while listening goes back).
+     */
     fun typed(mode: BubbleGesture.Mode): Boolean {
-        if (mode != BubbleGesture.Mode.IDLE || on) return false
+        if (mode != BubbleGesture.Mode.IDLE) return false
         on = true
         return true
     }

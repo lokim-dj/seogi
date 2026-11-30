@@ -474,6 +474,8 @@ class DictationService : Service() {
 
     /** A tap from TalkBack: start, stop and write, or stop waiting for the text. */
     private fun tap() {
+        // A TalkBack tap is a touch: full size again, like a finger on the key.
+        stepBack.touched()
         when (mode) {
             BubbleGesture.Mode.IDLE -> startListening()
             BubbleGesture.Mode.LISTENING -> stopAndWrite()
