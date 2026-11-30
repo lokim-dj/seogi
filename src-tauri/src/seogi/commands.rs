@@ -1588,8 +1588,8 @@ pub fn seogi_try_notification(app: AppHandle, title: String, body: String) -> Re
 }
 
 /// Shows one of a meeting's files selected in Finder or Explorer: `minutes`
-/// (회의록.md), `recording` (the original recording), or the one-page
-/// summary saved as `card_png` or `card_pdf`.
+/// (회의록.md), `recording` (the original recording), the one-page summary
+/// saved as `card_png` or `card_pdf`, or the meeting report (`report`).
 #[tauri::command]
 #[specta::specta]
 pub fn seogi_reveal(
@@ -1605,6 +1605,7 @@ pub fn seogi_reveal(
         "recording" => folder.join(secretary.meeting(&id).map_err(text)?.audio_file),
         "card_png" => folder.join(card_file("png")?),
         "card_pdf" => folder.join(card_file("pdf")?),
+        "report" => folder.join(card_file("report")?),
         _ => folder.clone(),
     };
     // Minutes not written yet: the folder they will be in.
@@ -1615,10 +1616,12 @@ pub fn seogi_reveal(
 }
 
 /// The name the one-page summary ("한 장 요약") is saved under in a
-/// meeting's folder, as a phone picture (`png`) or an A4 page (`pdf`).
+/// meeting's folder, as a phone picture (`png`) or an A4 page (`pdf`); or
+/// the meeting report (`report`), whose first page is that A4 page.
 fn card_file(kind: &str) -> Result<String, String> {
     match kind {
         "png" | "pdf" => Ok(format!("한 장 요약.{kind}")),
+        "report" => Ok("회의 보고서.pdf".to_string()),
         _ => Err(format!("not a kind of summary: {kind}")),
     }
 }
@@ -1640,7 +1643,8 @@ fn card_bytes(data: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Saves the one-page summary the screen drew (`data`, base64) into the
-/// meeting's folder as 한 장 요약.png or 한 장 요약.pdf, replacing one saved
+/// meeting's folder as 한 장 요약.png or 한 장 요약.pdf, or the meeting
+/// report as 회의 보고서.pdf (`kind` is `report`), replacing one saved
 /// before; nothing else in the folder is touched. Returns the file's path.
 #[tauri::command]
 #[specta::specta]
@@ -1800,6 +1804,7 @@ mod tests {
     fn the_summary_is_saved_only_as_png_or_pdf() {
         assert_eq!(card_file("png").unwrap(), "한 장 요약.png");
         assert_eq!(card_file("pdf").unwrap(), "한 장 요약.pdf");
+        assert_eq!(card_file("report").unwrap(), "회의 보고서.pdf");
         assert!(card_file("md").is_err());
         assert!(card_file("../x").is_err());
     }

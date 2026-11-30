@@ -8,6 +8,7 @@ import DocumentWords from "../../components/DocumentWords";
 import { Marked } from "../../components/Found";
 import Feedback from "../../components/Feedback";
 import { PlayGlyph } from "../../components/icons";
+import { useReport } from "../../components/Report";
 import MeetingContext from "../../components/MeetingContext";
 import { PeopleLine } from "../../components/People";
 import { useConfirmRedo } from "../../components/Edit";
@@ -153,6 +154,7 @@ export function Sheet({
 
   const start = meeting.started_at_ms;
   const end = start + meeting.duration_ms;
+  const report = useReport(meeting);
   const late = lateMinutes(meeting);
   // Only for a consultation: colleagues and memos often start straight in.
   const midTalk =
@@ -175,16 +177,21 @@ export function Sheet({
           )}
         </h1>
         {onCard ? (
-          <button
-            type="button"
-            className="ib"
-            data-card-open=""
-            onClick={onCard}
-          >
-            {t("card.open")}
-          </button>
+          <span className="flex shrink-0 gap-1">
+            <button
+              type="button"
+              className="ib"
+              data-card-open=""
+              onClick={onCard}
+            >
+              {t("card.open")}
+            </button>
+            {report.key}
+          </span>
         ) : null}
       </div>
+      {onCard ? report.status : null}
+      {report.maker}
       <div className="a-meta">
         <span>{`${fullDay(start, i18n.language)} ${hm(start)}`}</span>
         {meeting.duration_ms > 0 ? (

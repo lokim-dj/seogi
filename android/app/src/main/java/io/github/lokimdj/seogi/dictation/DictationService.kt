@@ -256,6 +256,7 @@ class DictationService : Service() {
         if (wait != null && wait > 0) main.postDelayed(settle, wait)
         // Put up again when the way changed: the accessibility overlay belongs to that service.
         if (view != null && viewWay != way) removeBubble()
+        stepBack.shown(presence.shown)
         if (presence.shown) showBubble() else removeBubble()
         // The keyboard came up, went or changed height: keep the key off it.
         if (view != null && floor() != placedFloor) placeAt(DictationPrefs.place(this))
@@ -323,7 +324,7 @@ class DictationService : Service() {
             host.addView(v, p)
             view = v
             keyWm = host
-            if (steppedBack) v.stepBack(true, animate = false)
+            if (stepBack.on) v.stepBack(true, animate = false)
         } catch (e: Exception) {
             Log.w(TAG, "could not show the key", e)
             params = null
@@ -403,15 +404,15 @@ class DictationService : Service() {
 
     /**
      * Once the user types by hand the key steps back (small and faint) and
-     * stays so, also when it goes and comes back with the keyboard, until the
-     * user touches it: it should not pop up big in the middle of typing.
+     * stays so while that keyboard is up, until the user touches it: it should
+     * not pop up big in the middle of typing. When the key goes with the
+     * keyboard the step-back is forgotten, so a keyboard opened again brings
+     * the key up at full size, where it is easy to find ([KeyStepBack], #218).
      */
-    private var steppedBack = false
+    private val stepBack = KeyStepBack()
 
     private fun typedByHand() {
-        if (mode != BubbleGesture.Mode.IDLE) return
-        steppedBack = true
-        view?.stepBack(true)
+        if (stepBack.typed(mode)) view?.stepBack(true)
     }
 
     /** A touch that began off the face (in the window's margin) is let go whole. */
@@ -427,7 +428,7 @@ class DictationService : Service() {
         if (offFace) return
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                steppedBack = false
+                stepBack.touched()
                 dragScreen = screen()
                 dragMargin = sideMargin()
                 view?.press()
@@ -473,6 +474,8 @@ class DictationService : Service() {
 
     /** A tap from TalkBack: start, stop and write, or stop waiting for the text. */
     private fun tap() {
+        // A TalkBack tap is a touch: full size again, like a finger on the key.
+        stepBack.touched()
         when (mode) {
             BubbleGesture.Mode.IDLE -> startListening()
             BubbleGesture.Mode.LISTENING -> stopAndWrite()

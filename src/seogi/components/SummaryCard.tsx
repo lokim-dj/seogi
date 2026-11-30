@@ -28,7 +28,7 @@ import pretendardVariable from "pretendard/dist/web/variable/woff2/PretendardVar
 export type CardTheme = "dark" | "light";
 
 /** The width the card is drawn on; every size is in its units. */
-const UNITS = 540;
+export const UNITS = 540;
 /** Height over width of each shape. */
 const RATIO: Record<CardFormat, number> = { kakao: 5 / 4, a4: 297 / 210 };
 /** How much larger than the drawing the saved picture is: 1080 pixels wide
@@ -455,7 +455,7 @@ function blobOf(
   );
 }
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   let text = "";
   for (let at = 0; at < bytes.length; at += 0x8000) {
     text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
@@ -471,13 +471,22 @@ async function pngOf(node: HTMLElement): Promise<Uint8Array> {
   );
 }
 
-/** The A4 page as a PDF holding the picture. */
-async function pdfOf(node: HTMLElement): Promise<Uint8Array> {
+/** The A4 page as a JPEG picture, as the PDF holds it (and page 1 of the
+ *  meeting report). */
+export async function a4Picture(
+  node: HTMLElement,
+): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
   const canvas = await draw(node, "a4");
   const jpeg = new Uint8Array(
     await (await blobOf(canvas, "image/jpeg", 0.92)).arrayBuffer(),
   );
-  return jpegPdf(jpeg, canvas.width, canvas.height, A4_POINTS);
+  return { jpeg, width: canvas.width, height: canvas.height };
+}
+
+/** The A4 page as a PDF holding the picture. */
+async function pdfOf(node: HTMLElement): Promise<Uint8Array> {
+  const { jpeg, width, height } = await a4Picture(node);
+  return jpegPdf(jpeg, width, height, A4_POINTS);
 }
 
 type Done =
