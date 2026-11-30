@@ -39,12 +39,28 @@ const INCOMING: &str = "phone-incoming";
 /// How often a look notes on the shared folder that this computer looked
 /// ([`google::SEEN_KEY`]): enough for the phone to say "N분 전", without a
 /// write at every look.
-const MARK_EVERY: Duration = Duration::from_secs(15 * 60);
+const MARK_EVERY_MS: i64 = 15 * 60 * 1000;
+/// Looks further apart than this (by the wall clock) mean the computer was
+/// asleep, off or without Seogi in between: the look after starts a new
+/// awake stretch ([`google::AWAKE_KEY`]). Looks come every five minutes.
+const AWAKE_GAP_MS: i64 = 30 * 60 * 1000;
 
-/// Whether a look now should note itself on the folder: the first look of
-/// a run (or of a new connection), then once every [`MARK_EVERY`].
-fn mark_due(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|at| now.saturating_duration_since(at) >= MARK_EVERY)
+/// Whether a look at `now_ms` should note itself on the folder: the first
+/// look of a run (or of a new connection), then once every 15 minutes.
+/// Counted by the wall clock (ms since 1970), not by [`Instant`], which
+/// stands still while a Mac sleeps: a computer woken after a night notes
+/// itself at its first look. A clock that went back notes too.
+fn mark_due(last_ms: Option<i64>, now_ms: i64) -> bool {
+    last_ms.is_none_or(|at| now_ms < at || now_ms - at >= MARK_EVERY_MS)
+}
+
+/// When the computer's current awake stretch began, given the stretch so
+/// far (its start and its last look) and a look at `now_ms`.
+fn awake_since(stretch: Option<(i64, i64)>, now_ms: i64) -> i64 {
+    match stretch {
+        Some((since, last)) if now_ms >= last && now_ms - last <= AWAKE_GAP_MS => since,
+        _ => now_ms,
+    }
 }
 
 /// The JSON the phone uploads beside each recording.
@@ -323,8 +339,11 @@ pub struct Phone {
     status: Mutex<PhoneStatus>,
     pulling: AtomicBool,
     wake: (Mutex<bool>, Condvar),
-    /// When a look last noted itself on the folder.
-    marked: Mutex<Option<Instant>>,
+    /// When a look last noted itself on the folder, in ms since 1970.
+    marked: Mutex<Option<i64>>,
+    /// This computer's current awake stretch: when it began and its latest
+    /// look, in ms since 1970.
+    awake: Mutex<Option<(i64, i64)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -342,6 +361,7 @@ impl Phone {
             pulling: AtomicBool::new(false),
             wake: (Mutex::new(false), Condvar::new()),
             marked: Mutex::new(None),
+            awake: Mutex::new(None),
         }
     }
 
@@ -524,14 +544,24 @@ impl Phone {
         Ok(look)
     }
 
-    /// Notes on the folder that this computer looked, when it is due. A
-    /// failure only goes in the log: it is tried again at the next look.
+    /// Notes on the folder that this computer looked, when it is due, and
+    /// since when it has been awake. A failure only goes in the log: it is
+    /// tried again at the next look.
     fn mark_seen(&self, drive: &dyn Drive, folder: &str) {
-        let now = Instant::now();
+        self.mark_seen_at(drive, folder, chrono::Utc::now().timestamp_millis());
+    }
+
+    fn mark_seen_at(&self, drive: &dyn Drive, folder: &str, now: i64) {
+        let since = {
+            let mut awake = lock(&self.awake);
+            let since = awake_since(*awake, now);
+            *awake = Some((since, now));
+            since
+        };
         if !mark_due(*lock(&self.marked), now) {
             return;
         }
-        match drive.mark_seen(folder, chrono::Utc::now().timestamp_millis()) {
+        match drive.mark_seen(folder, now, since) {
             Ok(()) => *lock(&self.marked) = Some(now),
             Err(e) => warn!("Could not note on the Drive folder that this computer looked: {e:#}"),
         }
@@ -633,8 +663,9 @@ trait Drive {
     fn list(&self, folder: &str) -> Result<Vec<DriveFile>>;
     fn read_small(&self, id: &str, limit: usize) -> Result<Vec<u8>>;
     fn download(&self, id: &str, to: &Path) -> Result<u64>;
-    /// Notes on the folder that this computer looked at it at `at_ms`.
-    fn mark_seen(&self, folder: &str, at_ms: i64) -> Result<()>;
+    /// Notes on the folder that this computer looked at it at `at_ms`, and
+    /// has been awake since `awake_ms`.
+    fn mark_seen(&self, folder: &str, at_ms: i64, awake_ms: i64) -> Result<()>;
 }
 
 /// [`Drive`] through the user's Google sign-in.
@@ -661,8 +692,9 @@ impl Drive for Live<'_> {
         self.0.call(|token| google::download(token, id, to))
     }
 
-    fn mark_seen(&self, folder: &str, at_ms: i64) -> Result<()> {
-        self.0.call(|token| google::mark_seen(token, folder, at_ms))
+    fn mark_seen(&self, folder: &str, at_ms: i64, awake_ms: i64) -> Result<()> {
+        self.0
+            .call(|token| google::mark_seen(token, folder, at_ms, awake_ms))
     }
 }
 
@@ -883,6 +915,7 @@ mod tests {
         gone: AtomicBool,
         /// The folders noted as looked at.
         marks: Mutex<Vec<String>>,
+        awake_marks: Mutex<Vec<(i64, i64)>>,
         /// Noting fails.
         refuse_mark: bool,
     }
@@ -914,12 +947,13 @@ mod tests {
             }
             Ok(self.content[id].len() as u64)
         }
-        fn mark_seen(&self, folder: &str, at_ms: i64) -> Result<()> {
-            assert!(at_ms > 0);
+        fn mark_seen(&self, folder: &str, at_ms: i64, awake_ms: i64) -> Result<()> {
+            assert!(at_ms > 0 && awake_ms <= at_ms);
             if self.refuse_mark {
                 return Err(google::HttpStatus(403).into());
             }
             lock(&self.marks).push(folder.to_string());
+            lock(&self.awake_marks).push((at_ms, awake_ms));
             Ok(())
         }
     }
@@ -1116,10 +1150,54 @@ mod tests {
 
     #[test]
     fn a_note_is_due_first_and_then_every_quarter_hour() {
-        let now = Instant::now();
+        let now = 1_795_741_200_000;
+        let minute = 60_000;
         assert!(mark_due(None, now));
-        assert!(!mark_due(Some(now), now + Duration::from_secs(14 * 60)));
-        assert!(mark_due(Some(now), now + MARK_EVERY));
+        assert!(!mark_due(Some(now), now + 14 * minute));
+        assert!(mark_due(Some(now), now + MARK_EVERY_MS));
+        // A clock set back: noted rather than silent for the gap.
+        assert!(mark_due(Some(now), now - minute));
+    }
+
+    /// Noted, then the lid shut three minutes later and opened eight hours
+    /// after: the first look after waking notes itself (the wall clock ran
+    /// on while the Mac slept), and starts a new awake stretch.
+    #[test]
+    fn a_computer_woken_after_hours_notes_itself_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = Phone::new(dir.path(), Arc::new(Google::new(dir.path())));
+        let drive = FakeDrive::default();
+        let minute = 60_000;
+        let start = 1_795_741_200_000;
+        phone.mark_seen_at(&drive, "F", start);
+        phone.mark_seen_at(&drive, "F", start + 3 * minute);
+        let woke = start + 3 * minute + 8 * 60 * minute;
+        phone.mark_seen_at(&drive, "F", woke);
+        phone.mark_seen_at(&drive, "F", woke + 5 * minute);
+        phone.mark_seen_at(&drive, "F", woke + 15 * minute);
+        assert_eq!(
+            *lock(&drive.awake_marks),
+            vec![(start, start), (woke, woke), (woke + 15 * minute, woke)]
+        );
+    }
+
+    #[test]
+    fn an_awake_stretch_lasts_while_looks_keep_coming() {
+        let minute = 60_000;
+        let t = 1_795_741_200_000;
+        assert_eq!(awake_since(None, t), t);
+        assert_eq!(awake_since(Some((t, t + 60 * minute)), t + 65 * minute), t);
+        assert_eq!(awake_since(Some((t, t + 60 * minute)), t + 90 * minute), t);
+        assert_eq!(
+            awake_since(Some((t, t + 60 * minute)), t + 91 * minute),
+            t + 91 * minute
+        );
+        // A clock set back: a new stretch, never one that starts ahead.
+        assert_eq!(awake_since(Some((t, t + 60 * minute)), t), t);
+        assert_eq!(
+            awake_since(Some((t, t + 60 * minute)), t - minute),
+            t - minute
+        );
     }
 
     #[test]

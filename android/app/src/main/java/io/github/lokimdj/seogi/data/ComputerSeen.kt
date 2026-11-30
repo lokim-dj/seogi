@@ -15,9 +15,19 @@ sealed interface ComputerState {
     /** A computer put meetings in the folder but did not say when it last looked (one from before #232). */
     data object Unknown : ComputerState
 
-    /** A computer last looked at the folder at [atMs]. */
-    data class Seen(val atMs: Long) : ComputerState
+    /**
+     * A computer last looked at the folder at [atMs], and had been looking
+     * without a long gap (asleep or off) since [awakeSinceMs], when it said.
+     */
+    data class Seen(val atMs: Long, val awakeSinceMs: Long? = null) : ComputerState
 }
+
+/**
+ * What a computer wrote on the shared folder: when it last looked, and since
+ * when it had been looking without a long gap (null from one that does not
+ * say).
+ */
+data class ComputerMark(val seenMs: Long, val awakeSinceMs: Long? = null)
 
 /** The computer's line under the meetings (#232). */
 enum class ComputerNote {
@@ -26,6 +36,13 @@ enum class ComputerNote {
 
     /** Looked longer ago: in red, "꺼져 있거나 잠든 것 같아요". */
     ASLEEP,
+
+    /**
+     * Looked longer ago, but this phone's last read failed too (offline, a
+     * refusal): only when the mark it has was written, quietly, since the
+     * computer may well be on.
+     */
+    LAST_CHECKED,
 
     /** None ever connected to this account: in red, with the way to the guide. */
     NONE,
@@ -50,9 +67,12 @@ data class Ago(val scale: Scale, val n: Long) {
 object ComputerSeen {
     const val KEY = "seogi_computer_seen"
 
-    /** The time in [appProperties]; null when it is missing or not such a time. */
-    fun parse(appProperties: JsonObject?): Long? {
-        val p = appProperties?.get(KEY) as? JsonPrimitive ?: return null
+    /** Written beside [KEY]: since when that computer has been looking without a gap of more than half an hour. */
+    const val AWAKE_KEY = "seogi_computer_awake_since"
+
+    /** The time in [appProperties] under [key]; null when it is missing or not such a time. */
+    fun parse(appProperties: JsonObject?, key: String = KEY): Long? {
+        val p = appProperties?.get(key) as? JsonPrimitive ?: return null
         if (!p.isString) return null
         val v = p.content
         // Up to year 33658 in ms; anything longer, signed or spaced is not ours.
@@ -65,8 +85,8 @@ object ComputerSeen {
      * meeting in Drive shows one is connected (every meeting there was put
      * there by a computer).
      */
-    fun state(seenMs: Long?, meetingsInDrive: Boolean, folderRead: Boolean): ComputerState = when {
-        seenMs != null -> ComputerState.Seen(seenMs)
+    fun state(seenMs: Long?, meetingsInDrive: Boolean, folderRead: Boolean, awakeSinceMs: Long? = null): ComputerState = when {
+        seenMs != null -> ComputerState.Seen(seenMs, awakeSinceMs)
         // Before the folder was read even once (offline at first, a failed
         // first read), nothing is known: never "none" from not having looked.
         meetingsInDrive || !folderRead -> ComputerState.Unknown
@@ -98,8 +118,10 @@ object ComputerSeen {
      * keep. The computer marks the start of a look, and that look takes the
      * recording in: a long meeting is written from then on.
      */
-    fun firstLook(r: Recording, seenMs: Long?): Long? {
+    fun firstLook(r: Recording, seenMs: Long?, account: String?): Long? {
         if (seenMs == null || r.upload != UploadState.UPLOADED || r.computerSawAt != null) return null
+        // The mark is the current account's computer's; one uploaded elsewhere is not its to have.
+        if (r.account != null && r.account != account) return null
         val inDrive = r.uploadedAt ?: (r.startedAt + r.durationMs)
         return seenMs.takeIf { it > inDrive }
     }
@@ -109,12 +131,14 @@ object ComputerSeen {
      * more than [GIVE_UP_MS] after the first look that had the recording, and
      * wrote none. Not from the upload: a computer asleep over a weekend
      * takes the recording in at its first look after and needs time to
-     * write it.
+     * write it. Nor across a sleep: counted from when the computer last
+     * woke, when it says, so one opened for ten minutes each evening is
+     * still writing.
      */
     fun neverComing(r: Recording, state: ComputerState): Boolean {
         if (r.upload != UploadState.UPLOADED || state !is ComputerState.Seen) return false
         val first = r.computerSawAt ?: return false
-        return state.atMs - first > GIVE_UP_MS
+        return state.atMs - maxOf(first, state.awakeSinceMs ?: first) > GIVE_UP_MS
     }
 
     /**
@@ -139,9 +163,26 @@ object ComputerSeen {
     fun waitsForComputer(e: ListEntry, account: String?, state: ComputerState = ComputerState.Unknown): Boolean =
         e.recording?.upload == UploadState.UPLOADED && awaitsMinutes(e, account, state)
 
-    /** What the line under the meetings says of the computer, when it says anything. */
-    fun note(state: ComputerState, nowMs: Long): ComputerNote = when (state) {
-        is ComputerState.Seen -> if (fresh(state, nowMs)) ComputerNote.ON else ComputerNote.ASLEEP
+    /**
+     * Whether the meetings are read again as the clock moves: while a
+     * recording here awaits its minutes in any upload state, the same lines
+     * that say so, and even past [neverComing], which can be wrong (the
+     * minutes still show up by themselves if they come).
+     */
+    fun readsAgain(entries: List<ListEntry>, account: String?): Boolean =
+        account != null && entries.any { awaitsMinutes(it, account) }
+
+    /**
+     * What the line under the meetings says of the computer, when it says
+     * anything. When this phone's last read failed ([readFailed]), an old
+     * mark says only when it was written: the phone cannot see a newer one.
+     */
+    fun note(state: ComputerState, nowMs: Long, readFailed: Boolean = false): ComputerNote = when (state) {
+        is ComputerState.Seen -> when {
+            fresh(state, nowMs) -> ComputerNote.ON
+            readFailed -> ComputerNote.LAST_CHECKED
+            else -> ComputerNote.ASLEEP
+        }
         ComputerState.None -> ComputerNote.NONE
         ComputerState.Unknown -> ComputerNote.SILENT
     }
@@ -153,9 +194,11 @@ object ComputerSeen {
      * nothing is known of the computer; on the list, a computer never
      * connected is said even with nothing waiting.
      */
-    fun shown(entries: List<ListEntry>, account: String?, state: ComputerState, nowMs: Long, list: Boolean): Shown {
+    fun shown(
+        entries: List<ListEntry>, account: String?, state: ComputerState, nowMs: Long, list: Boolean, readFailed: Boolean = false,
+    ): Shown {
         val waiting = entries.any { awaitsMinutes(it, account, state) }
-        val note = note(state, nowMs).takeIf { account != null && (waiting || (list && it == ComputerNote.NONE)) }
+        val note = note(state, nowMs, readFailed).takeIf { account != null && (waiting || (list && it == ComputerNote.NONE)) }
             ?: ComputerNote.SILENT
         return Shown(needsComputer = waiting, note = note)
     }

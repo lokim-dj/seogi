@@ -98,9 +98,18 @@ class MeetingLibrary(
     val all: StateFlow<List<DriveMeeting>> = state.asStateFlow()
 
     // The file is written at the first read of the shared folder: empty
-    // while no computer said when it looked, else the time.
-    private val seenState = MutableStateFlow(seenFile.takeIf { it.exists() }?.let { runCatching { it.readText().trim().toLong() }.getOrNull() })
+    // while no computer said when it looked, else the time, and after a
+    // space since when it was awake when it said.
+    private val markState = MutableStateFlow(readMark())
+    private val seenState = MutableStateFlow(markState.value?.seenMs)
     private val readState = MutableStateFlow(seenFile.exists())
+
+    private fun readMark(): ComputerMark? {
+        val parts = seenFile.takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() }
+            ?.trim()?.split(' ')?.filter { it.isNotEmpty() } ?: return null
+        val seen = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        return ComputerMark(seen, parts.getOrNull(1)?.toLongOrNull())
+    }
 
     /**
      * When a computer's Seogi last looked at the shared folder, as last read
@@ -110,6 +119,20 @@ class MeetingLibrary(
 
     /** Whether the shared folder was read at least once, so a missing [computerSeen] means something. */
     val folderRead: StateFlow<Boolean> = readState.asStateFlow()
+
+    /** [computerSeen] with since when that computer was awake, when it said. */
+    val computerMark: StateFlow<ComputerMark?> = markState.asStateFlow()
+
+    /**
+     * Another Google account now: what was read of the last one's computer
+     * is not this one's, so nothing is said until its folder is read (#232).
+     */
+    fun forgetComputer() {
+        seenFile.delete()
+        markState.value = null
+        seenState.value = null
+        readState.value = false
+    }
 
     private fun load(): List<DriveMeeting> = try {
         if (indexFile.exists()) json.decodeFromString(listSerializer, indexFile.readText()) else emptyList()
@@ -399,15 +422,16 @@ class MeetingLibrary(
      * leaves the last value; signed out stops the look as everywhere else.
      */
     private fun readSeen(token: String, root: String) {
-        val seen = try {
-            reader.computerSeen(token, root)
+        val mark = try {
+            reader.computerMark(token, root)
         } catch (e: DriveHttpException) {
             if (needsLogin(e)) throw e
             return
         }
-        if (seen == seenState.value && readState.value) return
-        writeAtomically(seenFile, seen?.toString().orEmpty())
-        seenState.value = seen
+        if (mark == markState.value && readState.value) return
+        writeAtomically(seenFile, mark?.let { listOfNotNull(it.seenMs, it.awakeSinceMs).joinToString(" ") }.orEmpty())
+        markState.value = mark
+        seenState.value = mark?.seenMs
         readState.value = true
     }
 

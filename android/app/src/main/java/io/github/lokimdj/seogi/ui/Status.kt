@@ -140,7 +140,8 @@ fun NeedsComputerLine(onGuide: () -> Unit, modifier: Modifier = Modifier) {
 
 /**
  * Where the computer's Seogi stands, under [NeedsComputerLine] (#232): on
- * when it looked lately, in red when it looks off or asleep, in red when no
+ * when it looked lately, in red when it looks off or asleep (quietly, only
+ * when it last looked, when this phone could not read lately), in red when no
  * computer was ever connected to [account]. A tap opens the guide.
  */
 @Composable
@@ -152,6 +153,10 @@ fun ComputerLine(note: ComputerNote, state: ComputerState, account: String?, now
             ComputerNote.ASLEEP -> T(
                 stringResource(R.string.computer_asleep, (state as? ComputerState.Seen)?.let { agoText(it.atMs, now) }.orEmpty()),
                 size = 12.5.sp, color = pal.rt,
+            )
+            ComputerNote.LAST_CHECKED -> T(
+                stringResource(R.string.computer_last_checked, (state as? ComputerState.Seen)?.let { agoText(it.atMs, now) }.orEmpty()),
+                size = 12.5.sp, color = pal.t2, quiet = true,
             )
             ComputerNote.NONE -> {
                 T(stringResource(R.string.computer_none, account?.ifEmpty { null } ?: "Google"), size = 12.5.sp, color = pal.rt)

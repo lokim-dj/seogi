@@ -461,7 +461,11 @@ class MainActivity : ComponentActivity() {
         val entries = MeetingList.merge(recordings, driveMeetings.filter { it.id !in deletingMeetings })
         val computerSeen by app.meetings.computerSeen.collectAsState()
         val folderRead by app.meetings.folderRead.collectAsState()
-        val computer = ComputerSeen.state(computerSeen, meetingsInDrive = driveMeetings.isNotEmpty(), folderRead = folderRead)
+        val computerMark by app.meetings.computerMark.collectAsState()
+        val computer = ComputerSeen.state(
+            computerSeen, meetingsInDrive = driveMeetings.isNotEmpty(), folderRead = folderRead,
+            awakeSinceMs = computerMark?.awakeSinceMs,
+        )
         var computerIntroDone by rememberSaveable { mutableStateOf(false) }
         var openEntry by rememberSaveable { mutableStateOf<String?>(null) }
         var openedFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -545,16 +549,17 @@ class MainActivity : ComponentActivity() {
         }
         // The computer's first look after each upload: from then on it has the recording,
         // and only a day of looks after that says its minutes are not coming (#232).
-        LaunchedEffect(computerSeen, all) {
-            val firsts = all.mapNotNull { r -> ComputerSeen.firstLook(r, computerSeen)?.let { r.id to it } }
+        LaunchedEffect(computerSeen, all, account) {
+            val firsts = all.mapNotNull { r -> ComputerSeen.firstLook(r, computerSeen, account)?.let { r.id to it } }
             if (firsts.isNotEmpty()) withContext(Dispatchers.IO) {
                 firsts.forEach { (id, at) -> app.store.update(id) { it.copy(computerSawAt = it.computerSawAt ?: at) } }
             }
         }
-        // While a recording waits for its minutes, the meetings are read again as
-        // the clock moves, so they show up without a pull (#232); MeetingLook
-        // keeps it to once a minute, and only while the app is in front.
-        val waiting by rememberUpdatedState(entries.any { ComputerSeen.waitsForComputer(it, account, computer) })
+        // While a recording here awaits its minutes (the lines that say so), the
+        // meetings are read again as the clock moves, so they show up without a
+        // pull (#232); MeetingLook keeps it to once a minute, and only while the
+        // app is in front. Past "not coming" too: that guess can be wrong.
+        val waiting by rememberUpdatedState(ComputerSeen.readsAgain(entries, account))
         LaunchedEffect(Unit) {
             while (true) {
                 kotlinx.coroutines.delay(30_000)

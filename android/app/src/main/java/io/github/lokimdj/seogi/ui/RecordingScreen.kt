@@ -174,7 +174,11 @@ fun RecordingScreen(
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(10.dp))
                 BackBar(null, onBack, action = stringResource(R.string.discard)) { askDiscard = true }
-                head()
+                // On a small phone (a long name, large text) the head scrolls, like the
+                // wide one, so the mark and stop keys never fall off the screen.
+                Column(Modifier.heightIn(max = (maxHeight - KeysRoom).coerceAtLeast(120.dp)).verticalScroll(rememberScrollState())) {
+                    head()
+                }
                 Spacer(Modifier.height(30.dp))
                 marks(Modifier.weight(1f).heightIn(min = 60.dp))
                 keys()
@@ -214,3 +218,6 @@ private fun LevelBars(levels: List<Float>, modifier: Modifier) {
 }
 
 private const val BARS = 40
+
+/** What the portrait screen keeps below and above the head: the bar, the marks' least room, the keys. */
+private val KeysRoom = 360.dp

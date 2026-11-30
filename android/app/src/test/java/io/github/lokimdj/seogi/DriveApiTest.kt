@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi
 
+import io.github.lokimdj.seogi.data.ComputerMark
 import io.github.lokimdj.seogi.upload.DriveApi
 import io.github.lokimdj.seogi.upload.DriveFile
 import io.github.lokimdj.seogi.upload.DriveHttpException
@@ -54,6 +55,17 @@ class DriveApiTest {
         assertEquals(null, DriveApi(http).computerSeen("t", "ROOT"))
         assertEquals("GET", http.sent[0].first)
         assertTrue(http.sent[0].second, http.sent[0].second.contains("/files/ROOT?fields=appProperties"))
+    }
+
+    /** #232: since when the computer was awake comes in the same call; a computer from before says only when it looked. */
+    @Test fun readsSinceWhenTheComputerWasAwake() {
+        val http = Fake(
+            HttpResponse(200, emptyMap(), """{"appProperties":{"seogi_computer_seen":"1795741200000","seogi_computer_awake_since":"1795740000000"}}"""),
+            HttpResponse(200, emptyMap(), """{"appProperties":{"seogi_computer_seen":"1795741200000"}}"""),
+        )
+        assertEquals(ComputerMark(1795741200000L, 1795740000000L), DriveApi(http).computerMark("t", "ROOT"))
+        assertEquals(ComputerMark(1795741200000L, null), DriveApi(http).computerMark("t", "ROOT"))
+        assertEquals(2, http.sent.size)
     }
 
     /** A move changes the file's folder in one call: the same file, no copy, nothing trashed. */

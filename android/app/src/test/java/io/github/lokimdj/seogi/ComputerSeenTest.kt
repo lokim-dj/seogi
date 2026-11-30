@@ -86,18 +86,70 @@ class ComputerSeenTest {
     @Test fun theComputersFirstLookAfterTheUpload() {
         val day = 24 * 3600_000L
         val up = rec(UploadState.UPLOADED).copy(account = me, uploadedAt = 100 * day)
-        assertEquals(100 * day + 5, ComputerSeen.firstLook(up, 100 * day + 5))
+        assertEquals(100 * day + 5, ComputerSeen.firstLook(up, 100 * day + 5, me))
         // A mark from before the upload: the computer has not looked since.
-        assertNull(ComputerSeen.firstLook(up, 100 * day - 5))
-        assertNull(ComputerSeen.firstLook(up, null))
+        assertNull(ComputerSeen.firstLook(up, 100 * day - 5, me))
+        assertNull(ComputerSeen.firstLook(up, null, me))
         // Kept already: not moved by later looks.
-        assertNull(ComputerSeen.firstLook(up.copy(computerSawAt = 100 * day + 5), 103 * day))
+        assertNull(ComputerSeen.firstLook(up.copy(computerSawAt = 100 * day + 5), 103 * day, me))
         // Not in Drive yet.
-        assertNull(ComputerSeen.firstLook(up.copy(upload = UploadState.UPLOADING), 103 * day))
+        assertNull(ComputerSeen.firstLook(up.copy(upload = UploadState.UPLOADING), 103 * day, me))
         // Uploaded before the time was kept: after the end of the recording.
         val old = up.copy(uploadedAt = null, startedAt = 100 * day, durationMs = 3600_000)
-        assertNull(ComputerSeen.firstLook(old, 100 * day + 1800_000))
-        assertEquals(100 * day + 7200_000, ComputerSeen.firstLook(old, 100 * day + 7200_000))
+        assertNull(ComputerSeen.firstLook(old, 100 * day + 1800_000, me))
+        assertEquals(100 * day + 7200_000, ComputerSeen.firstLook(old, 100 * day + 7200_000, me))
+        // Uploaded to another account: the mark read now is another computer's.
+        assertNull(ComputerSeen.firstLook(up, 100 * day + 5, "b@example.com"))
+        // Uploaded before the account was kept: counted.
+        assertEquals(100 * day + 5, ComputerSeen.firstLook(up.copy(account = null), 100 * day + 5, me))
+    }
+
+    /**
+     * Opened for ten minutes each evening: the computer took the recording on
+     * Monday at 20:00 and wakes again on Tuesday at 21:00. It has not looked
+     * for a day on end, so its minutes are still coming; only a day awake
+     * after the look that had it gives up.
+     */
+    @Test fun aComputerThatSleptBetweenIsStillWriting() {
+        val hour = 3600_000L
+        val day = 24 * hour
+        val had = rec(UploadState.UPLOADED).copy(account = me, uploadedAt = 100 * day, computerSawAt = 100 * day + 20 * hour)
+        val tuesday = 101 * day + 21 * hour
+        assertFalse(ComputerSeen.neverComing(had, ComputerState.Seen(tuesday, awakeSinceMs = tuesday)))
+        assertFalse(ComputerSeen.neverComing(had, ComputerState.Seen(tuesday + 10 * 60_000, awakeSinceMs = tuesday)))
+        // Awake from then on for more than a day, and still nothing: not coming.
+        assertTrue(ComputerSeen.neverComing(had, ComputerState.Seen(tuesday + day + 1, awakeSinceMs = tuesday)))
+        // Awake all along since the look that had it: a day from that look.
+        val awake = ComputerState.Seen(100 * day + 20 * hour + day + 1, awakeSinceMs = 99 * day)
+        assertTrue(ComputerSeen.neverComing(had, awake))
+        // A computer that does not say (one from before): as before.
+        assertTrue(ComputerSeen.neverComing(had, ComputerState.Seen(tuesday)))
+        // The meetings are read again whatever that guess says.
+        val gaveUp = ComputerState.Seen(tuesday + day + 1, awakeSinceMs = tuesday)
+        assertFalse(ComputerSeen.waitsForComputer(ListEntry(had, null), me, gaveUp))
+        assertTrue(ComputerSeen.readsAgain(listOf(ListEntry(had, null)), me))
+    }
+
+    /** Read again while any line says it awaits minutes, in any upload state; not signed out, not once they are in. */
+    @Test fun whenTheMeetingsAreReadAgain() {
+        for (s in UploadState.entries) {
+            assertTrue(s.name, ComputerSeen.readsAgain(listOf(ListEntry(rec(s).copy(account = me), null)), me))
+        }
+        assertFalse(ComputerSeen.readsAgain(listOf(ListEntry(rec(UploadState.WAITING), null)), null))
+        assertFalse(ComputerSeen.readsAgain(listOf(ListEntry(rec(UploadState.UPLOADED).copy(account = me), meeting())), me))
+        assertFalse(ComputerSeen.readsAgain(emptyList(), me))
+    }
+
+    /** The phone could not read lately: an old mark says only when it was written, not that the computer sleeps. */
+    @Test fun anOldMarkReadOfflineIsOnlyWhenItWasWritten() {
+        val now = 10L * 24 * 3600_000
+        val old = ComputerState.Seen(now - 2 * 3600_000)
+        assertEquals(ComputerNote.LAST_CHECKED, ComputerSeen.note(old, now, readFailed = true))
+        assertEquals(ComputerNote.ASLEEP, ComputerSeen.note(old, now, readFailed = false))
+        // A fresh mark still says on.
+        assertEquals(ComputerNote.ON, ComputerSeen.note(ComputerState.Seen(now - 60_000), now, readFailed = true))
+        val uploaded = listOf(ListEntry(rec(UploadState.WAITING).copy(account = me), null))
+        assertEquals(Shown(true, ComputerNote.LAST_CHECKED), ComputerSeen.shown(uploaded, me, old, now, list = false, readFailed = true))
     }
 
     /** A computer that kept looking for more than a day after it first had the recording will not write it by waiting. */

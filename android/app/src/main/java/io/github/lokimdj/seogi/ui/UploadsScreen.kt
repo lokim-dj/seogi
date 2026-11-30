@@ -75,7 +75,7 @@ fun UploadsScreen(
                                 )
                             }
                         }
-                        val shown = ComputerSeen.shown(entries, account, computer, now, list = true)
+                        val shown = ComputerSeen.shown(entries, account, computer, now, list = true, readFailed = listProblem != null)
                         if (account != null) {
                             // No computer yet: where the minutes will be, not that they are (#232).
                             val dest = if (computer == ComputerState.None) R.string.upload_dest_account_none else R.string.upload_dest_account

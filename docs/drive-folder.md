@@ -39,7 +39,11 @@ Each time a computer's Seogi has looked at the folder (every five minutes
 while it runs and Google is connected), it writes when on the folder
 itself, at most once every 15 minutes: the `appProperties` entry
 `seogi_computer_seen`, the time in milliseconds since 1970 as decimal
-digits (`"1795741200000"`). Nothing else is written for it: no file, and
+digits (`"1795741200000"`). Beside it, `seogi_computer_awake_since` in the
+same form says since when that computer has been looking without a gap of
+more than half an hour (asleep or off in between starts it again). The 15
+minutes are counted by the wall clock, so a computer woken after a night
+writes at its first look. Nothing else is written for it: no file, and
 the folder's marker, name and contents stay as they are. With more than one
 computer, the latest look stands.
 
@@ -51,9 +55,13 @@ looked in the last 30 minutes (on), longer ago (off or asleep), or, with no
 computer's Seogi is connected to this account yet, with a guide (issue #232).
 A recording the computer kept looking past for more than a day after the
 first look the phone read since its upload (the computer marks the start of
-a look, which takes the recording in), without writing minutes, no longer
-waits: "회의록은 컴퓨터 서기에서 확인해
-주세요". A computer from before this has no entry; its
+a look, which takes the recording in), and for more than a day since it
+last woke, without writing minutes, no longer waits: "회의록은 컴퓨터
+서기에서 확인해 주세요". The phone still reads the meetings again while it is
+open, so minutes that come after all show up. When the phone's own last
+read failed, an old mark says only when the computer last looked, not that
+it sleeps. Signing in to another account forgets what was read of the last
+one's computer. A computer from before this has no entry; its
 meetings still tell the phone that one is connected.
 
 ## What is in it

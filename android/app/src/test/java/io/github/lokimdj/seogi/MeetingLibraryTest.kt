@@ -38,11 +38,14 @@ class MeetingLibraryTest {
         var made = 0
         var usable = true
         var seen: Long? = null
+        var awake: Long? = null
         var seenRefused = false
         override fun computerSeen(token: String, folderId: String): Long? {
             if (seenRefused) throw io.github.lokimdj.seogi.upload.DriveHttpException(500, "busy")
             return if (folderId == "ROOT") seen else null
         }
+        override fun computerMark(token: String, folderId: String) =
+            computerSeen(token, folderId)?.let { io.github.lokimdj.seogi.data.ComputerMark(it, awake) }
 
         override fun ensureFolder(token: String): String { made++; return "ROOT" }
         override fun folderUsable(token: String, folderId: String) = usable && folderId == "ROOT"
@@ -165,6 +168,21 @@ class MeetingLibraryTest {
         // The next start says it without a network.
         r.offline = true
         assertEquals(1795741200000L, library(r).computerSeen.value)
+        // Since when the computer was awake is kept beside it.
+        r.offline = false
+        r.seenRefused = false
+        r.awake = 1795740000000L
+        lib.refresh()
+        assertEquals(1795740000000L, lib.computerMark.value?.awakeSinceMs)
+        r.offline = true
+        assertEquals(io.github.lokimdj.seogi.data.ComputerMark(1795741200000L, 1795740000000L), library(r).computerMark.value)
+        // Another account: nothing of the last one's computer is said, now or at the next start.
+        lib.forgetComputer()
+        assertNull(lib.computerSeen.value)
+        assertNull(lib.computerMark.value)
+        assertFalse(lib.folderRead.value)
+        assertNull(library(r).computerSeen.value)
+        assertFalse(library(r).folderRead.value)
     }
 
     /** #142: no internet while asking Google for a token reads as "offline", not as a lost login. */

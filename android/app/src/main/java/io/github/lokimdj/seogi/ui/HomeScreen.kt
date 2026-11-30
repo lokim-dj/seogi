@@ -161,7 +161,7 @@ fun HomeScreen(
             }
             // While a recording here has no minutes, whatever its upload: that the
             // computer writes them, once, and where it stands (#232).
-            val shown = ComputerSeen.shown(entries, account, computer, now, list = false)
+            val shown = ComputerSeen.shown(entries, account, computer, now, list = false, readFailed = listProblem != null)
             if (shown.needsComputer) {
                 NeedsComputerLine(onGuide, Modifier.padding(top = 8.dp))
                 ComputerLine(shown.note, computer, account, now, onGuide)

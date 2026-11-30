@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi.upload
 
+import io.github.lokimdj.seogi.data.ComputerMark
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.Recording
 import kotlinx.serialization.json.Json
@@ -127,6 +128,13 @@ interface DriveReader : RootDrive {
      * (`appProperties seogi_computer_seen`, issue #232); null when none said.
      */
     fun computerSeen(token: String, folderId: String): Long? = null
+
+    /**
+     * [computerSeen] with since when that computer has been awake
+     * (`seogi_computer_awake_since`), read in the same call.
+     */
+    fun computerMark(token: String, folderId: String): ComputerMark? =
+        computerSeen(token, folderId)?.let { ComputerMark(it, null) }
     /** The saved folder still exists, is a marked folder, and is not in the trash. */
     fun folderUsable(token: String, folderId: String): Boolean
     /** The folders in [root] (not in the trash). */
@@ -185,9 +193,13 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
         )
     }
 
-    override fun computerSeen(token: String, folderId: String): Long? {
+    override fun computerSeen(token: String, folderId: String): Long? = computerMark(token, folderId)?.seenMs
+
+    override fun computerMark(token: String, folderId: String): ComputerMark? {
         val r = call("GET", "$API/files/${enc(folderId)}?fields=appProperties", token)
-        return ComputerSeen.parse(json.parseToJsonElement(r.body).jsonObject["appProperties"] as? JsonObject)
+        val props = json.parseToJsonElement(r.body).jsonObject["appProperties"] as? JsonObject
+        val seen = ComputerSeen.parse(props) ?: return null
+        return ComputerMark(seen, ComputerSeen.parse(props, ComputerSeen.AWAKE_KEY))
     }
 
     override fun folderUsable(token: String, folderId: String): Boolean {
