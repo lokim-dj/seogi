@@ -21,6 +21,10 @@ const ko = {
     changed: "그 사이에 회의가 바뀌어 하지 않았습니다. 다시 해 보세요.",
     not_transcribed: "아직 받아쓴 글이 없습니다.",
     recording: "이미 녹음하고 있습니다.",
+    text_unreadable:
+      "글자를 읽을 수 없는 파일입니다. UTF-8 이나 CP949(EUC-KR)로 저장한 txt 인지 확인해 주세요.",
+    text_empty: "파일에 글이 없습니다.",
+    no_recording: "다른 앱에서 받아쓴 글로 만든 회의라 녹음이 없습니다.",
   },
   today: "오늘",
   yesterday: "어제",
@@ -324,14 +328,16 @@ const ko = {
     colStatus: "상태와 할 일",
     empty: "아직 회의가 없습니다.",
     emptyHow:
-      "위의 녹음 시작을 누르거나, 녹음 파일을 이 창에 끌어다 놓으세요. 나머지는 알아서 합니다.",
+      "위의 녹음 시작을 누르거나, 녹음 파일이나 다른 앱에서 받아쓴 글(txt)을 이 창에 끌어다 놓으세요. 나머지는 알아서 합니다.",
     nothingFound: "찾는 말이 들어간 회의가 없습니다.",
     foundInMinutes: "회의록",
     foundMore: "외 {{n}}곳",
     dropHere: "여기에 놓으면 가져옵니다",
     imported: "{{n}}개를 가져왔습니다.",
-    importedSome: "{{n}}개를 가져왔고, {{dup}}개는 이미 있는 녹음입니다.",
+    importedSome: "{{n}}개를 가져왔고, {{dup}}개는 이미 있는 파일입니다.",
     importFailed: "{{name}}: 가져오지 못했습니다",
+    importFailedWhy: "{{name}}: {{why}}",
+    importKinds: "녹음 파일, 받아쓴 글(txt)",
     origin: {
       recorded: "앱에서 녹음",
       watched: "녹음함에 넣은 파일",
@@ -462,6 +468,8 @@ const ko = {
     checkTitle: "확인 필요 {{n}}곳",
     checkLead:
       "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고 맞게 고치면 됩니다.",
+    checkLeadText:
+      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 그 줄을 읽어 보고 맞게 고치면 됩니다.",
     checkPast: "그 밖에 {{n}}곳은 본문에 흐리게 '확인'으로 표시해 두었습니다.",
     listen5: "5초 듣기",
     listen5From: "{{time}}부터 5초 듣기",
@@ -510,6 +518,7 @@ const ko = {
     rewrite: "회의록 다시 쓰기",
     showMinutesFile: "회의록 파일 보기",
     showRecording: "원본 녹음 보기",
+    showText: "가져온 글 보기",
     thisIsMinutes: "회의록",
     noiseLine:
       "받아쓰기가 잘못 들은 것 같은 줄이라 흐리게 보여요. 회의록에는 쓰지 않았어요.",
@@ -557,6 +566,7 @@ const ko = {
     corrected: "용어집으로 고친 말",
     took: "정리하는 데 {{length}} 걸렸습니다.",
     writtenBy: "받아쓰기 {{speech}} · 회의록 {{summary}}",
+    writtenFromText: "다른 앱에서 받아쓴 글로 만듦 · 회의록 {{summary}}",
     stoodIn: "({{wanted}} 모델을 아직 받지 못해 대신 씀)",
     transcribedBy: "받아쓰기 {{speech}}",
     redoWith: "{{model}} 모델로 다시 받아쓰기",

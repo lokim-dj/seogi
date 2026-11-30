@@ -1,9 +1,10 @@
 // Small pieces every screen uses.
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
+import type { Sound } from "../lib/sound";
 
 export function PlayIcon({ size = 9, color = "currentColor" }) {
   return (
@@ -37,7 +38,18 @@ export function FlagIcon({ size = 18 }) {
   );
 }
 
-/** A timestamp that plays the recording from that moment when pressed. */
+/** What the open meeting allows: hearing its moments, showing their
+ *  times. A meeting made from another app's text (#216) has no recording,
+ *  and text without times has none to show. */
+export const SoundContext = createContext<Sound>({ audio: true, times: true });
+
+/** Whether the open meeting has a recording to hear. */
+export function useHasAudio(): boolean {
+  return useContext(SoundContext).audio;
+}
+
+/** A timestamp that plays the recording from that moment when pressed.
+ *  Without a recording it is the time alone; without times, nothing. */
 export function TimeKey({
   ms,
   onListen,
@@ -52,6 +64,11 @@ export function TimeKey({
   className?: string;
 }) {
   const { t } = useTranslation(NS);
+  const sound = useContext(SoundContext);
+  if (!sound.times) return null;
+  if (!sound.audio) {
+    return <span className={`tkey tkey-still ${className}`}>{clock(ms)}</span>;
+  }
   return (
     <button
       type="button"

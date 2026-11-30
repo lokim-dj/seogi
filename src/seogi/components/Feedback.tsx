@@ -8,7 +8,13 @@ import { useTranslation } from "react-i18next";
 import { commands, type Meeting, type TalkStats } from "@/bindings";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
-import { PlayIcon, TimeKey, useLength, useSpeakerName } from "./common";
+import {
+  PlayIcon,
+  TimeKey,
+  useHasAudio,
+  useLength,
+  useSpeakerName,
+} from "./common";
 
 /** Speakers who said less than this share are counted together. */
 const SMALL_SHARE = 1;
@@ -34,6 +40,7 @@ export default function Feedback({
   const { t } = useTranslation(NS);
   const length = useLength();
   const speakerName = useSpeakerName();
+  const hasAudio = useHasAudio();
   const [talk, setTalk] = useState<TalkStats | null>(null);
   const feedback = meeting.minutes?.[0]?.feedback;
   const speakers = meeting.transcript?.speakers ?? [];
@@ -118,12 +125,13 @@ export default function Feedback({
                       key={moment.at_ms}
                       type="button"
                       onClick={() => onHear(moment.at_ms)}
+                      disabled={!hasAudio}
                       aria-label={t("minutes.listen5From", {
                         time: clock(moment.at_ms),
                       })}
                       className="chip"
                     >
-                      <PlayIcon size={8} />
+                      {hasAudio ? <PlayIcon size={8} /> : null}
                       {`${clock(moment.at_ms)} ${nameOf(moment.from)} → ${nameOf(moment.by)}`}
                     </button>
                   ))}

@@ -1204,6 +1204,13 @@
     background: var(--t1);
     color: var(--bg);
   }
+  /* A time with no recording behind it (#216): read, not pressed. */
+  .tkey.tkey-still,
+  .bg-s1 .tkey.tkey-still {
+    background: transparent;
+    color: var(--t3);
+    padding: 0 2px;
+  }
   /* Small to look at, not small to hit: the time key and the task box
      take a press a few pixels around what is drawn (about 28px). */
   .tkey,

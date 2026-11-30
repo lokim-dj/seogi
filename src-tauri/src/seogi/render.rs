@@ -66,7 +66,10 @@ pub fn minutes_markdown(
     if !header.customer.is_empty() {
         facts.push(format!("- 고객: {}", header.customer));
     }
-    if !header.recorded_at.is_empty() {
+    if !header.recorded_at.is_empty() && header.duration_ms == 0 {
+        // Words brought in without times (#216): how long is not known.
+        facts.push(format!("- 일시: {}", header.recorded_at));
+    } else if !header.recorded_at.is_empty() {
         facts.push(format!(
             "- 일시: {} · {}",
             header.recorded_at,
@@ -346,7 +349,22 @@ pub fn minutes_markdown(
     }
     out.push_str(&made.join(" · "));
     out.push('\n');
-    out
+    if transcript.timed() {
+        out
+    } else {
+        without_times(&out)
+    }
+}
+
+/// `markdown` without the times it gives (`` `00:12:34` ``): those of words
+/// brought in without times (#216) only keep the lines in order.
+fn without_times(markdown: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static TIME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r" ?`\d{2}:\d{2}:\d{2}`(?:–`\d{2}:\d{2}:\d{2}`)?").expect("a valid pattern")
+    });
+    TIME.replace_all(markdown, "").into_owned()
 }
 
 /// Speakers who said less than this share are counted together.

@@ -1240,7 +1240,8 @@ impl Uploads {
         let mut audio_in_folder = false;
         if phone {
             audio_in_folder = self.move_phone_files(remote, library, id, root, &drive_folder)?;
-        } else if settings.audio {
+        } else if settings.audio && meeting.has_recording() {
+            // A meeting made from another app's text (#216) has no recording.
             audio_in_folder =
                 self.upload_audio(remote, library, id, &meeting, &folder, &drive_folder)?;
         } else {
@@ -1529,7 +1530,7 @@ impl Uploads {
             }
             let size = |name: &str| std::fs::metadata(folder.join(name)).map_or(0, |m| m.len());
             let mut bytes = size(store::TRANSCRIPT_NAME) * 2 + size(store::MINUTES_NAME);
-            if !phone && settings.audio {
+            if !phone && settings.audio && meeting.has_recording() {
                 bytes += size(&meeting.audio_file);
             }
             ids.push(meeting.id.clone());
@@ -1624,6 +1625,10 @@ pub fn meeting_json(meeting: &Meeting, audio_in_folder: bool, edits_since: i64) 
         "sections": sections,
         "marks_ms": meeting.marks_ms,
         "edits_since": edits_since,
+        // False for words brought in from another app without times (#216):
+        // the lines' times only keep them in order (and name them for
+        // edits), and are not when anything was said.
+        "timed": transcript.as_ref().is_none_or(|t| t.timed()),
         "speakers": transcript.as_ref().map(|t| t.speakers.iter().map(|s| json!({
             "id": s.id,
             "name": t.speaker_name(s.id),
@@ -2205,6 +2210,21 @@ mod tests {
         // The user's fix wins: no polished words for that line.
         assert_eq!(lines[1]["text"], "그건 안 돼요!");
         assert!(lines[1].get("polished").is_none());
+    }
+
+    #[test]
+    fn text_brought_in_without_times_says_so_to_the_phone() {
+        let mut meeting = Meeting::new(0, Origin::Imported, "메모.txt");
+        let json: serde_json::Value =
+            serde_json::from_slice(&meeting_json(&meeting, false, 0)).unwrap();
+        assert_eq!(json["timed"], true);
+        meeting.transcript = Some(crate::seogi::transcript::Transcript {
+            model: crate::seogi::text_in::MODEL_PLAIN.into(),
+            ..Default::default()
+        });
+        let json: serde_json::Value =
+            serde_json::from_slice(&meeting_json(&meeting, false, 0)).unwrap();
+        assert_eq!(json["timed"], false);
     }
 
     #[test]

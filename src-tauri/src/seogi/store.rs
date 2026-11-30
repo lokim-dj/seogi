@@ -40,6 +40,27 @@ pub const TRANSCRIPT_NAME: &str = "전사.txt";
 /// The file an in-app recording is written to.
 pub const RECORDING_NAME: &str = "녹음.wav";
 
+/// The name an original arriving is kept under in its meeting's folder: its
+/// own, unless the app writes a file of that name there (a transcript from
+/// another app called `전사.txt` would be written over), then with `원본 `
+/// in front. Compared as a Mac or Windows disk would, letter case and the
+/// way Korean letters are put together aside.
+pub fn kept_name(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let key = |name: &str| name.nfc().collect::<String>().to_lowercase();
+    let own = [
+        RECORD_NAME,
+        MINUTES_NAME,
+        TRANSCRIPT_NAME,
+        super::evidence::SIDECAR_NAME,
+    ];
+    if own.iter().any(|own| key(own) == key(name)) {
+        format!("원본 {name}")
+    } else {
+        name.to_string()
+    }
+}
+
 /// How a recording came to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -146,12 +167,15 @@ pub struct Meeting {
     /// `file_name` (a time in the imported file's name), `file_metadata`
     /// (a time the recorder wrote inside the file), `file_modified`
     /// (the file's modification time, not yet corrected) or
-    /// `file_modified_minus_length` (that time less the recording's length).
+    /// `file_modified_minus_length` (that time less the recording's length)
+    /// or `text_header` (the time another app wrote above a transcript
+    /// brought in).
     #[serde(default)]
     pub time_source: String,
     pub duration_ms: u64,
     pub origin: Origin,
-    /// The original recording's file name, in the meeting's folder.
+    /// The original recording's file name, in the meeting's folder; for a
+    /// meeting brought in as another app's transcript (#216), that `.txt`.
     pub audio_file: String,
     /// Where an imported or watched file came from.
     #[serde(default)]
@@ -383,6 +407,13 @@ impl Meeting {
             total_ms: 0,
             polish: None,
         }
+    }
+
+    /// Whether the meeting has a recording. One brought in as another app's
+    /// transcript (#216) has only that text: nothing to play or to
+    /// transcribe again.
+    pub fn has_recording(&self) -> bool {
+        !super::text_in::is_text(Path::new(&self.audio_file))
     }
 
     /// Whether minutes are to be written: there are none yet, or the user
@@ -960,10 +991,13 @@ impl Meeting {
                     .is_some_and(super::facts::starts_mid_talk),
             source_file: self.audio_file.clone(),
             sha256: self.sha256.clone(),
-            transcribed_by: self
-                .transcript
-                .as_ref()
-                .map_or(String::new(), |t| short_model_name(&t.model)),
+            transcribed_by: self.transcript.as_ref().map_or(String::new(), |t| {
+                if super::text_in::is_text_model(&t.model) {
+                    "가져온 글".to_string()
+                } else {
+                    short_model_name(&t.model)
+                }
+            }),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             capture_note: self.capture_note.clone(),
             gaps: self.gaps.clone(),
@@ -997,6 +1031,17 @@ mod tests {
         meeting.title = "주간 회의".to_string();
         meeting.duration_ms = 60_000;
         meeting
+    }
+
+    #[test]
+    fn an_original_never_takes_the_name_of_a_file_the_app_writes() {
+        use unicode_normalization::UnicodeNormalization;
+        assert_eq!(kept_name("전사.txt"), "원본 전사.txt");
+        let apart: String = "전사.TXT".nfd().collect();
+        assert_eq!(kept_name(&apart), format!("원본 {apart}"));
+        assert_eq!(kept_name("Meeting.json"), "원본 Meeting.json");
+        assert_eq!(kept_name("회의 전사.txt"), "회의 전사.txt");
+        assert_eq!(kept_name("녹음.m4a"), "녹음.m4a");
     }
 
     #[test]

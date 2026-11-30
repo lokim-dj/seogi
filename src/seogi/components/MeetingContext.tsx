@@ -9,6 +9,7 @@ import { commands, type Meeting, type MeetingInfo } from "@/bindings";
 import { NS } from "../i18n";
 import { useConfirmRedo } from "./Edit";
 import { PeopleLine } from "./People";
+import { hasRecording } from "../lib/sound";
 
 const NOTHING: MeetingInfo = {
   title: null,
@@ -176,16 +177,18 @@ export default function MeetingContext({
             {t("context.rewrite")}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="key key-small"
-          disabled={working || meeting.status === "recording"}
-          onClick={() => again(true)}
-        >
-          {t("context.retranscribe")}
-        </button>
+        {hasRecording(meeting) ? (
+          <button
+            type="button"
+            className="key key-small"
+            disabled={working || meeting.status === "recording"}
+            onClick={() => again(true)}
+          >
+            {t("context.retranscribe")}
+          </button>
+        ) : null}
         <span role="status" className="text-[14px] text-dim">
-          {note || t("context.againHint")}
+          {note || (hasRecording(meeting) ? t("context.againHint") : "")}
         </span>
       </div>
       {redo.dialog}

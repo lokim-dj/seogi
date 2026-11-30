@@ -192,6 +192,10 @@ mod tests {
         assert!(!is_recording(Path::new("/a/~회의.m4a")));
         assert!(!is_recording(Path::new("/a/회의.m4a.part")));
         assert!(!is_recording(Path::new("/a/회의록.md")));
+        // The app leaves these beside a watched recording; a transcript is
+        // brought in only by hand (#216), never from a watched folder.
+        assert!(!is_recording(Path::new("/a/회의 회의록.txt")));
+        assert!(!is_recording(Path::new("/a/받아쓴 글.txt")));
         assert!(!is_recording(Path::new("/a/회의")));
     }
 
