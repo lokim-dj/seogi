@@ -45,7 +45,7 @@ export function loginProvider(
       }
     : {
         kind: "codex_cli",
-        model: readiness?.codex_models[0]?.id ?? "gpt-6.2-astra",
+        model: readiness?.codex_models[0]?.id ?? "gpt-6.2-sol",
       };
 }
 

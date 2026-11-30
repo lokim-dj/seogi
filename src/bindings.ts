@@ -1928,6 +1928,19 @@ async seogiRestoreNaming(id: string, kept: Naming, now: Naming) : Promise<Result
 }
 },
 /**
+ * Tidies a meeting's speakers in one step: names some throughout and
+ * makes others one with them; the tasks follow. Nothing changes when any
+ * part is refused.
+ */
+async seogiTidySpeakers(id: string, names: Speaker[], joins: SpeakerJoin[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_tidy_speakers", { id, names, joins }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Candidate words for a meeting from documents (PDF, text, pictures).
  */
 async seogiTermsFromDocuments(id: string, paths: string[]) : Promise<Result<TermsFound, string>> {
@@ -3968,6 +3981,11 @@ quote: string }
  * user's to change.
  */
 export type Speaker = { id: number; name: string }
+/**
+ * One speaker made one with another when the speakers are tidied (#224):
+ * every line of `speaker` becomes `into`'s.
+ */
+export type SpeakerJoin = { speaker: number; into: number }
 /**
  * One speaker's share of the talking.
  */

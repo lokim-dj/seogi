@@ -35,7 +35,7 @@ use super::power::KeepAwake;
 use super::recorder;
 use super::store::{self, EventRef, Found, Library, Meeting, MeetingSummary, Origin, Status};
 use super::templates;
-use super::transcript::{LineSpeaker, NameScope, Speaker};
+use super::transcript::{LineSpeaker, NameScope, Speaker, SpeakerJoin};
 use super::upload::{self, Backlog, DriveStatus, Uploads};
 use super::vocab::Vocabulary;
 use super::watch::{self, Ledger, Look, Settling};

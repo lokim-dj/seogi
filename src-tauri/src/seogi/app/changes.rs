@@ -478,6 +478,74 @@ pub(super) fn owners_follow(meeting: &mut Meeting, old: &str, name: &str, from: 
     }
 }
 
+/// Tidies a meeting's speakers in one go (#224): each speaker in `names`
+/// is given its name throughout, then each speaker in `joins` is made one
+/// with another. Both go the way a single naming goes: the tasks given to
+/// the old name follow. Refused before anything changes when a speaker is
+/// not there, a name is empty or already another speaker's (or given to
+/// two), or a speaker would be joined both away and into.
+pub(super) fn tidy_speakers(
+    meeting: &mut Meeting,
+    names: &[Speaker],
+    joins: &[SpeakerJoin],
+) -> Result<()> {
+    let transcript = meeting
+        .transcript
+        .as_ref()
+        .ok_or_else(|| anyhow!("it has not been transcribed yet"))?;
+    let there = |id: u32| transcript.speakers.iter().any(|s| s.id == id);
+    for named in names {
+        let name = named.name.trim();
+        if !there(named.id) || name.is_empty() {
+            bail!("there is no speaker {}, or no name", named.id);
+        }
+        // A name another speaker has, or another in this tidy is given,
+        // would make the two one by naming alone (join_named).
+        if transcript
+            .speakers
+            .iter()
+            .any(|s| s.id != named.id && s.name == name)
+            || names
+                .iter()
+                .any(|other| other.id != named.id && other.name.trim() == name)
+        {
+            bail!("the name for speaker {} is another speaker's", named.id);
+        }
+    }
+    for join in joins {
+        if !there(join.speaker) || !there(join.into) || join.speaker == join.into {
+            bail!("speaker {} cannot be joined to {}", join.speaker, join.into);
+        }
+        if joins
+            .iter()
+            .filter(|other| other.speaker == join.speaker)
+            .count()
+            > 1
+            || joins.iter().any(|other| other.into == join.speaker)
+        {
+            bail!("speaker {} is joined away and into at once", join.speaker);
+        }
+    }
+    for named in names {
+        let name = named.name.trim();
+        let (old, from, to) = meeting
+            .transcript
+            .as_mut()
+            .and_then(|t| t.name_speaker(named.id, name, NameScope::All, 0, 0))
+            .ok_or_else(|| anyhow!("there is no speaker {}", named.id))?;
+        owners_follow(meeting, &old, name, from, to);
+    }
+    for join in joins {
+        let (old, name) = meeting
+            .transcript
+            .as_mut()
+            .and_then(|t| t.join_speaker(join.speaker, join.into))
+            .ok_or_else(|| anyhow!("speaker {} cannot be joined to {}", join.speaker, join.into))?;
+        owners_follow(meeting, &old, &name, 0, u64::MAX);
+    }
+    Ok(())
+}
+
 /// One task of the minutes as a naming keeps it: which task (its text and
 /// the moment it rests on) and who was given it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -781,6 +849,123 @@ mod tests {
         };
         assert_eq!(said_by(0), "지우");
         assert_eq!(said_by(1_000), "하린");
+    }
+
+    /// #224: speakers split far beyond the people there are tidied in one
+    /// step: names given, the rest joined, tasks following, and the whole
+    /// of it put back by the naming kept before.
+    #[test]
+    fn speakers_are_tidied_in_one_step_and_put_back() {
+        use crate::seogi::minutes::{Entry, Minutes, MinutesSection, Source};
+        use crate::seogi::templates::SectionKind;
+        use crate::seogi::transcript::{Segment, Transcript};
+        let task = |owner: &str, ms: u64| Entry {
+            text: format!("일 {ms}"),
+            owner: owner.into(),
+            due: String::new(),
+            sources: vec![Source {
+                ms,
+                quote: "말".into(),
+            }],
+            reasons: vec![],
+            done: false,
+            faint: false,
+            original: None,
+            added: false,
+            id: String::new(),
+        };
+        let speaker = |id: u32, name: &str| Speaker {
+            id,
+            name: name.into(),
+        };
+        let mut meeting = Meeting::new(0, store::Origin::Imported, "상담.txt");
+        meeting.transcript = Some(Transcript {
+            segments: [(0, 1), (1_000, 3), (2_000, 1), (3_000, 2), (4_000, 4)]
+                .iter()
+                .map(|&(start_ms, speaker)| Segment {
+                    start_ms,
+                    end_ms: start_ms + 900,
+                    speaker,
+                    text: "말".into(),
+                    ..Default::default()
+                })
+                .collect(),
+            speakers: vec![
+                speaker(1, "참석자 1"),
+                speaker(2, "참석자 2"),
+                speaker(3, "참석자 3"),
+                speaker(4, "화자 4"),
+            ],
+            ..Default::default()
+        });
+        meeting.minutes = vec![Minutes {
+            template_id: "consult".into(),
+            template_name: "상담".into(),
+            title: String::new(),
+            summary: String::new(),
+            story: vec![],
+            feedback: None,
+            sections: vec![MinutesSection {
+                key: "our_tasks".into(),
+                title: "우리 숙제".into(),
+                kind: SectionKind::Actions,
+                entries: vec![task("참석자 3", 1_000), task("화자 4", 4_000)],
+                removed: Vec::new(),
+            }],
+            verified: 0,
+            to_check: 0,
+            dropped: 0,
+            not_rechecked: false,
+            written_by: String::new(),
+        }];
+        let before = meeting.clone();
+        let kept = naming_of(&meeting);
+
+        // Refused, changing nothing: no such speaker, an empty name, a
+        // speaker joined away and into at once.
+        let refused = |names: &[Speaker], joins: &[SpeakerJoin]| {
+            let mut tried = before.clone();
+            assert!(tidy_speakers(&mut tried, names, joins).is_err());
+            assert_eq!(tried, before);
+        };
+        let join = |speaker: u32, into: u32| SpeakerJoin { speaker, into };
+        refused(&[speaker(9, "보리")], &[]);
+        refused(&[speaker(1, "  ")], &[]);
+        // A name another speaker has, or two given the same one: naming
+        // alone would make them one.
+        refused(&[speaker(2, "참석자 3")], &[join(4, 1)]);
+        refused(&[speaker(1, "보리"), speaker(2, "보리")], &[]);
+        refused(&[speaker(1, "참석자 2"), speaker(2, "보리")], &[]);
+        refused(&[], &[join(3, 3)]);
+        refused(&[], &[join(3, 9)]);
+        refused(&[], &[join(3, 2), join(2, 1)]);
+
+        // Speaker 2 named, 3 joined into 2 and the unnamed 4 into 1 (a
+        // "화자" name would not join by naming alone).
+        tidy_speakers(
+            &mut meeting,
+            &[speaker(2, "보리")],
+            &[join(3, 2), join(4, 1)],
+        )
+        .unwrap();
+        let transcript = meeting.transcript.as_ref().unwrap();
+        assert_eq!(
+            transcript.speakers,
+            [speaker(1, "참석자 1"), speaker(2, "보리")]
+        );
+        let lines: Vec<u32> = transcript.segments.iter().map(|s| s.speaker).collect();
+        assert_eq!(lines, [1, 2, 1, 2, 1]);
+        let owners: Vec<&str> = meeting.minutes[0].sections[0]
+            .entries
+            .iter()
+            .map(|entry| entry.owner.as_str())
+            .collect();
+        assert_eq!(owners, ["보리", "참석자 1"]);
+
+        // The undo puts every part back.
+        let now = naming_of(&meeting);
+        put_back_naming(&mut meeting, &kept, &now).unwrap();
+        assert_eq!(meeting, before);
     }
 
     #[test]
