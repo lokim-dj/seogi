@@ -40,6 +40,7 @@ import {
   useGoToSpot,
 } from "./Parts";
 import { NameSpeakers, TalkShare, useTalk } from "./Speakers";
+import { TidySpeakers } from "./Tidy";
 import { NoTasksAdd, TaskGroup } from "./Tasks";
 import { Transcript } from "./Transcript";
 
@@ -218,6 +219,7 @@ export function Sheet({
         />
       </div>
       <TalkShare meeting={meeting} talk={talk} />
+      <TidySpeakers meeting={meeting} player={player} />
       <NameSpeakers meeting={meeting} player={player} talk={talk} />
 
       {!minutes ? (

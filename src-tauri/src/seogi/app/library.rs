@@ -252,6 +252,17 @@ impl Secretary {
         self.save_edit(&meeting, &folder)
     }
 
+    /// Tidies the speakers in one step (#224): names some throughout and
+    /// makes others one with them, tasks following, written once. Nothing
+    /// changes when any part is refused. The recording and the file brought
+    /// in are not touched; a naming kept before can put it back.
+    pub fn tidy_speakers(&self, id: &str, names: &[Speaker], joins: &[SpeakerJoin]) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        let (mut meeting, folder) = self.editable(id)?;
+        tidy_speakers(&mut meeting, names, joins)?;
+        self.save_edit(&meeting, &folder)
+    }
+
     /// Puts a naming back: the speakers, who said each line and who was
     /// given each task, as the screen kept them just before it named
     /// someone (`kept`). Refused, changing nothing, unless the meeting is

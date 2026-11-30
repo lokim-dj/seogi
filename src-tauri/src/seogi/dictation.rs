@@ -1876,7 +1876,8 @@ fn tidy_choices(
     }
     if llm::find_codex_cli().is_some() {
         let models = llm::codex_models();
-        // The quickest of the current models Codex lists.
+        // The quickest of the current models Codex lists: a Sol, else
+        // Codex's first, which is its quick everyday one (#228).
         if let Some(model) = models
             .iter()
             .find(|m| m.id.contains("sol"))

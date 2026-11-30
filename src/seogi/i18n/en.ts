@@ -222,6 +222,21 @@ const en: Strings = {
       "Could this be '{{name}}'? The two hardly ever talk to each other.",
     merge: "Make them one: '{{name}}'",
   },
+  tidy: {
+    offer: "{{n}} speakers ·",
+    start: "Tidy into {{to}}",
+    title: "Tidy the speakers",
+    lead: "The {{to}} who spoke most stay as they are. For the rest, who they probably are is picked from how the talk goes; anyone unclear is left as is.",
+    lines: "{{n}} lines",
+    main: "Spoke most",
+    who: "{{name}}, who is it",
+    keep: "Leave as is",
+    summary: "{{from}} → {{to}} speakers",
+    apply: "Tidy",
+    cancel: "Close",
+    hint: "Tasks given to anyone joined follow them. The transcript as brought in and the recording are not touched.",
+    done: "Tidied into {{n}} speakers.",
+  },
   feedback: {
     talkMore: "Talking in detail",
     title: "Consultation feedback",
@@ -961,6 +976,8 @@ const en: Strings = {
       notInstalled: "not on this computer",
       cloud: "runs on a server, not on this computer, so not used",
       notListed: "a name not on the list",
+      heavier:
+        "Heavier models such as Astra are more thorough but slower, and use more of your plan.",
     },
     modelNoOllama: "No summary model has been downloaded to this computer.",
     modelRefused:

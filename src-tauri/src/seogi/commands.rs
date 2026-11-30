@@ -721,6 +721,21 @@ pub async fn seogi_name_speaker(
     .await
 }
 
+/// Tidies a meeting's speakers in one step: names some throughout and
+/// makes others one with them; the tasks follow. Nothing changes when any
+/// part is refused.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_tidy_speakers(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    names: Vec<super::transcript::Speaker>,
+    joins: Vec<super::transcript::SpeakerJoin>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || secretary.tidy_speakers(&id, &names, &joins).map_err(text)).await
+}
+
 /// Puts back a naming of speakers just made: who said what and who was
 /// given each task as kept before it, while the meeting is still as it
 /// was just after it.
