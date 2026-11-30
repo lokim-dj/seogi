@@ -48,7 +48,7 @@
     <string name="guide_get_how">이 주소를 컴퓨터에서 여세요. 맥 · 윈도우용 설치 파일이 있어요. 폰에는 깔 수 없어요.</string>
     <string name="guide_open_here">폰에서 열어 보기</string>
     <string name="guide_keep_on">컴퓨터를 켜 두는 법</string>
-    <string name="guide_at_login">컴퓨터 서기의 설정에서 '켜질 때'를 켜 두세요. 컴퓨터를 켜면 서기도 창 없이 켜져요.</string>
+    <string name="guide_at_login">컴퓨터 서기의 설정에서 \'켜질 때\'를 켜 두세요. 컴퓨터를 켜면 서기도 창 없이 켜져요.</string>
     <string name="guide_sleep">컴퓨터를 덮거나 잠들면 정리가 멈춰요. 다시 켜지면 이어서 해요.</string>
     <string name="guide_account">컴퓨터 서기에도 이 계정을 연결해 주세요: %1$s</string>
     <string name="guide_account_none">컴퓨터 서기에도 폰에서 로그인할 구글 계정과 같은 계정을 연결해 주세요.</string>
