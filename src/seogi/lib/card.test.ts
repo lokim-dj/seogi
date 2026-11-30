@@ -463,4 +463,22 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
   );
 }
 
+// Text brought in without times (#216): its lines' times only keep them in
+// order, so the card shows no time anywhere.
+{
+  const meeting = base();
+  if (meeting.transcript) meeting.transcript.model = "text:plain";
+  const card = cardOf(meeting, talk, "kakao", words);
+  const lists = [card.checks, card.decisions, ...card.tasks].filter(
+    (list) => list !== null,
+  );
+  assert.ok(lists.some((list) => list.lines.length > 0));
+  for (const list of lists)
+    for (const line of list.lines) assert.equal(line.ms, null);
+  assert.equal(card.flow, null);
+  // With times, they are there.
+  const timed = cardOf(base(), talk, "kakao", words);
+  assert.ok(timed.tasks.some((list) => list.lines.some((l) => l.ms !== null)));
+}
+
 console.log("card: ok");

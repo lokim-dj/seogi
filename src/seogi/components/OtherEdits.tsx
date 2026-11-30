@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { commands, type Conflict, type Meeting } from "@/bindings";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
+import { hasTimes } from "../lib/sound";
 
 /** What a conflict is about, in the meeting's own words. */
 function about(meeting: Meeting, key: string): { kind: string; what: string } {
@@ -20,7 +21,20 @@ function about(meeting: Meeting, key: string): { kind: string; what: string } {
       .find((e) => e.id === target);
     return { kind, what: entry?.text ?? "" };
   }
-  if (kind === "line") return { kind, what: clock(Number(target)) };
+  if (kind === "line") {
+    // Text brought in without times (#216): the line's own words instead.
+    if (!hasTimes(meeting)) {
+      const line = meeting.transcript?.segments.find(
+        (segment) => String(segment.start_ms) === target,
+      );
+      const words = line?.edited ?? line?.text ?? "";
+      return {
+        kind,
+        what: words.length > 24 ? `${words.slice(0, 24)}…` : words,
+      };
+    }
+    return { kind, what: clock(Number(target)) };
+  }
   if (kind === "speaker") {
     const s = meeting.transcript?.speakers.find(
       (sp) => String(sp.id) === target,

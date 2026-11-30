@@ -162,7 +162,11 @@ fn timed(lines: &[&str]) -> Option<TextIn> {
             after_blank = true;
             continue;
         }
-        let start = if after_blank || blocks.is_empty() {
+        // The header's date line (`2026.03.05 목 오후 2:00`) ends in a time
+        // too: it is not a speaker's block.
+        let start = if blocks.is_empty() && date_line(line).is_some() {
+            None
+        } else if after_blank || blocks.is_empty() {
             block_start(line)
         } else {
             None
@@ -418,6 +422,14 @@ fn date_line(line: &str) -> Option<(Option<i64>, Option<u64>)> {
     Some((at, length))
 }
 
+/// Makes `meeting` one whose transcript is `text`: nothing to transcribe,
+/// its minutes next, as for a recording whose transcript is done.
+pub fn fill(meeting: &mut super::store::Meeting, text: TextIn) {
+    meeting.duration_ms = text.duration_ms;
+    meeting.transcript = Some(text.transcript);
+    meeting.status = super::store::Status::Transcribed;
+}
+
 /// Puts the user's vocabulary into the words, as a recording's transcript
 /// has it: the right words in `text`, each place kept as a fix that
 /// remembers what was written, and the list of what was changed where.
@@ -518,6 +530,32 @@ mod tests {
     }
 
     use chrono::TimeZone;
+
+    #[test]
+    fn a_date_line_without_a_length_is_not_a_speaker() {
+        let text = "주간 회의\n2026.03.05 목 오후 2:00\n참석자 1 참석자 2\n\n\
+                    참석자 1 00:00\n시작하겠습니다.\n\n참석자 2 00:05\n네.\n";
+        let read = parse(text).unwrap();
+        let t = &read.transcript;
+        assert_eq!(t.model, MODEL_TIMED);
+        assert_eq!(t.speakers.len(), 2);
+        assert_eq!(t.speaker_name(1), "참석자 1");
+        assert_eq!(t.segments[0].start_ms, 0);
+        assert_eq!(read.title, "주간 회의");
+        assert!(read.started_at_ms.is_some());
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_refused_in_words_the_screen_knows() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("녹음.txt");
+        std::fs::write(&file, b"RIFF\x00\x00\x00\x00WAVE").unwrap();
+        let said = format!("{:#}", read(&file).unwrap_err());
+        assert!(said.contains("[seogi:text_unreadable]"), "{said}");
+        std::fs::write(&file, "\n \n").unwrap();
+        let said = format!("{:#}", read(&file).unwrap_err());
+        assert!(said.contains("[seogi:text_empty]"), "{said}");
+    }
 
     #[test]
     fn names_the_user_gave_in_clova_note_are_the_speakers() {
@@ -810,9 +848,8 @@ mod end_to_end {
             name,
         );
         meeting.title = read.title.clone();
-        meeting.duration_ms = read.duration_ms;
-        meeting.transcript = Some(read.transcript);
-        meeting.status = Status::Transcribed;
+        fill(&mut meeting, read);
+        assert_eq!(meeting.status, Status::Transcribed);
         meeting.template_id = "meeting".into();
         assert!(!meeting.has_recording());
 

@@ -4,6 +4,7 @@
 // down as a fact but goes to "확인 필요", and every line keeps the moment of
 // the recording it rests on.
 
+import { hasTimes } from "./sound";
 import type { CheckReason, Entry, Meeting, TalkStats } from "@/bindings";
 import { shareBar, speakerTones } from "./speakers";
 import { sideOf, taskLine } from "./tasks";
@@ -290,6 +291,10 @@ export function cardOf(
   fit = 0,
 ): Card {
   const room = roomAt(format, Math.max(0, fit));
+  // Text brought in without times (#216): its lines' times only keep them
+  // in order, so the card gives none.
+  const timed = hasTimes(meeting);
+  const at = (entry: Entry) => (timed ? firstMs(entry) : null);
   const minutes = meeting.minutes?.[0];
   const sections = minutes?.sections ?? [];
 
@@ -333,7 +338,7 @@ export function cardOf(
     room.checks,
     (entry) => ({
       text: tidy(entry.text),
-      ms: firstMs(entry),
+      ms: at(entry),
       note: words.reason(entry.reasons[0]),
       doubted: true,
     }),
@@ -349,7 +354,7 @@ export function cardOf(
   const decisions = decisionSection
     ? list(decisionSection.title, decided, room.decisions, (entry) => ({
         text: tidy(entry.text),
-        ms: firstMs(entry),
+        ms: at(entry),
         note: "",
         doubted: false,
       }))
@@ -376,7 +381,7 @@ export function cardOf(
       ...leadMoney,
       line: {
         text: tidy(leadEntry.text),
-        ms: firstMs(leadEntry),
+        ms: at(leadEntry),
         note: "",
         doubted: false,
       },
@@ -401,7 +406,7 @@ export function cardOf(
           lead,
           lines: amounts.slice(0, numberRoom).map((entry) => ({
             text: tidy(entry.text),
-            ms: firstMs(entry),
+            ms: at(entry),
             note: "",
             doubted: false,
           })),
@@ -436,7 +441,7 @@ export function cardOf(
           const flagged = Boolean(entry.faint) || firstMs(entry) === null;
           return {
             text: tidy(text),
-            ms: firstMs(entry),
+            ms: at(entry),
             note: [who, entry.due.trim()].filter(Boolean).join(" · "),
             doubted: flagged,
             flagged,
@@ -478,7 +483,7 @@ export function cardOf(
         index === 0 || part.startMs > all[index - 1].startMs,
     );
   const flow: CardFlow | null =
-    starts.length >= 2
+    timed && starts.length >= 2
       ? {
           parts: starts.map((part, index) => ({
             ...part,
@@ -486,8 +491,8 @@ export function cardOf(
           })),
           totalMs: total,
           ticks: [
-            ...decided.map((entry) => ({ ms: firstMs(entry), red: false })),
-            ...toCheck.map((entry) => ({ ms: firstMs(entry), red: true })),
+            ...decided.map((entry) => ({ ms: at(entry), red: false })),
+            ...toCheck.map((entry) => ({ ms: at(entry), red: true })),
           ]
             .filter(
               (tick): tick is { ms: number; red: boolean } =>

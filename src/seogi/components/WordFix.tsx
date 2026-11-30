@@ -8,6 +8,7 @@
 // on their own.
 
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -25,6 +26,7 @@ import {
 } from "@/bindings";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
+import { SoundContext } from "./common";
 import {
   chars,
   knownWord,
@@ -183,6 +185,7 @@ export function WordFixPanel({
   onFixed: (fixed: Fixed) => void;
 }) {
   const { t } = useTranslation(NS);
+  const sound = useContext(SoundContext);
   const [to, setTo] = useState("");
   const [remember, setRemember] = useState(true);
   const [places, setPlaces] = useState<number | null>(null);
@@ -323,7 +326,9 @@ export function WordFixPanel({
       <p className="fix-label">{t("wordFix.heard")}</p>
       <p className="m-0 text-[15px] font-semibold">
         {`「${from}」`}{" "}
-        <span className="t3 text-[13.5px]">{clock(picked.atMs)}</span>
+        {sound.times ? (
+          <span className="t3 text-[13.5px]">{clock(picked.atMs)}</span>
+        ) : null}
       </p>
       <label className="fix-label mt-3 block" htmlFor="fix-right">
         {t("wordFix.right")}

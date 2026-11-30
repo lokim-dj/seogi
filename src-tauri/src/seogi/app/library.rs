@@ -322,38 +322,12 @@ impl Secretary {
             .and_then(|name| name.to_str())
             .map(str::to_string)
             .ok_or_else(|| anyhow!("{} has no usable name", source.display()))?;
-        let stem = source
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default();
-        // When it was recorded: the time in its name if a recorder put one
-        // there, else the file's own time, which is when the recording ended
-        // and is corrected by its length once that is known.
-        let modified_ms = Look::at(source).map_or_else(now_ms, |look| look.modified_ms);
-        // A time the recorder wrote inside the file is the next best: it is
-        // still true when the file was uploaded or renamed hours later.
-        let written_start = text.as_ref().and_then(|text| text.started_at_ms);
-        let (started_at_ms, time_source) =
-            match (arrival, written_start, store::time_in_name(&name)) {
-                // The phone's own clock, written when it started recording.
-                (Some(arrival), _, _) => (arrival.started_at_ms, "phone"),
-                // The time the other app wrote above the transcript.
-                (None, Some(at), _) => (at, "text_header"),
-                (None, None, Some(at)) => (at, "file_name"),
-                (None, None, None) => match evidence::created_in_file(source) {
-                    Some(at) if at > 946_684_800_000 && at <= modified_ms + 86_400_000 => {
-                        (at, "file_metadata")
-                    }
-                    _ => (modified_ms, "file_modified"),
-                },
-            };
-        let title = match (arrival, &text) {
-            (Some(arrival), _) => store::safe_name(&arrival.title),
-            (None, Some(text)) if !text.title.trim().is_empty() => store::safe_name(&text.title),
-            (None, _) => store::title_in_name(stem),
-        };
+        let (started_at_ms, time_source, title) = arriving(source, &name, arrival, text.as_ref());
 
         let folder = self.library().create_folder(started_at_ms, &title)?;
+        // Kept under its own name, unless the app writes a file of that name
+        // in the folder (a transcript called 전사.txt would be written over).
+        let name = store::kept_name(&name);
         let copy = folder.join(&name);
         let copied = std::fs::copy(source, &copy)
             .with_context(|| format!("could not copy {}", source.display()))
@@ -396,12 +370,9 @@ impl Secretary {
             }
         }
         if let Some(text) = text {
-            // Nothing to transcribe: the minutes are next, as for a
-            // recording whose transcript is done. The calendar can say which
-            // meeting it was now that its time is known.
-            meeting.duration_ms = text.duration_ms;
-            meeting.transcript = Some(text.transcript);
-            meeting.status = Status::Transcribed;
+            // Nothing to transcribe: the minutes are next. The calendar can
+            // say which meeting it was now that its time is known.
+            text_in::fill(&mut meeting, text);
             self.apply_calendar(&mut meeting, None);
         }
         meeting.sha256 = sha256.clone();
@@ -608,6 +579,48 @@ impl Secretary {
     }
 }
 
+/// When a file arriving was recorded (or held), where that time comes from,
+/// and its title: the phone's own record, the header another app wrote
+/// above a transcript, the time and words in the file's name, a time the
+/// recorder wrote inside the file, or the file's own time.
+fn arriving(
+    source: &Path,
+    name: &str,
+    arrival: Option<&Arrival>,
+    text: Option<&text_in::TextIn>,
+) -> (i64, &'static str, String) {
+    let stem = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    // When it was recorded: the time in its name if a recorder put one
+    // there, else the file's own time, which is when the recording ended
+    // and is corrected by its length once that is known.
+    let modified_ms = Look::at(source).map_or_else(now_ms, |look| look.modified_ms);
+    // A time the recorder wrote inside the file is the next best: it is
+    // still true when the file was uploaded or renamed hours later.
+    let written_start = text.and_then(|text| text.started_at_ms);
+    let (started_at_ms, time_source) = match (arrival, written_start, store::time_in_name(name)) {
+        // The phone's own clock, written when it started recording.
+        (Some(arrival), _, _) => (arrival.started_at_ms, "phone"),
+        // The time the other app wrote above the transcript.
+        (None, Some(at), _) => (at, "text_header"),
+        (None, None, Some(at)) => (at, "file_name"),
+        (None, None, None) => match evidence::created_in_file(source) {
+            Some(at) if at > 946_684_800_000 && at <= modified_ms + 86_400_000 => {
+                (at, "file_metadata")
+            }
+            _ => (modified_ms, "file_modified"),
+        },
+    };
+    let title = match (arrival, text) {
+        (Some(arrival), _) => store::safe_name(&arrival.title),
+        (None, Some(text)) if !text.title.trim().is_empty() => store::safe_name(&text.title),
+        (None, _) => store::title_in_name(stem),
+    };
+    (started_at_ms, time_source, title)
+}
+
 /// Moves a file or folder to the system's trash. On macOS through the file
 /// manager itself, not by asking Finder, which would make the system ask the
 /// user for permission to control Finder.
@@ -663,6 +676,32 @@ fn from_trash(original: &Path, in_trash: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A transcript brought in (#216) takes its start and title from the
+    /// header another app wrote; plain text from its file's name.
+    #[test]
+    fn a_transcript_s_header_gives_its_start_and_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let clova = dir.path().join("내보내기.txt");
+        std::fs::write(
+            &clova,
+            "주간 회의\n2026.03.05 목 오후 2:00 ・ 5분\n참석자 1 참석자 2\n\n\
+             참석자 1 00:00\n시작하겠습니다.\n\n참석자 2 00:05\n네.\n",
+        )
+        .unwrap();
+        let text = text_in::read(&clova).unwrap();
+        let (at, from, title) = arriving(&clova, "내보내기.txt", None, Some(&text));
+        assert_eq!(Some(at), text.started_at_ms);
+        assert_eq!(from, "text_header");
+        assert_eq!(title, "주간 회의");
+
+        let plain = dir.path().join("2026-03-05 1400 상담 메모.txt");
+        std::fs::write(&plain, "오늘은 일정을 정했다.\n").unwrap();
+        let text = text_in::read(&plain).unwrap();
+        let (_, from, title) = arriving(&plain, "2026-03-05 1400 상담 메모.txt", None, Some(&text));
+        assert_eq!(from, "file_name");
+        assert_eq!(title, "상담 메모");
+    }
 
     #[test]
     #[ignore = "moves a folder to the real trash"]
