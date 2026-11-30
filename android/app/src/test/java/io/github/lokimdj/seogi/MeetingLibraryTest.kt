@@ -143,8 +143,16 @@ class MeetingLibraryTest {
     @Test fun readsWhenTheComputerLastLooked() = runBlocking {
         val r = FakeReader()
         val lib = library(r)
+        assertFalse(lib.folderRead.value)
+        // Offline at first: not read, so nothing is said about a computer.
+        r.offline = true
+        lib.refresh()
+        assertFalse(lib.folderRead.value)
+        r.offline = false
         lib.refresh()
         assertNull(lib.computerSeen.value)
+        assertTrue(lib.folderRead.value)
+        assertTrue(library(r).folderRead.value)
         r.seen = 1795741200000L
         lib.refresh()
         assertEquals(1795741200000L, lib.computerSeen.value)

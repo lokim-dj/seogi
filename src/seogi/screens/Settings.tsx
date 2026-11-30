@@ -320,6 +320,13 @@ export default function Settings() {
     void refreshSetup();
   };
 
+  // Whether Seogi opens at login as the system has it (the switch shows
+  // the same): the setting only while the system cannot be asked.
+  const atLoginNow =
+    loginItem === null || loginItem === "unknown"
+      ? atLogin
+      : loginItem === "on";
+
   // Saved and applied to the system's login items at once, so a login item
   // added by hand is not taken away again at the next start.
   const chooseAtLogin = async (enabled: boolean) => {
@@ -1268,8 +1275,12 @@ export default function Settings() {
                   onNote={setNote}
                   config={config}
                   onSave={save}
-                  atLogin={atLogin}
-                  onAtLogin={() => void chooseAtLogin(true)}
+                  atLogin={atLoginNow}
+                  onAtLogin={() =>
+                    loginItem === "needs_approval"
+                      ? void commands.seogiOpenLoginItems()
+                      : void chooseAtLogin(true)
+                  }
                 />
                 <div className="srow">
                   <div>

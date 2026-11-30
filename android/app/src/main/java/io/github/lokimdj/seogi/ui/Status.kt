@@ -37,7 +37,7 @@ private fun reason(e: UploadError?) = stringResource(
 
 /** [detailed] is the uploads screen: "지금 다시" and the longer reasons. */
 @Composable
-fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean): LineText {
+fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null): LineText {
     val p = pal
     val zone = ZoneId.systemDefault()
     val base = buildList {
@@ -50,9 +50,12 @@ fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, d
             stringResource(R.string.st_uploading, (r.progress * 100).toInt()), p.t1, false, base, r.progress,
         )
         // In Drive, and nothing more happens here: the computer's Seogi writes the minutes (#232).
-        UploadState.UPLOADED -> LineText(
-            stringResource(R.string.st_waiting_computer), p.t3, true, "$base · ${stringResource(R.string.sub_waiting_computer)}", null,
-        )
+        UploadState.UPLOADED -> if (ComputerSeen.waitsForComputer(ListEntry(r, null), account)) {
+            LineText(stringResource(R.string.st_waiting_computer), p.t3, true, "$base · ${stringResource(R.string.sub_waiting_computer)}", null)
+        } else {
+            // In another account's Drive: its minutes are out of this phone's sight.
+            LineText(stringResource(R.string.st_uploaded), p.t3, true, base, null)
+        }
         UploadState.WAITING -> {
             val behind = all.any { it.upload == UploadState.UPLOADING && it.id != r.id }
             val state = stringResource(if (wifiOnly) R.string.st_waiting_wifi else R.string.st_waiting)
@@ -91,8 +94,8 @@ fun meetingLineText(m: DriveMeeting, now: Long): LineText {
 
 /** One line of the meeting list: the meeting when its minutes are in, else the recording's upload. */
 @Composable
-fun entryLineText(e: ListEntry, recordings: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean): LineText =
-    e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed)
+fun entryLineText(e: ListEntry, recordings: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null): LineText =
+    e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed, account)
 
 /** `방금`, `20분 전`, `3시간 전`, `2일 전`. */
 @Composable

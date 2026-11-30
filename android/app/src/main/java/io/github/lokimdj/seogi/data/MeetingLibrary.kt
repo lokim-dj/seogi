@@ -97,13 +97,19 @@ class MeetingLibrary(
     /** Newest first. */
     val all: StateFlow<List<DriveMeeting>> = state.asStateFlow()
 
+    // The file is written at the first read of the shared folder: empty
+    // while no computer said when it looked, else the time.
     private val seenState = MutableStateFlow(seenFile.takeIf { it.exists() }?.let { runCatching { it.readText().trim().toLong() }.getOrNull() })
+    private val readState = MutableStateFlow(seenFile.exists())
 
     /**
      * When a computer's Seogi last looked at the shared folder, as last read
      * (kept, so it is said without a network); null when none has said so.
      */
     val computerSeen: StateFlow<Long?> = seenState.asStateFlow()
+
+    /** Whether the shared folder was read at least once, so a missing [computerSeen] means something. */
+    val folderRead: StateFlow<Boolean> = readState.asStateFlow()
 
     private fun load(): List<DriveMeeting> = try {
         if (indexFile.exists()) json.decodeFromString(listSerializer, indexFile.readText()) else emptyList()
@@ -399,9 +405,10 @@ class MeetingLibrary(
             if (needsLogin(e)) throw e
             return
         }
-        if (seen == seenState.value) return
-        if (seen == null) seenFile.delete() else writeAtomically(seenFile, seen.toString())
+        if (seen == seenState.value && readState.value) return
+        writeAtomically(seenFile, seen?.toString().orEmpty())
         seenState.value = seen
+        readState.value = true
     }
 
     private fun read(token: String, record: DriveItem): MeetingDoc? {

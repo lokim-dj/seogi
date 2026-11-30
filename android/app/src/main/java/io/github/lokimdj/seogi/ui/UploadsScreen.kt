@@ -84,7 +84,7 @@ fun UploadsScreen(
                         }
                         // The minutes come from the computer (#232): where it stands, while
                         // a recording waits for it or none was ever connected.
-                        if (account != null && (computer == ComputerState.None || entries.any { ComputerSeen.waitsForComputer(it) })) {
+                        if (account != null && (computer == ComputerState.None || entries.any { ComputerSeen.waitsForComputer(it, account) })) {
                             ComputerLine(computer, now, onGetComputer, Modifier.padding(top = 10.dp))
                         }
                         if (listProblem != null) {
@@ -97,7 +97,7 @@ fun UploadsScreen(
                     }
                 }
                 items(entries, key = { it.key }) { e ->
-                    val l = entryLineText(e, recordings, wifiOnly, now, detailed = true)
+                    val l = entryLineText(e, recordings, wifiOnly, now, detailed = true, account = account)
                     val r = e.recording
                     Hairline()
                     ListLine(

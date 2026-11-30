@@ -56,6 +56,8 @@ fun HomeScreen(
     wifiOnly: Boolean,
     signedIn: Boolean,
     computer: ComputerState = ComputerState.Unknown,
+    /** The Google account signed in now, for which recordings wait for its computer. */
+    account: String? = null,
     onGetComputer: () -> Unit = {},
     onRecord: () -> Unit,
     onSettings: () -> Unit,
@@ -138,7 +140,7 @@ fun HomeScreen(
             }
             val shown = entries.take(3)
             shown.forEach { e ->
-                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false)
+                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account)
                 val r = e.recording
                 ListLine(
                     e.title, l.state, l.sub, l.color, l.quiet, l.progress,
@@ -157,7 +159,7 @@ fun HomeScreen(
                 Hairline()
             }
             // The minutes come from the computer: say where it stands while a line waits for it (#232).
-            if (shown.any { ComputerSeen.waitsForComputer(it) }) {
+            if (shown.any { ComputerSeen.waitsForComputer(it, account) }) {
                 ComputerLine(computer, now, onGetComputer, Modifier.padding(top = 10.dp))
             }
             Spacer(Modifier.height(10.dp))

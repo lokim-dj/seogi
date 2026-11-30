@@ -76,6 +76,7 @@
     <string name="st_waiting">기다림</string>
     <string name="st_waiting_wifi">기다림 · 와이파이</string>
     <string name="st_uploading">올리는 중 %1$d%%</string>
+    <string name="st_uploaded">드라이브에 올림</string>
     <!-- a recording in Drive whose minutes are not written yet (#232) -->
     <string name="st_waiting_computer">컴퓨터 서기를 기다리는 중</string>
     <string name="sub_waiting_computer">컴퓨터를 켜고 서기를 열어 두면 정리돼요</string>

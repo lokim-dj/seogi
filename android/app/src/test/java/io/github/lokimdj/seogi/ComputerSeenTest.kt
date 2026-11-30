@@ -35,22 +35,30 @@ class ComputerSeenTest {
 
     /** No mark and no meeting: no computer yet. Meetings without a mark: one from before, connected. */
     @Test fun whereTheComputerStands() {
-        assertEquals(ComputerState.Seen(5L), ComputerSeen.state(5L, meetingsInDrive = false))
-        assertEquals(ComputerState.Seen(5L), ComputerSeen.state(5L, meetingsInDrive = true))
-        assertEquals(ComputerState.Unknown, ComputerSeen.state(null, meetingsInDrive = true))
-        assertEquals(ComputerState.None, ComputerSeen.state(null, meetingsInDrive = false))
+        assertEquals(ComputerState.Seen(5L), ComputerSeen.state(5L, meetingsInDrive = false, folderRead = true))
+        assertEquals(ComputerState.Seen(5L), ComputerSeen.state(5L, meetingsInDrive = true, folderRead = true))
+        assertEquals(ComputerState.Unknown, ComputerSeen.state(null, meetingsInDrive = true, folderRead = true))
+        assertEquals(ComputerState.None, ComputerSeen.state(null, meetingsInDrive = false, folderRead = true))
+        // Never read yet (offline at first): not "none".
+        assertEquals(ComputerState.Unknown, ComputerSeen.state(null, meetingsInDrive = false, folderRead = false))
     }
 
     /** Only a recording in Drive without its minutes waits for the computer. */
     @Test fun whichLinesWaitForTheComputer() {
-        fun entry(state: UploadState, minutes: Boolean) = ListEntry(rec(state), if (minutes) meeting() else null)
-        assertTrue(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = false)))
-        assertFalse(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = true)))
+        fun entry(state: UploadState, minutes: Boolean, to: String? = "a@example.com") =
+            ListEntry(rec(state).copy(account = to), if (minutes) meeting() else null)
+        val me = "a@example.com"
+        assertTrue(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = false), me))
+        assertFalse(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = true), me))
         for (s in listOf(UploadState.WAITING, UploadState.UPLOADING, UploadState.FAILED)) {
-            assertFalse(s.name, ComputerSeen.waitsForComputer(entry(s, minutes = false)))
+            assertFalse(s.name, ComputerSeen.waitsForComputer(entry(s, minutes = false), me))
         }
+        // Uploaded before the account was kept: counted.
+        assertTrue(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = false, to = null), me))
+        // Uploaded to another account than the one signed in now: its minutes are out of sight.
+        assertFalse(ComputerSeen.waitsForComputer(entry(UploadState.UPLOADED, minutes = false, to = "b@example.com"), me))
         // A meeting from the computer alone is done, not waiting.
-        assertFalse(ComputerSeen.waitsForComputer(ListEntry(null, meeting())))
+        assertFalse(ComputerSeen.waitsForComputer(ListEntry(null, meeting()), me))
     }
 
     @Test fun howLongAgo() {

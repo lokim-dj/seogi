@@ -459,7 +459,8 @@ class MainActivity : ComponentActivity() {
         val deletingMeetings by app.deletingMeetings.collectAsState()
         val entries = MeetingList.merge(recordings, driveMeetings.filter { it.id !in deletingMeetings })
         val computerSeen by app.meetings.computerSeen.collectAsState()
-        val computer = ComputerSeen.state(computerSeen, meetingsInDrive = driveMeetings.isNotEmpty())
+        val folderRead by app.meetings.folderRead.collectAsState()
+        val computer = ComputerSeen.state(computerSeen, meetingsInDrive = driveMeetings.isNotEmpty(), folderRead = folderRead)
         var computerIntroDone by rememberSaveable { mutableStateOf(false) }
         var openEntry by rememberSaveable { mutableStateOf<String?>(null) }
         var openedFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
@@ -656,6 +657,7 @@ class MainActivity : ComponentActivity() {
                     wifiOnly = wifiOnly,
                     signedIn = account != null,
                     computer = computer,
+                    account = account,
                     onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
                     onRecord = {
                         when {

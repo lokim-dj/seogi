@@ -47,18 +47,25 @@ object ComputerSeen {
      * meeting in Drive shows one is connected (every meeting there was put
      * there by a computer).
      */
-    fun state(seenMs: Long?, meetingsInDrive: Boolean): ComputerState = when {
+    fun state(seenMs: Long?, meetingsInDrive: Boolean, folderRead: Boolean): ComputerState = when {
         seenMs != null -> ComputerState.Seen(seenMs)
-        meetingsInDrive -> ComputerState.Unknown
+        // Before the folder was read even once (offline at first, a failed
+        // first read), nothing is known: never "none" from not having looked.
+        meetingsInDrive || !folderRead -> ComputerState.Unknown
         else -> ComputerState.None
     }
 
     /**
      * A line waits for the computer when its recording is in Drive and its
      * minutes are not yet: nothing more happens on the phone until a
-     * computer's Seogi writes them.
+     * computer's Seogi writes them. A recording that went to another Google
+     * account than [account] (the one signed in now) is not counted: its
+     * minutes may be there, out of this phone's sight.
      */
-    fun waitsForComputer(e: ListEntry): Boolean = e.meeting == null && e.recording?.upload == UploadState.UPLOADED
+    fun waitsForComputer(e: ListEntry, account: String?): Boolean {
+        val r = e.recording ?: return false
+        return e.meeting == null && r.upload == UploadState.UPLOADED && (r.account == null || r.account == account)
+    }
 
     /** How long ago [seenMs] was at [nowMs]; a time ahead of the phone's clock counts as just now. */
     fun ago(seenMs: Long, nowMs: Long): Ago {
