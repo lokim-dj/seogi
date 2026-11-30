@@ -26,6 +26,8 @@ import {
   whatAgain,
   rewriteState,
   draftState,
+  readSpan,
+  partsToSay,
 } from "../../lib/again";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
@@ -252,6 +254,7 @@ export function Sheet({
         <>
           <RewriteLine meeting={meeting} onChanged={refreshDetail} />
           <DraftLine meeting={meeting} onChanged={refreshDetail} />
+          <PartsLine meeting={meeting} />
           <OtherEdits meeting={meeting} onChanged={refreshDetail} />
           {taskCount > 0 ||
           actionSections.some((s) => (s.removed ?? []).length > 0) ? (
@@ -639,9 +642,10 @@ function NoMinutes({
   );
 }
 
-/** Says that the minutes shown are a draft, and where checking them
- *  against the transcript stands (#227): the step it is on while it moves,
- *  red with the key to try again once it was given up on. */
+/** Says that the minutes shown are a draft, how far the meeting was read
+ *  ("00:00~58:00 정리됨") and where the rest stands (#227): the step it is
+ *  on while it moves, red with the key to try again once it was given up
+ *  on. */
 function DraftLine({
   meeting,
   onChanged,
@@ -658,6 +662,10 @@ function DraftLine({
     ? t(`trouble.${meeting.error}`, { defaultValue: "" })
     : "";
   const failed = state === "failed";
+  const span = readSpan(meeting.minutes?.[0]?.parts);
+  const read = span
+    ? t("minutes.readSpan", { from: clock(span.from), to: clock(span.to) })
+    : "";
   const stage = summary?.stage ?? "";
   const steps = summary?.steps ?? 0;
   const where =
@@ -683,7 +691,9 @@ function DraftLine({
         className={`m-0 max-w-[60ch] text-[14px] leading-[1.7] ${failed ? "rt" : "t2"}`}
       >
         {t(`minutes.draftState.${state}`, { why }).replace(/ {2,}/g, " ")}
-        {where ? <span className="t3">{` ${where}`}</span> : null}
+        {read || where ? (
+          <span className="t3">{` ${[read, where].filter(Boolean).join(" · ")}`}</span>
+        ) : null}
       </p>
       {failed ? (
         <div className="flex flex-wrap items-center gap-2.5 mt-2.5">
@@ -697,6 +707,39 @@ function DraftLine({
           {note ? <span className="text-[13px] rt">{note}</span> : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** The parts of the meeting the minutes could not read, in red: what was
+ *  said there is not in them; and quietly, those read with as many items
+ *  as a read may give, where a task may be missing (#227). */
+function PartsLine({ meeting }: { meeting: Meeting }) {
+  const { t } = useTranslation(NS);
+  const minutes = meeting.minutes?.[0];
+  if (!minutes || minutes.draft) return null;
+  const { unread, full } = partsToSay(minutes.parts);
+  if (unread.length === 0 && full.length === 0) return null;
+  const say = (key: string, part: { from_ms: number; to_ms: number }) =>
+    t(key, { from: clock(part.from_ms), to: clock(part.to_ms) });
+  return (
+    <div className="mt-8" role="status">
+      {unread.map((part) => (
+        <p
+          key={`u${part.from_ms}`}
+          className="m-0 max-w-[60ch] text-[14px] leading-[1.7] rt"
+        >
+          {say("minutes.partUnread", part)}
+        </p>
+      ))}
+      {full.map((part) => (
+        <p
+          key={`f${part.from_ms}`}
+          className="m-0 max-w-[60ch] text-[14px] leading-[1.7] t3"
+        >
+          {say("minutes.partFull", part)}
+        </p>
+      ))}
     </div>
   );
 }

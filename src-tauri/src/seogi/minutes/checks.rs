@@ -22,6 +22,51 @@ pub(super) fn check_item(
 ) -> Option<Item> {
     let section = template.section(&raw.section)?.key.clone();
     let (lines, score) = index.find(&raw.quote, raw.near_ms)?;
+    let first = &index.segments[*lines.start()];
+    // The quote as transcribed, not as the model retyped it.
+    let quote = if score >= 1.0 {
+        raw.quote.clone()
+    } else {
+        first.text.clone()
+    };
+    let sources = vec![Source {
+        ms: first.start_ms,
+        quote,
+    }];
+    Some(checked(
+        section, raw, lines, score, sources, index, transcript,
+    ))
+}
+
+/// Whether `name` is only a speaker's number ("화자 2", "참석자 13",
+/// "Speaker 1"), which says nothing of who does a task: an import split in
+/// two dozen speakers names nobody (#227).
+pub(super) fn speaker_label(name: &str) -> bool {
+    let name = name.trim();
+    ["화자", "참석자", "Speaker", "speaker"]
+        .iter()
+        .any(|label| {
+            name.strip_prefix(label).is_some_and(|rest| {
+                let rest = rest.trim();
+                rest.is_empty() || rest.chars().all(|c| c.is_ascii_digit())
+            })
+        })
+}
+
+/// An item that rests on `lines` of the transcript (found by its quote, or
+/// named by number), with the machine's marks: numbers not in the lines,
+/// speech the model was unsure of, an owner the recording does not have.
+/// `score` is how closely its words were found (1 for word for word, or
+/// for lines named by number).
+pub(super) fn checked(
+    section: String,
+    raw: RawItem,
+    lines: std::ops::RangeInclusive<usize>,
+    score: f32,
+    sources: Vec<Source>,
+    index: &Index<'_>,
+    transcript: &Transcript,
+) -> Item {
     let mut reasons: Vec<CheckReason> = Vec::new();
     if score < CLOSE_MATCH {
         reasons.push(CheckReason::LooseQuote);
@@ -60,19 +105,12 @@ pub(super) fn check_item(
     // An owner is a person: a name the recording has, never a speaker label.
     let owner = raw.owner.trim();
     let owner_known = !owner.is_empty()
-        && !owner.starts_with("화자")
+        && !speaker_label(owner)
         && (transcript.speakers.iter().any(|s| s.name == owner)
             || owner.split_whitespace().next().is_some_and(|first| {
                 first.chars().count() >= 2 && index.text.contains(&bare(first))
             }));
-    let first = &index.segments[*lines.start()];
-    // The quote as transcribed, not as the model retyped it.
-    let quote = if score >= 1.0 {
-        raw.quote.clone()
-    } else {
-        first.text.clone()
-    };
-    Some(Item {
+    Item {
         section,
         entry: Entry {
             text: raw.text,
@@ -82,10 +120,7 @@ pub(super) fn check_item(
                 String::new()
             },
             due: raw.due,
-            sources: vec![Source {
-                ms: first.start_ms,
-                quote,
-            }],
+            sources,
             reasons,
             done: false,
             faint: false,
@@ -94,7 +129,7 @@ pub(super) fn check_item(
             id: String::new(),
         },
         lines,
-    })
+    }
 }
 
 /// Marks the entries whose changes of an amount do not add up: one says it
@@ -982,6 +1017,7 @@ mod tests {
             not_rechecked: true,
             written_by: String::new(),
             draft: false,
+            parts: Vec::new(),
         })
         .unwrap();
         old.as_object_mut().unwrap().remove("not_rechecked");

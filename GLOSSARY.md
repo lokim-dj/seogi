@@ -23,7 +23,7 @@ The write-up of a meeting: tasks first, then the story, then the rest.
 _Avoid_: 요약본, 리포트
 
 **초안** (a draft of the minutes, `Minutes::draft`):
-The minutes read from the whole 받아쓴 글 at once and shown while the 회의록 are written and checked line by line; the 회의록 take its place.
+The 회의록 so far, shown part by part while a long meeting is read ("00:00~58:00 정리됨"); the 회의록 checked in the finishing request take its place, keeping what the user ticked or changed on it.
 _Avoid_: 미리보기, 임시본
 
 **할 일** (an action item):

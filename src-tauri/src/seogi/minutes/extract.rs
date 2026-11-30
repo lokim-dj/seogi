@@ -66,7 +66,9 @@ pub(super) fn ask_as(
         schema,
     };
     let mut last = None;
-    for attempt in 1..=ATTEMPTS {
+    // A read or the finishing request is sent again by `timed` itself.
+    let attempts = if kind == Kind::Usual { ATTEMPTS } else { 1 };
+    for attempt in 1..=attempts {
         let answer = input.pace.timed(kind, input.provider, |limit| {
             llm::within(limit, || {
                 llm::complete(input.provider, &request, input.secrets)

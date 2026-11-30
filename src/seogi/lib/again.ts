@@ -3,7 +3,7 @@
 // the minutes from the lines already transcribed (issue #139). The original
 // recording is never touched either way.
 
-import type { Meeting } from "@/bindings";
+import type { Meeting, ReadPart } from "@/bindings";
 
 /** Which way to try again a meeting with no minutes offers. */
 export function whatAgain(
@@ -104,4 +104,35 @@ export function draftState(
   if (meeting.error)
     return (meeting.retry_at_ms ?? 0) > 0 ? "retrying" : "failed";
   return "waiting";
+}
+
+type Parts = ReadPart[];
+
+/** The stretch of the recording the minutes were read from so far (#227):
+ *  from the start of the first part to the end of the last one read, or
+ *  null when the minutes say nothing of their parts. */
+export function readSpan(
+  parts: Parts | undefined,
+): { from: number; to: number } | null {
+  const read = (parts ?? []).filter(
+    (p) => p.state === "read" || p.state === "full",
+  );
+  if (read.length === 0) return null;
+  return {
+    from: Math.min(...read.map((p) => p.from_ms)),
+    to: Math.max(...read.map((p) => p.to_ms)),
+  };
+}
+
+/** The parts of the recording that could not be read, and those read but
+ *  with as many items as a read may give (some may be missing). */
+export function partsToSay(parts: Parts | undefined): {
+  unread: Parts;
+  full: Parts;
+} {
+  const all = parts ?? [];
+  return {
+    unread: all.filter((p) => p.state === "unread"),
+    full: all.filter((p) => p.state === "full"),
+  };
 }

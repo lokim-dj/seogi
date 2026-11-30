@@ -701,6 +701,7 @@ mod tests {
             not_rechecked: false,
             written_by: String::new(),
             draft: false,
+            parts: Vec::new(),
         }];
         let before = meeting.clone();
         let kept = naming_of(&meeting);
@@ -811,6 +812,7 @@ mod tests {
             not_rechecked: false,
             written_by: String::new(),
             draft: false,
+            parts: Vec::new(),
         }];
         // As the card does it: the line answered "지우" is moved first, then
         // the speaker is named "하린" throughout.
@@ -917,6 +919,8 @@ mod tests {
             dropped: 0,
             not_rechecked: false,
             written_by: String::new(),
+            draft: false,
+            parts: Vec::new(),
         }];
         let before = meeting.clone();
         let kept = naming_of(&meeting);

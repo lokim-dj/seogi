@@ -435,12 +435,18 @@ impl Meeting {
     }
 
     /// Shows a draft where the minutes go, while they are written. Minutes
-    /// already there are not replaced by a draft: old ones being written
-    /// again, nor an earlier draft the user may have ticked. Returns
-    /// whether it was put in.
-    pub fn show_draft(&mut self, draft: Minutes) -> bool {
-        if !self.minutes.is_empty() {
-            return false;
+    /// already there are not replaced by a draft (old ones being written
+    /// again); an earlier draft is, as the meeting is read part by part,
+    /// with what the user did to it kept ([`Minutes::carry_from_draft`]).
+    /// Returns whether it was put in.
+    pub fn show_draft(&mut self, mut draft: Minutes) -> bool {
+        match self.minutes.first() {
+            None => {}
+            Some(old) if old.draft => {
+                draft.carry_from_draft(old);
+                draft.verified = 0;
+            }
+            Some(_) => return false,
         }
         self.minutes = vec![draft];
         true
@@ -1091,13 +1097,16 @@ mod tests {
         assert!(!meeting.show_draft(draft.clone()));
         assert_eq!(meeting.minutes[0].summary, "최종");
 
-        // Nor does a second draft replace the first, which may be ticked.
+        // The draft of the next part takes the place of the first, and a
+        // tick given on the first stays.
         let mut fresh = Meeting::new(1_772_000_000_000, Origin::Imported, "b.wav");
         assert!(fresh.show_draft(draft.clone()));
-        let mut other = draft;
-        other.summary = "두 번째 초안".into();
-        assert!(!fresh.show_draft(other));
-        assert_eq!(fresh.minutes[0].summary, "초안");
+        let mut other = minutes_with_tasks("두 번째 초안", &[("도면 보내기", "", false)]);
+        other.draft = true;
+        assert!(fresh.show_draft(other));
+        assert_eq!(fresh.minutes[0].summary, "두 번째 초안");
+        assert!(fresh.minutes[0].draft);
+        assert!(fresh.minutes[0].sections[0].entries[0].done);
         assert_eq!(meeting.minutes[0].summary, "최종");
     }
 

@@ -5,6 +5,8 @@ import type { Meeting } from "@/bindings";
 import {
   againNote,
   draftState,
+  readSpan,
+  partsToSay,
   noMinutesWord,
   rewriteState,
   whatAgain,
@@ -195,3 +197,29 @@ assert.equal(drafted("transcribed", "summary_key", 0), "failed");
 assert.equal(drafted("done", "", 0, false), "");
 assert.equal(draftState({ status: "working", error: "", minutes: [] }), "");
 console.log("draft: ok");
+
+// #227: a draft says how far the meeting was read, and the minutes say
+// which part could not be read.
+const parts = [
+  { from_ms: 0, to_ms: 3_480_000, state: "read" as const },
+  { from_ms: 3_400_000, to_ms: 7_000_000, state: "full" as const },
+  { from_ms: 6_900_000, to_ms: 10_260_000, state: "waiting" as const },
+];
+assert.deepEqual(readSpan(parts), { from: 0, to: 7_000_000 });
+assert.equal(readSpan([]), null);
+assert.equal(readSpan(undefined), null);
+assert.equal(readSpan([{ ...parts[2] }]), null);
+const toSay = partsToSay([
+  parts[0],
+  parts[1],
+  { ...parts[2], state: "unread" as const },
+]);
+assert.deepEqual(
+  toSay.unread.map((p) => p.from_ms),
+  [6_900_000],
+);
+assert.deepEqual(
+  toSay.full.map((p) => p.from_ms),
+  [3_400_000],
+);
+console.log("parts: ok");

@@ -130,3 +130,27 @@ pub(super) fn meeting_of(lines: &[(u64, u32, &str)]) -> Transcript {
         .collect();
     transcript
 }
+
+/// Minutes' input for `transcript`, written with a model elsewhere that is
+/// never asked here.
+pub(super) fn test_input<'a>(transcript: &'a Transcript, templates: &'a [Template]) -> Input<'a> {
+    let provider: &'static Provider = Box::leak(Box::new(Provider::ClaudeCli {
+        model: "test".into(),
+    }));
+    Input {
+        transcript,
+        gaps: &[],
+        templates,
+        template_id: None,
+        marks_ms: &[],
+        mark_notes: &[],
+        people: &[],
+        customer: "",
+        recorded_on: "",
+        context: "",
+        feedback_rules: "",
+        provider,
+        secrets: &|_| None,
+        pace: Pace::default(),
+    }
+}

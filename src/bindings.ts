@@ -3274,12 +3274,17 @@ not_rechecked?: boolean;
  */
 written_by: string; 
 /**
- * A draft, read from the whole transcript at once and shown while the
- * minutes are being written and checked: its entries were looked up
- * in the transcript, but not put to the checker (#227). Not written
- * while unset.
+ * A draft, shown while the meeting is still being read: its entries
+ * rest on lines of the transcript and passed the machine's checks, but
+ * were not put to the checker (#227). Not written while unset.
  */
-draft?: boolean }
+draft?: boolean; 
+/**
+ * The parts of the meeting as a server model read them, one request
+ * each (#227): which were read, which are still to come (on a draft),
+ * which could not be read. Empty for minutes written window by window.
+ */
+parts?: ReadPart[] }
 export type MinutesSection = { key: string; title: string; kind: SectionKind; entries: Entry[]; 
 /**
  * Entries the user took out, newest last. Kept apart from `entries`
@@ -3483,6 +3488,20 @@ export type OverlayPosition = "top" | "bottom"
  */
 export type OverlayStyle = "none" | "minimal" | "live"
 export type PaginatedHistory = { entries: HistoryEntry[]; has_more: boolean }
+export type PartState = 
+/**
+ * Not read yet: the draft grows as the parts come.
+ */
+"waiting" | "read" | 
+/**
+ * Read, but the model gave as many items as it may: some may be
+ * missing.
+ */
+"full" | 
+/**
+ * The request failed twice: nothing of this part is in the minutes.
+ */
+"unread"
 export type PasteMethod = "ctrl_v" | "direct" | "none" | "shift_insert" | "ctrl_shift_v" | "external_script"
 export type PermissionAccess = "allowed" | "denied" | "unknown"
 /**
@@ -3632,6 +3651,14 @@ export type Provider =
 /**
  * What Seogi needs to do its work, and which of it is in place.
  */
+/**
+ * A part of the meeting, read in one request (#227).
+ */
+export type ReadPart = { 
+/**
+ * Where it starts and ends in the recording.
+ */
+from_ms: number; to_ms: number; state: PartState }
 export type Readiness = { 
 /**
  * The speech model recordings are transcribed with.

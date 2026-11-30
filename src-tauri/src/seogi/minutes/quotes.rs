@@ -171,10 +171,15 @@ impl<'a> Index<'a> {
 // ---------------------------------------------------------------------------
 
 /// One line of a window as the model reads it.
+#[derive(Debug, Clone)]
 pub(super) struct Line {
     /// When the line starts; `None` for a "중요 표시" marker, which is not a
     /// line of speech and gets no number.
-    ms: Option<u64>,
+    pub(super) ms: Option<u64>,
+    /// When the line ends, and who said it; for a marker, its time and
+    /// no one.
+    pub(super) end_ms: u64,
+    pub(super) speaker: Option<u32>,
     pub(super) text: String,
 }
 
@@ -234,6 +239,8 @@ pub(super) fn windows(
             ended = true;
             lines.push(Line {
                 ms: None,
+                end_ms: paragraph.start_ms,
+                speaker: None,
                 text: AFTER_THE_END.to_string(),
             });
         }
@@ -241,12 +248,19 @@ pub(super) fn windows(
             .peek()
             .is_some_and(|(mark, _)| *mark <= paragraph.start_ms)
         {
-            if let Some((_, text)) = marks.next() {
-                lines.push(Line { ms: None, text });
+            if let Some((at, text)) = marks.next() {
+                lines.push(Line {
+                    ms: None,
+                    end_ms: at,
+                    speaker: None,
+                    text,
+                });
             }
         }
         lines.push(Line {
             ms: Some(paragraph.start_ms),
+            end_ms: paragraph.end_ms,
+            speaker: Some(paragraph.speaker),
             text: format!(
                 "[{}] {}: {}",
                 clock(paragraph.start_ms),
@@ -255,8 +269,13 @@ pub(super) fn windows(
             ),
         });
     }
-    for (_, text) in marks {
-        lines.push(Line { ms: None, text });
+    for (at, text) in marks {
+        lines.push(Line {
+            ms: None,
+            end_ms: at,
+            speaker: None,
+            text,
+        });
     }
 
     let mut windows: Vec<Vec<Line>> = Vec::new();
@@ -270,15 +289,7 @@ pub(super) fn windows(
             chars += lines[end].text.chars().count() + 1;
             end += 1;
         }
-        windows.push(
-            lines[start..end]
-                .iter()
-                .map(|line| Line {
-                    ms: line.ms,
-                    text: line.text.clone(),
-                })
-                .collect(),
-        );
+        windows.push(lines[start..end].iter().map(Line::clone).collect());
         if end >= lines.len() {
             break;
         }

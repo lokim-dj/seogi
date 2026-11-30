@@ -35,13 +35,12 @@
 //!    told twice becomes one with every time it was said, and each gets who
 //!    does it from the people in the meeting or the side that promised.
 //!
-//! 0. **Draft.** Before all that, when the meeting has no minutes yet, the
-//!    model reads the whole transcript in one or a few large requests and
-//!    writes a draft: its items are looked up in the transcript by machine
-//!    like the others, but nothing more is asked about them. It is shown
-//!    as a draft at once and replaced by the minutes above when they are
-//!    done (#227): a meeting of three hours is read in minutes this way,
-//!    where the steps above take long.
+//! That is the way of a model on this computer, which reads little at a
+//! time. A model elsewhere (a signed-in tool, a key) reads the meeting in a
+//! few large parts, answering with line numbers that the machine turns into
+//! quotes and times, shows the minutes as a draft as the parts come, runs
+//! the same machine checks, and does steps 5 to 7 in one finishing request
+//! ([`read`], [`finish`]; #227): a meeting of three hours in four requests.
 //!
 //! What cannot be verified goes to "확인 필요" with its time, so a person
 //! checks a few short stretches of audio instead of the whole recording:
@@ -65,10 +64,11 @@ use super::transcript::{clock, Segment, Transcript};
 use super::{amounts, claims, facts, feedback};
 
 mod checks;
-mod draft;
 mod extract;
+mod finish;
 mod pace;
 mod quotes;
+mod read;
 mod story;
 mod tasks;
 #[cfg(test)]
@@ -85,7 +85,7 @@ use story::*;
 use tasks::*;
 use verify::*;
 
-/// How much the model is given at a time.
+/// How much the model is given at a time, window by window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Sizes {
     /// Characters of transcript in one window.
@@ -96,39 +96,16 @@ pub(super) struct Sizes {
     /// the answer what it may write, and then nothing is checked at all.
     pub(super) verify_entries: usize,
     pub(super) verify_chars: usize,
-    /// Characters of transcript in one request of the draft.
-    pub(super) draft: usize,
 }
 
-/// For a model on this computer: small enough to read with care, large
-/// enough to hold a topic. Its context holds about 32,000 tokens.
+/// For a model on this computer, the only one that writes window by
+/// window (#227): small enough to read with care, large enough to hold a
+/// topic. Its context holds about 32,000 tokens.
 pub(super) const SMALL: Sizes = Sizes {
     window: 3_500,
     verify_entries: 20,
     verify_chars: 5_000,
-    draft: 12_000,
 };
-
-/// For a model elsewhere (a signed-in tool, a key), which reads far more at
-/// once with the same care. Fewer, larger requests make a long meeting's
-/// minutes in fewer of the waits that took most of the time (#227): a
-/// meeting of three hours is about 21 windows the small way, 9 this way,
-/// and its draft two requests.
-pub(super) const LARGE: Sizes = Sizes {
-    window: 8_000,
-    verify_entries: 40,
-    verify_chars: 10_000,
-    draft: 40_000,
-};
-
-/// How much `provider` is given at a time.
-pub(super) fn sizes(provider: &Provider) -> Sizes {
-    if provider.is_local() {
-        SMALL
-    } else {
-        LARGE
-    }
-}
 /// Lines repeated at the start of the next window, so an exchange cut by the
 /// boundary is still read whole once.
 const WINDOW_OVERLAP_LINES: usize = 2;
@@ -165,8 +142,9 @@ const PATIENCE: [std::time::Duration; 2] = [
 /// Failures that waiting does not help: too much asked at once, a model too
 /// slow to answer in time, an answer already asked for twice, a provider
 /// that is not set up.
-const NOT_WORTH_WAITING: [&str; 7] = [
+const NOT_WORTH_WAITING: [&str; 8] = [
     llm::CUT_OFF,
+    pace::OUT_OF_BUDGET,
     llm::CUT_SLOW,
     "did not answer within",
     "timed out",
@@ -395,12 +373,38 @@ pub struct Minutes {
     pub not_rechecked: bool,
     /// The model that wrote it: `ollama gemma3:12b`.
     pub written_by: String,
-    /// A draft, read from the whole transcript at once and shown while the
-    /// minutes are being written and checked: its entries were looked up
-    /// in the transcript, but not put to the checker (#227). Not written
-    /// while unset.
+    /// A draft, shown while the meeting is still being read: its entries
+    /// rest on lines of the transcript and passed the machine's checks, but
+    /// were not put to the checker (#227). Not written while unset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft: bool,
+    /// The parts of the meeting as a server model read them, one request
+    /// each (#227): which were read, which are still to come (on a draft),
+    /// which could not be read. Empty for minutes written window by window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ReadPart>,
+}
+
+/// A part of the meeting, read in one request (#227).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ReadPart {
+    /// Where it starts and ends in the recording.
+    pub from_ms: u64,
+    pub to_ms: u64,
+    pub state: PartState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PartState {
+    /// Not read yet: the draft grows as the parts come.
+    Waiting,
+    Read,
+    /// Read, but the model gave as many items as it may: some may be
+    /// missing.
+    Full,
+    /// The request failed twice: nothing of this part is in the minutes.
+    Unread,
 }
 
 impl Minutes {
@@ -690,8 +694,8 @@ pub struct Output {
 /// job (#227).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Progress {
-    /// `writing_minutes` (the overview), `writing_draft`, `reading_minutes`
-    /// (the windows), `checking_minutes` (the checker's batches),
+    /// `writing_minutes` (the overview), `reading_minutes` (the windows,
+    /// or the parts), `checking_minutes` (the checker's batches),
     /// `finishing_minutes` (the rest).
     pub stage: &'static str,
     /// Requests of the stage done, and of how many; 0 of 0 when it does
@@ -718,33 +722,68 @@ impl Progress {
     }
 }
 
-/// Where each stage starts in the whole of the job.
-const DRAFT_FROM: f32 = 0.05;
-const READING_FROM: f32 = 0.15;
+/// Where each stage starts in the whole of the job, window by window.
+const READING_FROM: f32 = 0.05;
 const CHECKING_FROM: f32 = 0.6;
 const FINISHING_FROM: f32 = 0.8;
-/// How many windows a meeting must have to be given a draft first.
-const DRAFT_AFTER_WINDOWS: usize = 3;
 /// The steps after the checker: reconciling, the summary, the tasks, the
 /// story, the feedback and the check of what is told.
 const FINISHING_STEPS: usize = 6;
 
 /// Writes minutes. `progress` is told how far they are; `Ok(None)` if
-/// `cancelled` was set along the way. With `draft`, a draft is written first
-/// and handed to it, before the minutes are checked (#227); it is left out
-/// when it cannot be written, and the minutes go on.
+/// `cancelled` was set along the way.
+///
+/// A model elsewhere (a signed-in tool, a key) reads the meeting in a few
+/// large parts and finishes the minutes in one more request (#227,
+/// [`read`]); `draft` is handed the minutes as they grow, part by part.
+/// A model on this computer, which reads little at a time, writes them
+/// window by window as below, and shows no draft.
 pub fn write(
     input: &Input<'_>,
     progress: &dyn Fn(Progress),
     cancelled: &AtomicBool,
     draft: Option<&dyn Fn(Output)>,
 ) -> Result<Option<Output>> {
-    let transcript = input.transcript;
-    if transcript.segments.is_empty() {
+    if input.transcript.segments.is_empty() {
         return Err(anyhow!("the recording has no speech to write minutes from"));
     }
+    if !input.provider.is_local() {
+        return read::write(input, progress, cancelled, draft);
+    }
+    write_by_windows(input, progress, cancelled)
+}
+
+/// The lines of `transcript` the minutes rest on: those the speech model
+/// made up (a broken character, a line it is known to invent, foreign
+/// scraps in a Korean meeting) are not something anyone said. The
+/// transcript itself keeps them.
+pub(super) fn heard(transcript: &Transcript) -> Transcript {
+    let korean = super::facts::korean_meeting(transcript);
+    let mut named = transcript.clone();
+    let heard = named.segments.len();
+    named
+        .segments
+        .retain(|segment| !super::facts::is_gibberish(&segment.text, korean));
+    if named.segments.is_empty() {
+        named.segments = transcript.segments.clone();
+    } else if named.segments.len() < heard {
+        info!(
+            "Left {} noise lines out of the minutes",
+            heard - named.segments.len()
+        );
+    }
+    named
+}
+
+/// The minutes of a model on this computer, window by window.
+fn write_by_windows(
+    input: &Input<'_>,
+    progress: &dyn Fn(Progress),
+    cancelled: &AtomicBool,
+) -> Result<Option<Output>> {
+    let transcript = input.transcript;
     let stop = || cancelled.load(Ordering::Acquire);
-    let sizes = sizes(input.provider);
+    let sizes = SMALL;
     progress(Progress::at("writing_minutes", 0, 0, 0.0, 0.0));
     // 1. Overview.
     let overview = overview(input)?;
@@ -758,28 +797,10 @@ pub fn write(
         .or_else(|| input.templates.iter().find(|t| t.id == DEFAULT_TEMPLATE))
         .or_else(|| input.templates.first())
         .ok_or_else(|| anyhow!("there are no minutes templates"))?;
-    let mut named = transcript.clone();
+    let mut named = heard(transcript);
     for (id, name) in &overview.speaker_names {
         if let Some(speaker) = named.speakers.iter_mut().find(|s| s.id == *id) {
             speaker.name = name.clone();
-        }
-    }
-    // Lines the speech model made up (a broken character, a line it is
-    // known to invent, foreign scraps in a Korean meeting) are not something
-    // anyone said: nothing rests on them. The transcript itself keeps them.
-    let korean = super::facts::korean_meeting(transcript);
-    {
-        let heard = named.segments.len();
-        named
-            .segments
-            .retain(|segment| !super::facts::is_gibberish(&segment.text, korean));
-        if named.segments.is_empty() {
-            named.segments = transcript.segments.clone();
-        } else if named.segments.len() < heard {
-            info!(
-                "Left {} noise lines out of the minutes",
-                heard - named.segments.len()
-            );
         }
     }
     let gaps_ms: Vec<u64> = input.gaps.iter().map(|gap| gap.at_ms).collect();
@@ -796,51 +817,6 @@ pub fn write(
         sizes.window,
     );
     let total = windows.len();
-
-    // 0. A draft to show while the rest is done, for a meeting long enough
-    // that the rest takes a while: a short one's minutes come about as
-    // soon as a draft would.
-    if let Some(show) = draft.filter(|_| total >= DRAFT_AFTER_WINDOWS) {
-        progress(Progress::at("writing_draft", 0, 0, DRAFT_FROM, DRAFT_FROM));
-        let started = std::time::Instant::now();
-        let made = draft::write(
-            input,
-            template,
-            &overview,
-            &named,
-            &index,
-            end_ms,
-            &|done, of| {
-                progress(Progress::at(
-                    "writing_draft",
-                    done,
-                    of,
-                    DRAFT_FROM,
-                    READING_FROM,
-                ))
-            },
-            cancelled,
-        );
-        match made {
-            Ok(Some(minutes)) => {
-                info!(
-                    "Draft written in {:.0}s: {} entries",
-                    started.elapsed().as_secs_f32(),
-                    minutes
-                        .sections
-                        .iter()
-                        .map(|s| s.entries.len())
-                        .sum::<usize>()
-                );
-                show(Output {
-                    minutes,
-                    speaker_names: overview.speaker_names.clone(),
-                });
-            }
-            Ok(None) => return Ok(None),
-            Err(e) => warn!("Could not write a draft ({e:#}); writing the minutes without one"),
-        }
-    }
 
     // 2. Extract, 3. check by machine.
     progress(Progress::at(
@@ -981,7 +957,7 @@ pub fn write(
     };
     let mut people: Vec<String> = input.people.to_vec();
     for speaker in &named.speakers {
-        if !speaker.name.starts_with("화자") && !people.contains(&speaker.name) {
+        if !speaker_label(&speaker.name) && !people.contains(&speaker.name) {
             people.push(speaker.name.clone());
         }
     }
@@ -1088,6 +1064,7 @@ pub fn write(
         // by the tool's own.
         written_by: super::llm::in_use(input.provider).label(),
         draft: false,
+        parts: Vec::new(),
     };
     Ok(Some(Output {
         minutes,

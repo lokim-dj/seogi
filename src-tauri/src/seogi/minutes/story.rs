@@ -308,6 +308,26 @@ pub(super) fn draft_story(answer: &Value, cited: &[&Entry]) -> Vec<Draft> {
     parts
 }
 
+/// The story with only what rests on entries that still stand
+/// (`standing`, by the entries' numbers from 0): a sentence keeps the
+/// entries of its own that stand, and one left with none goes, so the
+/// story never tells what the checks took out or doubt (#227). The check
+/// of what the story tells is this comparison, by machine.
+pub(super) fn keep_standing(parts: Vec<Draft>, standing: &[bool]) -> Vec<Draft> {
+    parts
+        .into_iter()
+        .filter_map(|mut part| {
+            part.sentences.retain_mut(|sentence| {
+                sentence
+                    .backing
+                    .retain(|&at| standing.get(at).copied().unwrap_or(false));
+                !sentence.backing.is_empty()
+            });
+            (!part.sentences.is_empty()).then_some(part)
+        })
+        .collect()
+}
+
 /// The parts that still have a sentence, each with the first, the middle and
 /// the last place its sentences rest on.
 pub(super) fn finish_story(parts: Vec<Draft>, cited: &[&Entry]) -> Vec<StoryPart> {

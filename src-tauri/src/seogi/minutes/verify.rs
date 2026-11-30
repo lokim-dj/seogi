@@ -166,6 +166,39 @@ pub(super) fn read_verdicts(answer: &Value) -> BTreeMap<usize, Verdict> {
     verdicts
 }
 
+/// Applies the checker's verdict on one entry: an owner or a date the
+/// lines do not give goes, a doubt is marked. Returns whether the lines do
+/// not back it at all, and it is to go.
+pub(super) fn judge(entry: &mut Entry, verdict: &Verdict) -> bool {
+    let (verdict, owner_stated, due_stated, doubt) = verdict;
+    if !owner_stated {
+        entry.owner.clear();
+    }
+    if !due_stated {
+        entry.due.clear();
+    }
+    match verdict.as_str() {
+        "supported" => false,
+        "unsupported" => true,
+        // What exactly is in doubt, so the person knows what to listen for.
+        _ => {
+            push_reason(
+                entry,
+                match doubt.as_str() {
+                    "who" => CheckReason::OwnerUnclear,
+                    "when" => CheckReason::DueUnclear,
+                    "decided" => CheckReason::NotSettled,
+                    "differs" => CheckReason::SaidDifferently,
+                    "number" => CheckReason::NumbersDiffer,
+                    "subject" => CheckReason::OtherSubject,
+                    _ => CheckReason::WeakSupport,
+                },
+            );
+            false
+        }
+    }
+}
+
 /// Applies the checker's answers. `targets` are the entries that were put to
 /// it, `batches` how they were grouped (positions in `targets`), `answers`
 /// one per batch, `None` where the request failed. Entries the lines do not
@@ -186,30 +219,9 @@ pub(super) fn apply_verdicts(
                 .as_ref()
                 .and_then(|verdicts| verdicts.get(&(number + 1)))
             {
-                Some((verdict, owner_stated, due_stated, doubt)) => {
-                    if !owner_stated {
-                        entry.owner.clear();
-                    }
-                    if !due_stated {
-                        entry.due.clear();
-                    }
-                    match verdict.as_str() {
-                        "supported" => {}
-                        "unsupported" => remove.push(at),
-                        // What exactly is in doubt, so the person knows what
-                        // to listen for.
-                        _ => push_reason(
-                            entry,
-                            match doubt.as_str() {
-                                "who" => CheckReason::OwnerUnclear,
-                                "when" => CheckReason::DueUnclear,
-                                "decided" => CheckReason::NotSettled,
-                                "differs" => CheckReason::SaidDifferently,
-                                "number" => CheckReason::NumbersDiffer,
-                                "subject" => CheckReason::OtherSubject,
-                                _ => CheckReason::WeakSupport,
-                            },
-                        ),
+                Some(verdict) => {
+                    if judge(entry, verdict) {
+                        remove.push(at);
                     }
                 }
                 // No answer for it is not a pass. Unverified is not the same
@@ -288,7 +300,7 @@ pub(super) fn verify(
         .map(|&at| verify_block(&entries[at].1, index, transcript, input.gaps))
         .collect();
     let sizes: Vec<usize> = blocks.iter().map(|block| block.chars().count()).collect();
-    let batches = verify_batches(&sizes, super::sizes(input.provider));
+    let batches = verify_batches(&sizes, SMALL);
 
     let system = "당신은 회의록을 검수하는 사람입니다. 회의록에 실릴 주장과, 그 근거로 든 녹음의 대목이 번호별로 주어집니다. 대목에 적힌 말만 보고 판정합니다.\n\n\
          verdict:\n\
@@ -419,12 +431,6 @@ mod tests {
             assert!(batch.len() <= SMALL.verify_entries);
             assert!(batch.iter().map(|&at| sizes[at]).sum::<usize>() <= SMALL.verify_chars);
         }
-        // A model elsewhere is asked about twice as many at once (#227).
-        let large = verify_batches(&sizes, LARGE);
-        assert!(large.len() * 2 <= batches.len() + 1);
-        assert!(large
-            .iter()
-            .all(|batch| batch.len() <= LARGE.verify_entries));
         let all: Vec<usize> = batches.iter().flatten().copied().collect();
         assert_eq!(all, (0..90).collect::<Vec<_>>());
 

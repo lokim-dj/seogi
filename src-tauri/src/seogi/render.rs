@@ -96,7 +96,7 @@ pub fn minutes_markdown(
     facts.push(format!("- 종류: {}", minutes.template_name));
     // A draft is said to be one, where it is read first (#227).
     if minutes.draft {
-        facts.push("- 초안: 받아쓴 글과 한 줄씩 맞춰 보기 전의 회의록이에요.".to_string());
+        facts.push("- 초안: 회의를 다 읽고 근거를 맞춰 보기 전의 회의록이에요.".to_string());
     }
     // The minutes miss what came before the recording: the reader should
     // know before taking them as the whole meeting.
@@ -903,6 +903,7 @@ mod tests {
             not_rechecked: false,
             written_by: "ollama gemma3:12b".into(),
             draft: false,
+            parts: Vec::new(),
         };
         let transcript = Transcript {
             language: "ko".into(),

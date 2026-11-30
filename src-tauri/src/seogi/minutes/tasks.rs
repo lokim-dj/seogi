@@ -276,7 +276,7 @@ pub(super) fn apply_task_groups(
             if due.is_empty() {
                 due = entry.due.clone();
             }
-            if owner_said.is_empty() && !entry.owner.starts_with("화자") {
+            if owner_said.is_empty() && !speaker_label(&entry.owner) {
                 owner_said = entry.owner.clone();
             }
             done |= entry.done;
@@ -370,7 +370,7 @@ pub(super) fn owners_by_name(
             continue;
         };
         let name = transcript.speaker_name(line.speaker);
-        let named = !name.starts_with("화자") && !super::facts::is_customer(&name, customer);
+        let named = !speaker_label(&name) && !super::facts::is_customer(&name, customer);
         // "제가" or "내가" as a word of its own, not inside "안내가".
         let first_person = line
             .text
@@ -761,6 +761,7 @@ mod tests {
             not_rechecked: false,
             written_by: String::new(),
             draft: false,
+            parts: Vec::new(),
         };
         minutes.recount();
         assert_eq!((minutes.verified, minutes.to_check), (0, 5));
