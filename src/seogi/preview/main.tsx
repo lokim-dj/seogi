@@ -485,8 +485,8 @@ const readiness: Readiness = {
     { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
   ],
   codex_models: [
-    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
     { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
   ],
   vocabulary_path: "/Users/me/Documents/서기 용어집",
   vocabulary_terms: 312,
