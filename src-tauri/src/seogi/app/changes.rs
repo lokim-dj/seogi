@@ -917,6 +917,7 @@ mod tests {
             dropped: 0,
             not_rechecked: false,
             written_by: String::new(),
+            draft: false,
         }];
         let before = meeting.clone();
         let kept = naming_of(&meeting);
