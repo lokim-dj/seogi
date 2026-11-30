@@ -211,6 +211,41 @@ object KeyRule {
 }
 
 /**
+ * Whether the floating key stands stepped back (small and faint), one
+ * keyboard at a time (#218).
+ * - The user types by hand while the key is idle: it steps back, and stays so
+ *   while that keyboard is up, so it never grows in the middle of typing.
+ * - A touch on the key: full size again.
+ * - Listening or making the text: the size is left as it is.
+ * - The key went with the keyboard ([shown] false): the step-back is
+ *   forgotten, so the next keyboard brings the key up at full size. The key
+ *   goes only once the keyboard has stayed away a moment ([KeyPresence]), so
+ *   moving from one field to the next does not count as closing it.
+ */
+class KeyStepBack {
+    /** Whether the key is stepped back now. */
+    var on = false
+        private set
+
+    /** The user typed by hand; true when the key should step back now. */
+    fun typed(mode: BubbleGesture.Mode): Boolean {
+        if (mode != BubbleGesture.Mode.IDLE || on) return false
+        on = true
+        return true
+    }
+
+    /** The user touched the key. */
+    fun touched() {
+        on = false
+    }
+
+    /** Whether the key is on the screen, after [KeyPresence]. */
+    fun shown(shown: Boolean) {
+        if (!shown) on = false
+    }
+}
+
+/**
  * Whether a change in a text field is the user typing by hand: changes
  * within [withinMs] of Seogi writing ([wroteAt]) are Seogi's own.
  */

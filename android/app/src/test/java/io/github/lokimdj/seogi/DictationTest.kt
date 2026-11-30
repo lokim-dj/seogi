@@ -12,6 +12,7 @@ import io.github.lokimdj.seogi.dictation.KeyKeeper
 import io.github.lokimdj.seogi.dictation.KeyFace
 import io.github.lokimdj.seogi.dictation.KeyPresence
 import io.github.lokimdj.seogi.dictation.KeyRule
+import io.github.lokimdj.seogi.dictation.KeyStepBack
 import io.github.lokimdj.seogi.dictation.Typing
 import io.github.lokimdj.seogi.dictation.TextField
 import io.github.lokimdj.seogi.dictation.Loaded
@@ -449,6 +450,34 @@ class DictationTest {
         assertFalse(KeyRule.wanted(Mode.IDLE, userHidden = false, meeting = true, followsTyping = false, typing = false))
         assertFalse(KeyRule.wanted(Mode.IDLE, userHidden = true, meeting = false, followsTyping = true, typing = true))
         assertFalse(KeyRule.wanted(Mode.LISTENING, userHidden = true, meeting = false, followsTyping = true, typing = true))
+    }
+
+    @Test fun aKeyboardOpenedAgainBringsTheKeyAtFullSize() {
+        val s = KeyStepBack()
+        s.shown(true) // the keyboard opens
+        assertFalse(s.on)
+        assertTrue(s.typed(Mode.IDLE)) // the user types by hand
+        assertTrue(s.on)
+        assertFalse("already back", s.typed(Mode.IDLE))
+        s.shown(true) // still typing on that keyboard: it does not grow
+        assertTrue(s.on)
+        s.shown(false) // the keyboard closes
+        assertFalse(s.on)
+        s.shown(true) // and opens again, in this app or another
+        assertFalse(s.on)
+        assertTrue(s.typed(Mode.IDLE))
+        assertTrue(s.on)
+    }
+
+    @Test fun aTouchBringsTheKeyBackAndListeningKeepsItsSize() {
+        val s = KeyStepBack()
+        s.shown(true)
+        s.typed(Mode.IDLE)
+        s.touched()
+        assertFalse(s.on)
+        assertFalse(s.typed(Mode.LISTENING))
+        assertFalse(s.typed(Mode.WORKING))
+        assertFalse(s.on)
     }
 
     @Test fun withoutAccessibilityTheKeyStaysUp() {
