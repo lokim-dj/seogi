@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.ComputerSeen
+import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.UploadState
@@ -46,6 +48,9 @@ fun UploadsScreen(
     onRefresh: () -> Unit = {},
     reading: Boolean = false,
     onPull: () -> Unit = {},
+    computer: ComputerState = ComputerState.Unknown,
+    /** Opens the guide to the computer's Seogi (#232). */
+    onGuide: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
@@ -70,14 +75,21 @@ fun UploadsScreen(
                                 )
                             }
                         }
+                        val shown = ComputerSeen.shown(entries, account, computer, now, list = true, readFailed = listProblem != null)
                         if (account != null) {
-                            T(stringResource(R.string.upload_dest_account, account.ifEmpty { "Google" }), size = 12.5.sp, color = pal.t3, quiet = true)
+                            // No computer yet: where the minutes will be, not that they are (#232).
+                            val dest = if (computer == ComputerState.None) R.string.upload_dest_account_none else R.string.upload_dest_account
+                            T(stringResource(dest, account.ifEmpty { "Google" }), size = 12.5.sp, color = pal.t3, quiet = true)
                         } else {
                             T(
                                 stringResource(R.string.upload_not_logged_in), size = 12.5.sp, color = pal.rt,
                                 modifier = Modifier.clickable(onClick = onLogin),
                             )
                         }
+                        // The minutes come from the computer (#232): said once while a recording
+                        // here has none, with where the computer stands under it.
+                        if (shown.needsComputer) NeedsComputerLine(onGuide, Modifier.padding(top = 8.dp))
+                        ComputerLine(shown.note, computer, account, now, onGuide, Modifier.padding(top = if (shown.needsComputer) 0.dp else 8.dp))
                         if (listProblem != null) {
                             T(
                                 listProblem, size = 12.5.sp, color = pal.rt, quiet = true,
@@ -88,7 +100,7 @@ fun UploadsScreen(
                     }
                 }
                 items(entries, key = { it.key }) { e ->
-                    val l = entryLineText(e, recordings, wifiOnly, now, detailed = true)
+                    val l = entryLineText(e, recordings, wifiOnly, now, detailed = true, account = account, computer = computer)
                     val r = e.recording
                     Hairline()
                     ListLine(
@@ -96,6 +108,7 @@ fun UploadsScreen(
                         onClick = when {
                             e.meeting != null -> ({ onOpen(e) })
                             r != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
+                            ComputerSeen.waitsForComputer(e, account, computer) -> onGuide
                             else -> null
                         },
                         onLongClick = when {

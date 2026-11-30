@@ -49,7 +49,8 @@ class SeogiApp : Application() {
         // of the recording and upload work: only the main process touches them.
         if (getProcessName() != packageName) return
         store = RecordingStore(File(filesDir, "recordings.json"))
-        settings = Settings(this)
+        // Another account: the last one's computer is not this one's (#232).
+        settings = Settings(this) { meetings.forgetComputer() }
         Notifications.createChannels(this)
         if (store.restoredFromBackup) scope.launch { reconcileWithPhone() }
         recoverLeftovers()

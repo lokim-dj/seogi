@@ -1,5 +1,7 @@
 package io.github.lokimdj.seogi.upload
 
+import io.github.lokimdj.seogi.data.ComputerMark
+import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.Recording
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -121,6 +123,18 @@ data class DriveItem(
  * the phone's or the computer's, made.
  */
 interface DriveReader : RootDrive {
+    /**
+     * When a computer's Seogi last looked at the shared folder [folderId]
+     * (`appProperties seogi_computer_seen`, issue #232); null when none said.
+     */
+    fun computerSeen(token: String, folderId: String): Long? = null
+
+    /**
+     * [computerSeen] with since when that computer has been awake
+     * (`seogi_computer_awake_since`), read in the same call.
+     */
+    fun computerMark(token: String, folderId: String): ComputerMark? =
+        computerSeen(token, folderId)?.let { ComputerMark(it, null) }
     /** The saved folder still exists, is a marked folder, and is not in the trash. */
     fun folderUsable(token: String, folderId: String): Boolean
     /** The folders in [root] (not in the trash). */
@@ -177,6 +191,15 @@ class DriveApi(private val http: Http = OkHttpHttp) : Drive, DriveReader {
             "PATCH", "$API/files/${enc(fileId)}?addParents=${enc(to)}&removeParents=${enc(from)}&fields=id", token,
             mapOf("Content-Type" to JSON_UTF8), "{}".toByteArray(),
         )
+    }
+
+    override fun computerSeen(token: String, folderId: String): Long? = computerMark(token, folderId)?.seenMs
+
+    override fun computerMark(token: String, folderId: String): ComputerMark? {
+        val r = call("GET", "$API/files/${enc(folderId)}?fields=appProperties", token)
+        val props = json.parseToJsonElement(r.body).jsonObject["appProperties"] as? JsonObject
+        val seen = ComputerSeen.parse(props) ?: return null
+        return ComputerMark(seen, ComputerSeen.parse(props, ComputerSeen.AWAKE_KEY))
     }
 
     override fun folderUsable(token: String, folderId: String): Boolean {

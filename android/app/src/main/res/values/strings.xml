@@ -37,6 +37,22 @@
     <string name="on">켬</string>
 
     <!-- first run -->
+    <!-- first run, before the permissions: the minutes come from the computer (#232) -->
+    <string name="onb_computer_title">회의록은\n컴퓨터 서기가 만들어요</string>
+    <string name="onb_computer_lead">폰은 회의를 녹음해 내 구글 드라이브로 올려요. 컴퓨터(맥 · 윈도우)에서 서기가 켜져 있으면 받아쓰기와 회의록을 써서 폰에도 보여 줘요.</string>
+    <string name="onb_computer_need">그래서 폰으로 녹음하려면 컴퓨터 서기가 꼭 있어야 해요. 녹음이 끝난 뒤 컴퓨터에서 서기가 켜져 있으면 정리돼요. 창은 닫아도 돼요.</string>
+    <string name="onb_next">다음</string>
+    <string name="onb_why_computer">회의록은 왜 컴퓨터에서 쓰나요</string>
+    <!-- the guide to the computer's Seogi (#232), from every line that speaks of it -->
+    <string name="guide_close">닫기</string>
+    <string name="guide_get_how">이 주소를 컴퓨터에서 여세요. 맥 · 윈도우용 설치 파일이 있어요. 폰에는 깔 수 없어요.</string>
+    <string name="guide_open_here">폰에서 열어 보기</string>
+    <string name="guide_keep_on">컴퓨터를 켜 두는 법</string>
+    <string name="guide_at_login">컴퓨터 서기의 설정에서 \'켜질 때\'를 켜 두세요. 컴퓨터를 켜면 서기도 창 없이 켜져요.</string>
+    <string name="guide_sleep">컴퓨터를 덮거나 잠들면 정리가 멈춰요. 다시 켜지면 이어서 해요.</string>
+    <string name="guide_account">컴퓨터 서기에도 이 계정을 연결해 주세요: %1$s</string>
+    <string name="guide_account_none">컴퓨터 서기에도 폰에서 로그인할 구글 계정과 같은 계정을 연결해 주세요.</string>
+    <string name="guide_already">이미 깔았다면: 컴퓨터 서기 설정에서 같은 구글 계정을 연결했는지, 최신 판인지 봐 주세요.</string>
     <string name="onb_title">시작하기 전에\n네 가지만 여쭐게요</string>
     <string name="onb_lead">회의를 폰에 녹음하고, 끝나면 내 구글 드라이브로 넘기는 데 필요한 것만.</string>
     <string name="onb_mic">마이크</string>
@@ -47,7 +63,7 @@
     <string name="onb_optional">선택</string>
     <string name="onb_cal_why">지금 일정 이름을 회의 이름으로 붙입니다.</string>
     <string name="onb_drive">구글 드라이브</string>
-    <string name="onb_drive_why">\'서기\' 폴더를 만들어 거기에만 올립니다. 내 다른 파일은 보지 못합니다. 컴퓨터 드라이브와 같은 계정으로.</string>
+    <string name="onb_drive_why">\'서기\' 폴더를 만들어 거기에만 올립니다. 내 다른 파일은 보지 못합니다. 컴퓨터 서기에 연결할 구글 계정과 같은 계정으로.</string>
     <string name="onb_dictation_later">말로 입력(떠 있는 단추)은 처음 켤 때 따로 묻습니다.</string>
     <string name="onb_done_count">4개 중 %1$d개 완료</string>
     <string name="onb_start">시작하기</string>
@@ -71,6 +87,21 @@
     <string name="st_waiting_wifi">기다림 · 와이파이</string>
     <string name="st_uploading">올리는 중 %1$d%%</string>
     <string name="st_uploaded">드라이브에 올림</string>
+    <!-- a recording in Drive whose minutes are not written yet (#232) -->
+    <string name="st_waiting_computer">컴퓨터 기다림</string>
+    <!-- uploaded, and a computer looked long after without writing minutes: they will not come by waiting -->
+    <string name="sub_not_coming">회의록은 컴퓨터 서기에서 확인해 주세요</string>
+    <!-- always on the recording screen, after stopping, and under recordings without minutes -->
+    <string name="needs_computer">녹음이 끝나면 컴퓨터 서기가 받아쓰고 회의록을 써요. 컴퓨터가 켜져 있어야 해요.</string>
+    <string name="computer_on">컴퓨터 서기가 켜져 있어요 · 정리가 끝나면 여기에 회의록이 떠요</string>
+    <string name="computer_asleep">컴퓨터가 꺼져 있거나 잠든 것 같아요 · 마지막으로 확인 %1$s</string>
+    <string name="computer_last_checked">컴퓨터 서기가 마지막으로 확인: %1$s</string>
+    <string name="computer_none">이 계정(%1$s)에 연결된 컴퓨터 서기가 아직 없어요</string>
+    <string name="computer_none_hint">이미 깔았나요? 같은 계정을 연결했는지 봐 주세요 ›</string>
+    <string name="ago_just_now">방금</string>
+    <string name="ago_minutes">%1$d분 전</string>
+    <string name="ago_hours">%1$d시간 전</string>
+    <string name="ago_days">%1$d일 전</string>
     <string name="st_failed_retry">실패 · 다시</string>
     <string name="st_retry_now">지금 다시</string>
     <string name="err_offline">인터넷 끊김</string>
@@ -124,6 +155,7 @@
     <string name="upload_dest_path">내 드라이브 › 서기</string>
     <string name="upload_dest_open">열기</string>
     <string name="upload_dest_account">%1$s · 컴퓨터 서기가 이 폴더를 지켜보고 회의록을 여기에 둡니다</string>
+    <string name="upload_dest_account_none">%1$s · 컴퓨터 서기를 연결하면 회의록이 여기에 놓여요</string>
     <string name="upload_not_logged_in">로그인 안 됨 · 로그인하면 올라가요</string>
     <string name="wifi_only">와이파이에서만 올리기</string>
     <string name="originals_stay">폰의 원본은 지우지 않습니다 · 내 파일 › Recordings › 서기</string>
@@ -176,7 +208,7 @@
 
     <!-- settings -->
     <string name="set_account">구글 계정</string>
-    <string name="set_account_why">녹음을 올릴 드라이브. 컴퓨터의 구글 드라이브와 같은 계정으로.</string>
+    <string name="set_account_why">녹음을 올릴 드라이브. 컴퓨터 서기에 연결할 구글 계정과 같은 계정으로.</string>
     <string name="set_other_account">다른 계정</string>
     <string name="set_wifi_why">켜면 와이파이가 잡힐 때까지 기다렸다가 올립니다.</string>
     <string name="set_quality">음질</string>

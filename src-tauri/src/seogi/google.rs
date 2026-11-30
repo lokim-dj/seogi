@@ -43,6 +43,16 @@ pub const MEETING_KEY: &str = "seogi_meeting";
 /// The marker every Seogi app looks for (the phone, the Mac and Windows).
 pub const MARK_KEY: &str = "seogi";
 pub const MARK_VALUE: &str = "recordings-root";
+/// Written on the shared folder by a computer's Seogi when it has looked at
+/// the folder: when, in milliseconds since 1970, as decimal digits. The
+/// phone reads it to say when a computer last looked (issue #232). Only
+/// this one property of the folder changes; no file is written.
+pub const SEEN_KEY: &str = "seogi_computer_seen";
+/// Written beside [`SEEN_KEY`]: since when that computer has been looking
+/// without a gap of more than half an hour (asleep or off), in the same
+/// form. The phone stops waiting for minutes only after a day of such
+/// looks.
+pub const AWAKE_KEY: &str = "seogi_computer_awake_since";
 pub const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -1065,6 +1075,23 @@ fn patch(token: &str, id: &str, body: Value, add: Option<&str>, remove: &[String
         .await?;
         Ok(())
     })
+}
+
+/// Notes on the shared folder that this computer looked at it at `at_ms`
+/// ([`SEEN_KEY`]) and has been awake since `awake_ms` ([`AWAKE_KEY`]).
+/// Drive keeps the folder's other properties, its marker among them, as
+/// they are.
+pub fn mark_seen(token: &str, folder: &str, at_ms: i64, awake_ms: i64) -> Result<()> {
+    patch(
+        token,
+        folder,
+        serde_json::json!({ "appProperties": {
+            SEEN_KEY: at_ms.to_string(),
+            AWAKE_KEY: awake_ms.to_string(),
+        } }),
+        None,
+        &[],
+    )
 }
 
 pub fn rename(token: &str, id: &str, name: &str) -> Result<()> {

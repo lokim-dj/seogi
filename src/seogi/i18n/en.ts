@@ -1081,6 +1081,9 @@ const en: Strings = {
     phoneNotYet: "Not looked at yet",
     phoneBrought: "{{n}} brought in",
     phonePullNow: "Bring in now",
+    phoneAtLogin:
+      "To write up phone recordings, Seogi has to open when the computer starts",
+    phoneAtLoginOn: "Turn on",
     phoneOffline: "No internet. Seogi looks again in a few minutes.",
     phoneDrive:
       "Google Drive did not answer. Seogi looks again in a few minutes.",

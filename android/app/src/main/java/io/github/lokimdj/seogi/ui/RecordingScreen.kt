@@ -55,7 +55,11 @@ import kotlinx.coroutines.delay
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onStop: () -> Unit, onDiscard: () -> Unit = {}) {
+fun RecordingScreen(
+    rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onStop: () -> Unit, onDiscard: () -> Unit = {},
+    /** Opens the guide to the computer's Seogi, which writes the minutes (#232). */
+    onGuide: () -> Unit = {},
+) {
     var askDiscard by remember { mutableStateOf(false) }
     if (askDiscard) {
         ConfirmDialog(
@@ -89,6 +93,8 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
             BackBar(null, onBack)
             Spacer(Modifier.height(30.dp))
             T(stringResource(R.string.saving), size = 18.sp, color = pal.t3, quiet = true)
+            // Right after stopping, too: what happens next, and where (#232).
+            NeedsComputerLine(onGuide, Modifier.padding(top = 14.dp))
         }
         return
     }
@@ -107,6 +113,8 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
             )
             LevelBars(levels, Modifier.padding(top = 22.dp, bottom = 8.dp))
             T(stringResource(R.string.recording_note), size = 11.5.sp, color = pal.t3, quiet = true)
+            // Always here, small: the minutes come from the computer, not from this phone (#232).
+            NeedsComputerLine(onGuide, Modifier.padding(top = 2.dp))
         }
     }
     val marks: @Composable (Modifier) -> Unit = { modifier ->
@@ -146,6 +154,8 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
+        // Read here: inside the Columns below, the box's maxHeight is out of reach.
+        val screenHeight = maxHeight
         if (isWide()) {
             // Sideways or unfolded: time on the left, marks and keys on the right,
             // so the keys never fall off the screen.
@@ -166,7 +176,11 @@ fun RecordingScreen(rec: RecState, onBack: () -> Unit, onMark: () -> Unit, onSto
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.height(10.dp))
                 BackBar(null, onBack, action = stringResource(R.string.discard)) { askDiscard = true }
-                head()
+                // On a small phone (a long name, large text) the head scrolls, like the
+                // wide one, so the mark and stop keys never fall off the screen.
+                Column(Modifier.heightIn(max = (screenHeight - KeysRoom).coerceAtLeast(120.dp)).verticalScroll(rememberScrollState())) {
+                    head()
+                }
                 Spacer(Modifier.height(30.dp))
                 marks(Modifier.weight(1f).heightIn(min = 60.dp))
                 keys()
@@ -206,3 +220,6 @@ private fun LevelBars(levels: List<Float>, modifier: Modifier) {
 }
 
 private const val BARS = 40
+
+/** What the portrait screen keeps below and above the head: the bar, the marks' least room, the keys. */
+private val KeysRoom = 360.dp

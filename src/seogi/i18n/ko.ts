@@ -1062,6 +1062,8 @@ const ko = {
     phoneNotYet: "아직 살펴보지 않음",
     phoneBrought: "가져온 녹음 {{n}}",
     phonePullNow: "지금 가져오기",
+    phoneAtLogin: "폰 녹음을 정리하려면 컴퓨터가 켜질 때 서기도 켜져야 해요",
+    phoneAtLoginOn: "켜기",
     phoneOffline: "인터넷에 닿지 않아요. 몇 분 뒤 다시 살펴봐요.",
     phoneDrive: "구글 드라이브가 답하지 않아요. 몇 분 뒤 다시 살펴봐요.",
     driveOwn: "이 컴퓨터의 회의도 올리기 (녹음·가져온 파일)",

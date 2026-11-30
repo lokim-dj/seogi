@@ -65,6 +65,9 @@ data class PhoneEdits(val edits: Map<String, Edit> = emptyMap(), val pending: Bo
  * folder and reads each `회의.json` that is new or changed; the recordings
  * stay in Drive until the user plays one ([audio]).
  *
+ * It also reads when a computer's Seogi last looked at the shared folder
+ * ([computerSeen], issue #232).
+ *
  * Nothing here writes to Drive except making the shared folder when there is
  * none yet, and moving the phone's recordings out of a newer marked folder
  * into the shared one ([SharedRoot]), as uploading does.
@@ -82,6 +85,7 @@ class MeetingLibrary(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val listSerializer = ListSerializer(DriveMeeting.serializer())
     private val indexFile = File(dir, INDEX)
+    private val seenFile = File(dir, SEEN)
     private val lock = Mutex()
     private val docs = HashMap<String, MeetingDoc>()
     private val downloading = HashMap<String, Mutex>()
@@ -92,6 +96,43 @@ class MeetingLibrary(
 
     /** Newest first. */
     val all: StateFlow<List<DriveMeeting>> = state.asStateFlow()
+
+    // The file is written at the first read of the shared folder: empty
+    // while no computer said when it looked, else the time, and after a
+    // space since when it was awake when it said.
+    private val markState = MutableStateFlow(readMark())
+    private val seenState = MutableStateFlow(markState.value?.seenMs)
+    private val readState = MutableStateFlow(seenFile.exists())
+
+    private fun readMark(): ComputerMark? {
+        val parts = seenFile.takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() }
+            ?.trim()?.split(' ')?.filter { it.isNotEmpty() } ?: return null
+        val seen = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        return ComputerMark(seen, parts.getOrNull(1)?.toLongOrNull())
+    }
+
+    /**
+     * When a computer's Seogi last looked at the shared folder, as last read
+     * (kept, so it is said without a network); null when none has said so.
+     */
+    val computerSeen: StateFlow<Long?> = seenState.asStateFlow()
+
+    /** Whether the shared folder was read at least once, so a missing [computerSeen] means something. */
+    val folderRead: StateFlow<Boolean> = readState.asStateFlow()
+
+    /** [computerSeen] with since when that computer was awake, when it said. */
+    val computerMark: StateFlow<ComputerMark?> = markState.asStateFlow()
+
+    /**
+     * Another Google account now: what was read of the last one's computer
+     * is not this one's, so nothing is said until its folder is read (#232).
+     */
+    fun forgetComputer() {
+        seenFile.delete()
+        markState.value = null
+        seenState.value = null
+        readState.value = false
+    }
 
     private fun load(): List<DriveMeeting> = try {
         if (indexFile.exists()) json.decodeFromString(listSerializer, indexFile.readText()) else emptyList()
@@ -310,6 +351,7 @@ class MeetingLibrary(
 
     private fun sync(token: String) {
         val root = rootFolder(token)
+        readSeen(token, root)
         val folders = reader.folders(token, root).filter { it.meetingId != null }
         val items = if (folders.isEmpty()) emptyList() else reader.filesIn(token, folders.map { it.id })
         val byFolder = items.groupBy { it.parent }
@@ -374,6 +416,24 @@ class MeetingLibrary(
 
     /** The oldest marked folder, asked of Drive at every look; the saved one only offline (issue #123). */
     private fun rootFolder(token: String): String = root.resolve(token).id
+
+    /**
+     * Reads when a computer last looked at [root]. Drive refusing just this
+     * leaves the last value; signed out stops the look as everywhere else.
+     */
+    private fun readSeen(token: String, root: String) {
+        val mark = try {
+            reader.computerMark(token, root)
+        } catch (e: DriveHttpException) {
+            if (needsLogin(e)) throw e
+            return
+        }
+        if (mark == markState.value && readState.value) return
+        writeAtomically(seenFile, mark?.let { listOfNotNull(it.seenMs, it.awakeSinceMs).joinToString(" ") }.orEmpty())
+        markState.value = mark
+        seenState.value = mark?.seenMs
+        readState.value = true
+    }
 
     private fun read(token: String, record: DriveItem): MeetingDoc? {
         val text = reader.readText(token, record.id)
@@ -477,6 +537,7 @@ class MeetingLibrary(
     companion object {
         const val MEETING_JSON = "회의.json"
         private const val INDEX = "meetings.json"
+        private const val SEEN = "computer-seen.txt"
         private const val AUDIO_DIR = "meeting-audio"
 
         /** Text files the computer writes; anything else in a meeting's folder is its recording. */

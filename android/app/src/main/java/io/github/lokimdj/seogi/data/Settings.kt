@@ -6,7 +6,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** The few things the user chooses, in the app's private preferences. */
-class Settings(context: Context) {
+class Settings(
+    context: Context,
+    /** The account changed: what was read of the last account's Drive is not this one's. */
+    private val accountChanged: () -> Unit = {},
+) {
     private val prefs = context.getSharedPreferences("seogi", Context.MODE_PRIVATE)
 
     private val _email = MutableStateFlow(prefs.getString(KEY_EMAIL, null))
@@ -37,7 +41,10 @@ class Settings(context: Context) {
     )
 
     fun setEmail(value: String?) {
-        if (value != _email.value) driveFolderId = null
+        if (value != _email.value) {
+            driveFolderId = null
+            accountChanged()
+        }
         prefs.edit().putString(KEY_EMAIL, value).apply()
         _email.value = value
     }
