@@ -35,6 +35,14 @@
 //!    told twice becomes one with every time it was said, and each gets who
 //!    does it from the people in the meeting or the side that promised.
 //!
+//! 0. **Draft.** Before all that, when the meeting has no minutes yet, the
+//!    model reads the whole transcript in one or a few large requests and
+//!    writes a draft: its items are looked up in the transcript by machine
+//!    like the others, but nothing more is asked about them. It is shown
+//!    as a draft at once and replaced by the minutes above when they are
+//!    done (#227): a meeting of three hours is read in minutes this way,
+//!    where the steps above take long.
+//!
 //! What cannot be verified goes to "확인 필요" with its time, so a person
 //! checks a few short stretches of audio instead of the whole recording:
 //! at most [`MOST_CHECKS`] of them, money, dates and promises first. The
@@ -57,7 +65,9 @@ use super::transcript::{clock, Segment, Transcript};
 use super::{amounts, claims, facts, feedback};
 
 mod checks;
+mod draft;
 mod extract;
+mod pace;
 mod quotes;
 mod story;
 mod tasks;
@@ -67,15 +77,58 @@ mod verify;
 
 use checks::*;
 use extract::*;
+pub use pace::Pace;
+use pace::*;
 pub use quotes::locate;
 use quotes::*;
 use story::*;
 use tasks::*;
 use verify::*;
 
-/// Characters of transcript given to the model at a time. Small enough for a
-/// local model to read with care, large enough to hold a topic.
-const WINDOW_CHARS: usize = 3_500;
+/// How much the model is given at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Sizes {
+    /// Characters of transcript in one window.
+    pub(super) window: usize,
+    /// Tasks and decisions the checker is asked about in one request, at
+    /// most, and how much text. A long meeting has hundreds; asked about
+    /// all of them at once, the question outgrows what a model reads and
+    /// the answer what it may write, and then nothing is checked at all.
+    pub(super) verify_entries: usize,
+    pub(super) verify_chars: usize,
+    /// Characters of transcript in one request of the draft.
+    pub(super) draft: usize,
+}
+
+/// For a model on this computer: small enough to read with care, large
+/// enough to hold a topic. Its context holds about 32,000 tokens.
+pub(super) const SMALL: Sizes = Sizes {
+    window: 3_500,
+    verify_entries: 20,
+    verify_chars: 5_000,
+    draft: 12_000,
+};
+
+/// For a model elsewhere (a signed-in tool, a key), which reads far more at
+/// once with the same care. Fewer, larger requests make a long meeting's
+/// minutes in fewer of the waits that took most of the time (#227): a
+/// meeting of three hours is about 21 windows the small way, 9 this way,
+/// and its draft two requests.
+pub(super) const LARGE: Sizes = Sizes {
+    window: 8_000,
+    verify_entries: 40,
+    verify_chars: 10_000,
+    draft: 40_000,
+};
+
+/// How much `provider` is given at a time.
+pub(super) fn sizes(provider: &Provider) -> Sizes {
+    if provider.is_local() {
+        SMALL
+    } else {
+        LARGE
+    }
+}
 /// Lines repeated at the start of the next window, so an exchange cut by the
 /// boundary is still read whole once.
 const WINDOW_OVERLAP_LINES: usize = 2;
@@ -92,14 +145,11 @@ pub const MOST_CHECKS: usize = 10;
 /// light ones (a tip, a suggestion) are left to the story.
 pub const MOST_TASKS: usize = 10;
 const ENOUGH_TASKS: usize = 8;
+/// How alike a task of the draft and one of the minutes that rest on the
+/// same line must be worded to be taken for the same task.
+const DRAFT_ALIKE: f32 = 0.35;
 /// Tries for a request whose answer could not be read.
 const ATTEMPTS: usize = 2;
-/// How many tasks and decisions the checker is asked about in one request,
-/// at most, and how much text. A long meeting has hundreds; asked about all
-/// of them at once, the question outgrows what a model reads and the answer
-/// what it may write, and then nothing is checked at all.
-const VERIFY_ENTRIES: usize = 20;
-const VERIFY_CHARS: usize = 5_000;
 /// The places an entry was said that the checker is shown. One told many
 /// times over is checked against the first few.
 const VERIFY_SOURCES: usize = 4;
@@ -115,8 +165,9 @@ const PATIENCE: [std::time::Duration; 2] = [
 /// Failures that waiting does not help: too much asked at once, a model too
 /// slow to answer in time, an answer already asked for twice, a provider
 /// that is not set up.
-const NOT_WORTH_WAITING: [&str; 6] = [
+const NOT_WORTH_WAITING: [&str; 7] = [
     llm::CUT_OFF,
+    llm::CUT_SLOW,
     "did not answer within",
     "timed out",
     "JSON",
@@ -344,6 +395,12 @@ pub struct Minutes {
     pub not_rechecked: bool,
     /// The model that wrote it: `ollama gemma3:12b`.
     pub written_by: String,
+    /// A draft, read from the whole transcript at once and shown while the
+    /// minutes are being written and checked: its entries were looked up
+    /// in the transcript, but not put to the checker (#227). Not written
+    /// while unset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
 }
 
 impl Minutes {
@@ -424,6 +481,153 @@ impl Minutes {
         }
     }
 
+    /// Keeps in these minutes what the user did to `draft`, the draft they
+    /// replace (#227). The draft was there to read and tick while these were
+    /// written, so nothing done to it is lost:
+    ///
+    /// - a task ticked off, changed or taken out is found here by the same
+    ///   words and owner, or else by a line both rest on and words alike
+    ///   (the draft and the minutes word the same task differently), and is
+    ///   ticked, given the user's words, or taken out here;
+    /// - one that is not found here is kept as the user left it, with the
+    ///   lines it rests on and its marks (taken out stays taken out);
+    /// - a task the user added is added here too.
+    ///
+    /// The tasks the user left alone are the ones these minutes checked.
+    pub fn carry_from_draft(&mut self, draft: &Minutes) {
+        let key = |text: &str| -> String {
+            text.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        // Each task of the draft the user did something to, and whether it
+        // was taken out.
+        let touched: Vec<(&MinutesSection, &Entry, bool)> = draft
+            .sections
+            .iter()
+            .filter(|section| section.kind == SectionKind::Actions)
+            .flat_map(|section| {
+                let kept = section.entries.iter().map(move |e| (section, e, false));
+                let gone = section
+                    .removed
+                    .iter()
+                    .map(move |r| (section, &r.entry, true));
+                kept.chain(gone)
+            })
+            .filter(|(_, entry, gone)| {
+                *gone || entry.added || entry.done || entry.original.is_some()
+            })
+            .collect();
+        let mut taken: HashSet<(usize, usize)> = HashSet::new();
+        let mut take_out: Vec<(usize, usize)> = Vec::new();
+        let mut keep: Vec<(&MinutesSection, Entry, bool)> = Vec::new();
+        for (section, old, gone) in touched {
+            if old.added {
+                keep.push((section, old.clone(), gone));
+                continue;
+            }
+            let mut words = vec![key(&old.text)];
+            if let Some(original) = &old.original {
+                words.push(key(original));
+            }
+            let old_times: HashSet<u64> = old.sources.iter().map(|s| s.ms).collect();
+            let mut best: Option<((usize, usize), f32)> = None;
+            for (at, new_section) in self.sections.iter().enumerate() {
+                if new_section.kind != SectionKind::Actions {
+                    continue;
+                }
+                for (index, new) in new_section.entries.iter().enumerate() {
+                    if taken.contains(&(at, index)) {
+                        continue;
+                    }
+                    let same =
+                        key(&new.owner) == key(&old.owner) && words.contains(&key(&new.text));
+                    let alike = checks::likeness(&old.text, &new.text).max(
+                        old.original
+                            .as_deref()
+                            .map_or(0.0, |original| checks::likeness(original, &new.text)),
+                    );
+                    let shares_a_line = new.sources.iter().any(|s| old_times.contains(&s.ms));
+                    let score = if same {
+                        2.0
+                    } else if shares_a_line && alike >= DRAFT_ALIKE {
+                        alike
+                    } else {
+                        continue;
+                    };
+                    if best.is_none_or(|(_, b)| score > b) {
+                        best = Some(((at, index), score));
+                    }
+                }
+            }
+            match best {
+                Some((at, _)) => {
+                    taken.insert(at);
+                    let new = &mut self.sections[at.0].entries[at.1];
+                    new.done |= old.done;
+                    if old.original.is_some() && key(&old.text) != key(&new.text) {
+                        new.rewrite(&old.text);
+                    }
+                    if gone {
+                        take_out.push(at);
+                    }
+                }
+                None => keep.push((section, old.clone(), gone)),
+            }
+        }
+        // Taken out from the last, so the places before stay right.
+        take_out.sort_unstable_by(|a, b| b.cmp(a));
+        for (at, index) in take_out {
+            let section = &mut self.sections[at];
+            let entry = section.entries.remove(index);
+            section.removed.push(Removed {
+                index: index as u32,
+                entry,
+            });
+        }
+        for (old_section, entry, gone) in keep {
+            let at = match self.sections.iter().position(|s| s.key == old_section.key) {
+                Some(at) => at,
+                None => {
+                    // Before the first section that is not a list of tasks,
+                    // where the screen looks for tasks.
+                    let at = self
+                        .sections
+                        .iter()
+                        .position(|s| s.kind != SectionKind::Actions)
+                        .unwrap_or(self.sections.len());
+                    self.sections.insert(
+                        at,
+                        MinutesSection {
+                            key: old_section.key.clone(),
+                            title: old_section.title.clone(),
+                            kind: SectionKind::Actions,
+                            entries: Vec::new(),
+                            removed: Vec::new(),
+                        },
+                    );
+                    at
+                }
+            };
+            // The checker never saw it: not counted as checked.
+            let mut entry = entry;
+            if !entry.added && !entry.reasons.contains(&CheckReason::Unchecked) {
+                entry.reasons.push(CheckReason::Unchecked);
+            }
+            let section = &mut self.sections[at];
+            if gone {
+                section.removed.push(Removed {
+                    index: section.entries.len() as u32,
+                    entry,
+                });
+            } else {
+                section.entries.push(entry);
+            }
+        }
+        self.recount();
+    }
+
     /// Counts again what was checked and what is to be checked, after the
     /// user took an entry out, put it back or added one. An entry the user
     /// added was not checked against the recording, so it is neither.
@@ -432,7 +636,12 @@ impl Minutes {
         let to_check = entries().filter(|e| e.needs_check()).count() as u32;
         let checked = entries().filter(|e| !e.added).count() as u32;
         self.to_check = to_check;
-        self.verified = checked.saturating_sub(to_check);
+        // Nothing in a draft was put to the checker (#227).
+        self.verified = if self.draft {
+            0
+        } else {
+            checked.saturating_sub(to_check)
+        };
     }
 }
 
@@ -465,6 +674,9 @@ pub struct Input<'a> {
     pub feedback_rules: &'a str,
     pub provider: &'a Provider,
     pub secrets: Secrets<'a>,
+    /// How long the requests take, kept for the job: a new one for each
+    /// writing of the minutes.
+    pub pace: Pace,
 }
 
 pub struct Output {
@@ -473,20 +685,67 @@ pub struct Output {
     pub speaker_names: Vec<(u32, String)>,
 }
 
-/// Writes minutes. `progress` is called with the fraction done; `Ok(None)`
-/// if `cancelled` was set along the way.
+/// How far the minutes are, as the progress line tells it: a step that
+/// moves ("근거 확인 12/30"), not a bar that stands still for most of the
+/// job (#227).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    /// `writing_minutes` (the overview), `writing_draft`, `reading_minutes`
+    /// (the windows), `checking_minutes` (the checker's batches),
+    /// `finishing_minutes` (the rest).
+    pub stage: &'static str,
+    /// Requests of the stage done, and of how many; 0 of 0 when it does
+    /// not count.
+    pub done: u32,
+    pub of: u32,
+    /// Of the whole job, from 0 to 1.
+    pub fraction: f32,
+}
+
+impl Progress {
+    fn at(stage: &'static str, done: usize, of: usize, from: f32, to: f32) -> Self {
+        let part = if of == 0 {
+            0.0
+        } else {
+            done.min(of) as f32 / of as f32
+        };
+        Self {
+            stage,
+            done: done as u32,
+            of: of as u32,
+            fraction: from + (to - from) * part,
+        }
+    }
+}
+
+/// Where each stage starts in the whole of the job.
+const DRAFT_FROM: f32 = 0.05;
+const READING_FROM: f32 = 0.15;
+const CHECKING_FROM: f32 = 0.6;
+const FINISHING_FROM: f32 = 0.8;
+/// How many windows a meeting must have to be given a draft first.
+const DRAFT_AFTER_WINDOWS: usize = 3;
+/// The steps after the checker: reconciling, the summary, the tasks, the
+/// story, the feedback and the check of what is told.
+const FINISHING_STEPS: usize = 6;
+
+/// Writes minutes. `progress` is told how far they are; `Ok(None)` if
+/// `cancelled` was set along the way. With `draft`, a draft is written first
+/// and handed to it, before the minutes are checked (#227); it is left out
+/// when it cannot be written, and the minutes go on.
 pub fn write(
     input: &Input<'_>,
-    progress: &dyn Fn(f32),
+    progress: &dyn Fn(Progress),
     cancelled: &AtomicBool,
+    draft: Option<&dyn Fn(Output)>,
 ) -> Result<Option<Output>> {
     let transcript = input.transcript;
     if transcript.segments.is_empty() {
         return Err(anyhow!("the recording has no speech to write minutes from"));
     }
     let stop = || cancelled.load(Ordering::Acquire);
-    progress(0.0);
-
+    let sizes = sizes(input.provider);
+    progress(Progress::at("writing_minutes", 0, 0, 0.0, 0.0));
     // 1. Overview.
     let overview = overview(input)?;
     if stop() {
@@ -527,18 +786,89 @@ pub fn write(
     let index = Index::new(&named).cut_at(&gaps_ms);
     // What is said after the meeting seems to have ended is marked.
     let end_ms = super::facts::meeting_end(&named);
-    progress(0.1);
+
+    let windows = windows(
+        &named,
+        input.marks_ms,
+        input.mark_notes,
+        end_ms,
+        input.gaps,
+        sizes.window,
+    );
+    let total = windows.len();
+
+    // 0. A draft to show while the rest is done, for a meeting long enough
+    // that the rest takes a while: a short one's minutes come about as
+    // soon as a draft would.
+    if let Some(show) = draft.filter(|_| total >= DRAFT_AFTER_WINDOWS) {
+        progress(Progress::at("writing_draft", 0, 0, DRAFT_FROM, DRAFT_FROM));
+        let started = std::time::Instant::now();
+        let made = draft::write(
+            input,
+            template,
+            &overview,
+            &named,
+            &index,
+            end_ms,
+            &|done, of| {
+                progress(Progress::at(
+                    "writing_draft",
+                    done,
+                    of,
+                    DRAFT_FROM,
+                    READING_FROM,
+                ))
+            },
+            cancelled,
+        );
+        match made {
+            Ok(Some(minutes)) => {
+                info!(
+                    "Draft written in {:.0}s: {} entries",
+                    started.elapsed().as_secs_f32(),
+                    minutes
+                        .sections
+                        .iter()
+                        .map(|s| s.entries.len())
+                        .sum::<usize>()
+                );
+                show(Output {
+                    minutes,
+                    speaker_names: overview.speaker_names.clone(),
+                });
+            }
+            Ok(None) => return Ok(None),
+            Err(e) => warn!("Could not write a draft ({e:#}); writing the minutes without one"),
+        }
+    }
 
     // 2. Extract, 3. check by machine.
-    let windows = windows(&named, input.marks_ms, input.mark_notes, end_ms, input.gaps);
-    let total = windows.len();
-    let (answers, finished) = in_rounds(
+    progress(Progress::at(
+        "reading_minutes",
+        0,
+        total,
+        READING_FROM,
+        CHECKING_FROM,
+    ));
+    let (answers, finished) = in_turns(
         &windows,
-        input.provider.at_once(),
-        &|at, window: &Vec<Line>| extract(input, template, window, at + 1, total),
-        &|answers: &[Result<Vec<RawItem>>]| {
-            progress(0.1 + 0.6 * answers.len() as f32 / total.max(1) as f32);
-            !stop() && answers.iter().all(Result::is_ok)
+        &|| input.pace.at_once(input.provider),
+        // Once stopped, what is still handed out is not asked about.
+        &|at, window: &Vec<Line>| {
+            if stop() {
+                return Ok(Vec::new());
+            }
+            extract(input, template, window, at + 1, total)
+        },
+        &|done, answer: &Result<Vec<RawItem>>| {
+            progress(Progress::at(
+                "reading_minutes",
+                done,
+                total,
+                READING_FROM,
+                CHECKING_FROM,
+            ));
+            !stop() && answer.is_ok()
         },
     );
     let mut items: Vec<Item> = Vec::new();
@@ -576,7 +906,6 @@ pub fn write(
     }
     let mut composed = compose(items);
     mark_sums(&mut composed.entries);
-    progress(0.85);
 
     // 5. Verify.
     if stop() {
@@ -589,7 +918,15 @@ pub fn write(
         &mut entries,
         &index,
         &named,
-        progress,
+        &|done, of| {
+            progress(Progress::at(
+                "checking_minutes",
+                done,
+                of,
+                CHECKING_FROM,
+                FINISHING_FROM,
+            ))
+        },
         cancelled,
     ) else {
         return Ok(None);
@@ -600,6 +937,16 @@ pub fn write(
     if stop() {
         return Ok(None);
     }
+    let finishing = |done: usize| {
+        progress(Progress::at(
+            "finishing_minutes",
+            done,
+            FINISHING_STEPS,
+            FINISHING_FROM,
+            1.0,
+        ))
+    };
+    finishing(0);
     let (gone, not_rechecked) = reconcile(input, template, &mut entries, &index, &named);
     dropped += gone;
 
@@ -623,6 +970,7 @@ pub fn write(
         .filter(|(_, entry)| !entry.reasons.iter().any(|r| DOUBTS_NOT_TOLD.contains(r)))
         .cloned()
         .collect();
+    finishing(1);
     let summary = if told.is_empty() {
         String::new()
     } else {
@@ -637,6 +985,7 @@ pub fn write(
             people.push(speaker.name.clone());
         }
     }
+    finishing(2);
     if let Err(e) = tidy_tasks(input, template, &mut entries, &named, &people) {
         warn!("Could not tidy the tasks ({e:#}); keeping them as they were");
     }
@@ -646,12 +995,14 @@ pub fn write(
     if stop() {
         return Ok(None);
     }
+    finishing(3);
     let mut story = tell(input, template, &told, &overview.title).unwrap_or_else(|e| {
         warn!("Could not write the story ({e:#}); leaving it out");
         Story::default()
     });
 
     // 8. Feedback on the conversation, for a consultation.
+    finishing(4);
     let feedback = if template.feedback && !stop() {
         let talk = super::talk::measure(&named);
         let line: Vec<String> = talk
@@ -691,6 +1042,7 @@ pub fn write(
     // 9. The story and the feedback, checked against the recording: what
     // the lines do not say is not told.
     let mut feedback = feedback;
+    finishing(5);
     if !stop() {
         let started = std::time::Instant::now();
         let checked = check_told(
@@ -715,8 +1067,36 @@ pub fn write(
     }
     let story = story.finish();
     dropped += keep_checks(template, &mut entries, MOST_CHECKS);
-    progress(1.0);
+    finishing(FINISHING_STEPS);
+    info!("Minutes requests: {}", input.pace.told(input.provider));
 
+    let sections = sections_of(template, &entries);
+    let to_check = entries.iter().filter(|(_, e)| e.needs_check()).count() as u32;
+    let minutes = Minutes {
+        template_id: template.id.clone(),
+        template_name: template.name.clone(),
+        title: overview.title,
+        summary,
+        story,
+        feedback,
+        sections,
+        verified: entries.len() as u32 - to_check,
+        to_check,
+        dropped,
+        not_rechecked,
+        // The model that really wrote them: a refused choice was replaced
+        // by the tool's own.
+        written_by: super::llm::in_use(input.provider).label(),
+        draft: false,
+    };
+    Ok(Some(Output {
+        minutes,
+        speaker_names: overview.speaker_names,
+    }))
+}
+
+/// The template's sections that have entries, in its order.
+pub(super) fn sections_of(template: &Template, entries: &[(String, Entry)]) -> Vec<MinutesSection> {
     let mut sections: Vec<MinutesSection> = Vec::new();
     for section in &template.sections {
         let in_section: Vec<Entry> = entries
@@ -734,27 +1114,7 @@ pub fn write(
             });
         }
     }
-    let to_check = entries.iter().filter(|(_, e)| e.needs_check()).count() as u32;
-    let minutes = Minutes {
-        template_id: template.id.clone(),
-        template_name: template.name.clone(),
-        title: overview.title,
-        summary,
-        story,
-        feedback,
-        sections,
-        verified: entries.len() as u32 - to_check,
-        to_check,
-        dropped,
-        not_rechecked,
-        // The model that really wrote them: a refused choice was replaced
-        // by the tool's own.
-        written_by: super::llm::in_use(input.provider).label(),
-    };
-    Ok(Some(Output {
-        minutes,
-        speaker_names: overview.speaker_names,
-    }))
+    sections
 }
 
 #[cfg(test)]
@@ -826,6 +1186,111 @@ mod tests {
         }))
         .unwrap();
         assert!(old.id.is_empty());
+    }
+
+    /// #227: the minutes that replace a draft keep what the user did to it
+    /// while they were written: ticks, their words, what they took out and
+    /// added, even where the minutes word a task otherwise.
+    #[test]
+    fn what_the_user_did_to_the_draft_stays_in_the_minutes() {
+        let tasks = |entries: Vec<Entry>, draft: bool| -> Minutes {
+            let mut minutes: Minutes = serde_json::from_value(serde_json::json!({
+                "template_id": "consult", "template_name": "상담", "title": "", "summary": "",
+                "sections": [], "verified": 0, "to_check": 0, "dropped": 0, "written_by": ""
+            }))
+            .unwrap();
+            minutes.draft = draft;
+            minutes.sections.push(MinutesSection {
+                key: "our_tasks".into(),
+                title: "우리가 할 일".into(),
+                kind: SectionKind::Actions,
+                entries,
+                removed: Vec::new(),
+            });
+            minutes.recount();
+            minutes
+        };
+        let task = |text: &str, ms: u64| Entry {
+            added: false,
+            sources: vec![Source {
+                ms,
+                quote: String::new(),
+            }],
+            ..Entry::added(text)
+        };
+        let mut ticked = task("신발장 도면 다시 그려 보내기", 11_000);
+        ticked.done = true;
+        let mut changed = task("견적서 보내기", 20_000);
+        changed.rewrite("견적서를 월요일까지 보내기");
+        let mut gone = tasks(vec![task("현장 사진 정리하기", 30_000)], true);
+        let mut alone = task("자재 목록 확인하기", 40_000);
+        alone.done = true;
+        let mut draft = tasks(
+            vec![
+                ticked,
+                changed,
+                alone,
+                task("거실 조명 고르기", 50_000),
+                Entry::added("관리사무소에 전화하기"),
+            ],
+            true,
+        );
+        draft.sections[0].removed = std::mem::take(&mut gone.sections[0].removed);
+        draft.sections[0].removed.push(Removed {
+            index: 2,
+            entry: gone.sections[0].entries.remove(0),
+        });
+
+        let mut minutes = tasks(
+            vec![
+                // The same task in other words, on the same line.
+                task("신발장 도면을 다시 그려서 보내기", 11_000),
+                task("견적서 보내기", 20_000),
+                task("현장 사진을 정리해 보내기", 30_000),
+                // Alike words on another line: another task.
+                task("자재 목록 확인", 45_000),
+                task("거실 조명 고르기", 50_000),
+            ],
+            false,
+        );
+        minutes.carry_from_draft(&draft);
+        let section = &minutes.sections[0];
+        let shown: Vec<(&str, bool)> = section
+            .entries
+            .iter()
+            .map(|e| (e.text.as_str(), e.done))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("신발장 도면을 다시 그려서 보내기", true),
+                ("견적서를 월요일까지 보내기", false),
+                ("자재 목록 확인", false),
+                ("거실 조명 고르기", false),
+                // Not found among the minutes: kept as the user left it.
+                ("자재 목록 확인하기", true),
+                ("관리사무소에 전화하기", false),
+            ]
+        );
+        assert_eq!(
+            section.entries[1].original.as_deref(),
+            Some("견적서 보내기")
+        );
+        assert!(section.entries[5].added);
+        // Taken out of the draft, taken out of the minutes.
+        assert_eq!(section.removed.len(), 1);
+        assert_eq!(section.removed[0].entry.text, "현장 사진을 정리해 보내기");
+        // The one kept from the draft was never checked.
+        assert_eq!(section.entries[4].reasons, [CheckReason::Unchecked]);
+        assert_eq!(minutes.to_check, 1);
+        assert_eq!(minutes.verified, 4);
+
+        // A draft nobody touched leaves the minutes as written.
+        let untouched = tasks(vec![task("거실 조명 고르기", 50_000)], true);
+        let mut plain = tasks(vec![task("거실 조명 고르기", 50_000)], false);
+        let before = plain.clone();
+        plain.carry_from_draft(&untouched);
+        assert_eq!(plain, before);
     }
 
     #[test]

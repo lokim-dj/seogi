@@ -2,7 +2,13 @@
 
 import assert from "node:assert/strict";
 import type { Meeting } from "@/bindings";
-import { againNote, noMinutesWord, rewriteState, whatAgain } from "./again";
+import {
+  againNote,
+  draftState,
+  noMinutesWord,
+  rewriteState,
+  whatAgain,
+} from "./again";
 
 const line = { start_ms: 0, end_ms: 1000, text: "네", speaker: 0 };
 const meeting = (
@@ -164,3 +170,28 @@ assert.equal(rewriting("failed", "summary_model", 0), "failed");
 // Not asked for again, or no old minutes to keep: nothing to say here.
 assert.equal(rewriting("done", "", 0, false), "");
 assert.equal(rewriting("queued", "", 0, true, false), "");
+
+// #227: a draft stands in for the minutes while they are checked; the
+// screen says so, and where the checking stands.
+const drafted = (
+  status: Meeting["status"],
+  error = "",
+  retry_at_ms = 0,
+  draft = true,
+) =>
+  draftState({
+    status,
+    error,
+    retry_at_ms,
+    minutes: [{ draft }] as unknown as Meeting["minutes"],
+  });
+assert.equal(drafted("working"), "checking");
+assert.equal(drafted("transcribed"), "waiting");
+assert.equal(
+  drafted("transcribed", "summary_offline", Date.now() + 60_000),
+  "retrying",
+);
+assert.equal(drafted("transcribed", "summary_key", 0), "failed");
+assert.equal(drafted("done", "", 0, false), "");
+assert.equal(draftState({ status: "working", error: "", minutes: [] }), "");
+console.log("draft: ok");

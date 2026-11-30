@@ -36,7 +36,10 @@ impl Secretary {
     pub(super) fn editable(&self, id: &str) -> Result<(Meeting, PathBuf)> {
         let folder = self.folder(id)?;
         let meeting = Library::read(&folder)?;
-        if meeting.status == Status::Working {
+        // A draft is there to be read and ticked while the minutes are
+        // written (#227): the queue reads the meeting again and keeps what
+        // was done to it.
+        if meeting.status == Status::Working && !meeting.has_draft() {
             bail!(Refusal::Busy);
         }
         Ok((meeting, folder))
@@ -629,6 +632,7 @@ mod tests {
             dropped: 0,
             not_rechecked: false,
             written_by: String::new(),
+            draft: false,
         }];
         let before = meeting.clone();
         let kept = naming_of(&meeting);
@@ -738,6 +742,7 @@ mod tests {
             dropped: 0,
             not_rechecked: false,
             written_by: String::new(),
+            draft: false,
         }];
         // As the card does it: the line answered "지우" is moved first, then
         // the speaker is named "하린" throughout.

@@ -104,6 +104,16 @@ const done = consultMeeting as unknown as Meeting;
     done.retry_at_ms = rewrite === "retrying" ? Date.now() + 600_000 : 0;
   }
 }
+// A draft shown while the minutes are checked: `&draft=checking`,
+// `waiting`, `retrying` or `failed` (#227).
+const draft = new URLSearchParams(window.location.search).get("draft");
+if (draft && done.minutes?.[0]) {
+  done.minutes[0].draft = true;
+  done.status = draft === "checking" ? "working" : "transcribed";
+  done.error =
+    draft === "retrying" || draft === "failed" ? "summary_model" : "";
+  done.retry_at_ms = draft === "retrying" ? Date.now() + 600_000 : 0;
+}
 // Every task has its id, as a meeting in Drive does (issue #67).
 (done.minutes?.[0]?.sections ?? []).forEach((section, s) =>
   section.entries.forEach((entry, e) => {
@@ -504,6 +514,15 @@ const meetings: MeetingSummary[] = [
     actions: 8,
     verified: minutes?.verified ?? 0,
     to_check: 1,
+    ...(draft === "checking"
+      ? {
+          status: "working" as const,
+          stage: "checking_minutes",
+          percent: 93,
+          step: 3,
+          steps: 5,
+        }
+      : {}),
   }),
   summary({
     id: "working",
@@ -512,8 +531,10 @@ const meetings: MeetingSummary[] = [
     duration_ms: 38 * minute,
     origin: "watched",
     status: "working",
-    stage: "writing_minutes",
-    percent: 82,
+    stage: "reading_minutes",
+    percent: 86,
+    step: 4,
+    steps: 9,
     template_id: "vendor",
   }),
   summary({

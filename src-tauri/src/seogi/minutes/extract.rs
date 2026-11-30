@@ -7,47 +7,6 @@ use super::*;
 // Requests
 // ---------------------------------------------------------------------------
 
-/// Runs `job` on each of `things`, `at_once` at a time, and gives the results
-/// in the order of `things`. After each round `go_on` sees the results so far
-/// and says whether to continue. Returns what was done and whether that was
-/// all of it.
-pub(super) fn in_rounds<T: Sync, R: Send>(
-    things: &[T],
-    at_once: usize,
-    job: &(dyn Fn(usize, &T) -> R + Sync),
-    go_on: &dyn Fn(&[R]) -> bool,
-) -> (Vec<R>, bool) {
-    let at_once = at_once.max(1);
-    let mut results: Vec<R> = Vec::with_capacity(things.len());
-    for (round, group) in things.chunks(at_once).enumerate() {
-        let first = round * at_once;
-        if let [only] = group {
-            results.push(job(first, only));
-        } else {
-            let together: Vec<R> = std::thread::scope(|scope| {
-                let running: Vec<_> = group
-                    .iter()
-                    .enumerate()
-                    .map(|(offset, thing)| scope.spawn(move || job(first + offset, thing)))
-                    .collect();
-                running
-                    .into_iter()
-                    .map(|handle| {
-                        handle
-                            .join()
-                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                    })
-                    .collect()
-            });
-            results.extend(together);
-        }
-        if !go_on(&results) {
-            return (results, false);
-        }
-    }
-    (results, true)
-}
-
 /// Makes `attempt` again after each of `pauses` while it fails with something
 /// that may pass. The last failure is returned.
 pub(super) fn patiently<T>(
@@ -89,6 +48,18 @@ pub(super) fn ask_again(
 /// One request, tried again when its answer cannot be read. A provider that
 /// cannot be reached fails at once: the caller retries the whole job later.
 pub(super) fn ask(input: &Input<'_>, system: &str, user: &str, schema: &Value) -> Result<Value> {
+    ask_as(input, Kind::Usual, system, user, schema)
+}
+
+/// [`ask`] for a request of `kind`: one that takes far longer than usual
+/// is stopped and sent again ([`Pace::timed`]).
+pub(super) fn ask_as(
+    input: &Input<'_>,
+    kind: Kind,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> Result<Value> {
     let request = llm::Request {
         system,
         user,
@@ -96,7 +67,12 @@ pub(super) fn ask(input: &Input<'_>, system: &str, user: &str, schema: &Value) -
     };
     let mut last = None;
     for attempt in 1..=ATTEMPTS {
-        match llm::complete(input.provider, &request, input.secrets) {
+        let answer = input.pace.timed(kind, input.provider, |limit| {
+            llm::within(limit, || {
+                llm::complete(input.provider, &request, input.secrets)
+            })
+        });
+        match answer {
             Ok(value) => return Ok(value),
             Err(e) => {
                 let unreadable = format!("{e:#}").contains("JSON");
@@ -500,54 +476,6 @@ mod tests {
         assert_eq!(covered, 3);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].near_ms, Some(6_000));
-    }
-
-    #[test]
-    fn requests_run_a_few_at_a_time_and_keep_their_order() {
-        use std::sync::atomic::AtomicUsize;
-        let things: Vec<usize> = (0..10).collect();
-        let running = AtomicUsize::new(0);
-        let most = AtomicUsize::new(0);
-        let rounds = std::cell::Cell::new(0);
-        let (results, finished) = in_rounds(
-            &things,
-            3,
-            &|at, thing: &usize| {
-                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-                most.fetch_max(now, Ordering::SeqCst);
-                std::thread::sleep(std::time::Duration::from_millis(15));
-                running.fetch_sub(1, Ordering::SeqCst);
-                (at, thing * 2)
-            },
-            &|_| {
-                rounds.set(rounds.get() + 1);
-                true
-            },
-        );
-        assert!(finished);
-        assert_eq!(results.len(), 10);
-        assert!(results
-            .iter()
-            .enumerate()
-            .all(|(at, &(index, doubled))| index == at && doubled == at * 2));
-        // Never more than three at once, and really side by side.
-        assert_eq!(most.load(Ordering::SeqCst), 3);
-        assert_eq!(rounds.get(), 4);
-
-        // One at a time runs on the caller's own thread.
-        let here = std::thread::current().id();
-        let (same, _) = in_rounds(
-            &things,
-            1,
-            &|_, _| std::thread::current().id() == here,
-            &|_| true,
-        );
-        assert!(same.iter().all(|same| *same));
-
-        // Saying stop after a round leaves the rest undone.
-        let (some, finished) = in_rounds(&things, 3, &|at, _| at, &|done: &[usize]| done.len() < 6);
-        assert!(!finished);
-        assert_eq!(some, vec![0, 1, 2, 3, 4, 5]);
     }
 
     #[test]

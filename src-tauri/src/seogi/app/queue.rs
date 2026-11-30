@@ -231,8 +231,10 @@ impl Secretary {
             return Ok(());
         }
 
-        // Minutes asked for again replace the old ones only once written.
+        // Minutes asked for again replace the old ones only once written;
+        // a draft is shown first only where there are none (#227).
         let rewriting = !meeting.minutes.is_empty() && meeting.rewrite_minutes;
+        let from_draft = meeting.has_draft();
         if meeting.wants_minutes() {
             let to_try = self.ways_to_write();
             if to_try.is_empty() {
@@ -246,27 +248,35 @@ impl Secretary {
                 meeting.minutes_attempts += 1;
             })?;
 
-            match self.write_minutes(&mut meeting, &to_try, &cancel) {
+            // The meeting is read again before each save from here on: the
+            // user may have ticked, changed or named things on the draft.
+            match self.write_minutes(&mut meeting, &folder, &to_try, &cancel) {
                 Ok(true) => {}
                 Ok(false) => {
-                    meeting.status = Status::Transcribed;
-                    meeting.stage.clear();
-                    return self.save(&meeting, &folder);
+                    return self.save_queue_fields(&mut meeting, &folder, |meeting| {
+                        meeting.status = Status::Transcribed;
+                        meeting.stage.clear();
+                    });
                 }
                 Err(trouble) => {
                     // The transcript is kept and readable; the minutes are
-                    // tried again later.
+                    // tried again later. A draft stays, as a draft.
                     warn!(
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
-                    let after = minutes_failed(
-                        &mut meeting,
-                        trouble,
-                        now_ms(),
-                        &mut lock(&self.limit_told),
-                    );
-                    self.save(&meeting, &folder)?;
+                    let mut after = None;
+                    self.save_queue_fields(&mut meeting, &folder, |meeting| {
+                        after = Some(minutes_failed(
+                            meeting,
+                            trouble,
+                            now_ms(),
+                            &mut lock(&self.limit_told),
+                        ));
+                    })?;
+                    let Some(after) = after else {
+                        return Ok(());
+                    };
                     if after.parked {
                         if let Some(slot) = lock(&self.slots).get_mut(&meeting.id) {
                             slot.parked = true;
@@ -310,9 +320,10 @@ impl Secretary {
         meeting.error_detail.clear();
         meeting.retry_at_ms = 0;
         self.save(&meeting, &folder)?;
-        if rewriting {
+        if rewriting || from_draft {
             // New minutes, new tasks: changes made to the old ones, here and
-            // on the phone, are set aside now that the old ones are gone.
+            // on the phone, are set aside now that the old ones are gone
+            // (what was done to a draft is in the new ones already).
             self.uploads.reset_edits(&meeting.id, now_ms());
         }
         self.write_evidence(&meeting, &folder);
@@ -614,6 +625,7 @@ impl Secretary {
     fn write_minutes(
         &self,
         meeting: &mut Meeting,
+        folder: &Path,
         to_try: &[Provider],
         cancel: &AtomicBool,
     ) -> Result<bool, Trouble> {
@@ -625,7 +637,7 @@ impl Secretary {
             let Some(provider) = to_try.get(index) else {
                 break anyhow!("there is no way to write minutes");
             };
-            let e = match self.write_minutes_with(meeting, provider, cancel) {
+            let e = match self.write_minutes_with(meeting, folder, provider, cancel) {
                 Ok(written) => return Ok(written),
                 Err(e) => e,
             };
@@ -671,6 +683,7 @@ impl Secretary {
     fn write_minutes_with(
         &self,
         meeting: &mut Meeting,
+        folder: &Path,
         provider: &Provider,
         cancel: &AtomicBool,
     ) -> Result<bool> {
@@ -694,13 +707,34 @@ impl Secretary {
         // keychain, and only when such a model is the one writing.
         let keychain = |name: &str| super::secrets::get(name);
         let id = meeting.id.clone();
-        let progress = |fraction: f32| {
-            self.progress(
+        let progress = |now: minutes::Progress| {
+            self.progress_steps(
                 &id,
-                "writing_minutes",
-                80 + (fraction.clamp(0.0, 1.0) * 19.0) as u8,
+                now.stage,
+                80 + (now.fraction.clamp(0.0, 1.0) * 19.0) as u8,
+                now.done,
+                now.of,
             )
         };
+        // The speakers' names as the job found them: a name the user gives
+        // while the draft is up is theirs, and stays.
+        let names_before: Vec<(u32, String)> = transcript
+            .speakers
+            .iter()
+            .map(|speaker| (speaker.id, speaker.name.clone()))
+            .collect();
+        // A draft where there are no minutes yet (#227), put in place as
+        // soon as it is written.
+        let show_draft = |draft: minutes::Output| {
+            if let Err(e) = self.show_draft(&id, folder, draft, &names_before) {
+                warn!("Could not show the draft of {id}: {e:#}");
+            }
+        };
+        // Whether there are minutes is read from the disk: an earlier way of
+        // writing them may have shown a draft before it failed.
+        let none_yet = Library::read(folder)
+            .map_or(meeting.minutes.is_empty(), |saved| saved.minutes.is_empty());
+        let draft: Option<&dyn Fn(minutes::Output)> = none_yet.then_some(&show_draft);
         let input = minutes::Input {
             transcript: &transcript,
             gaps: &meeting.gaps,
@@ -715,31 +749,122 @@ impl Secretary {
             feedback_rules: &feedback_rules,
             provider,
             secrets: &keychain,
+            pace: minutes::Pace::default(),
         };
-        match minutes::write(&input, &progress, cancel) {
+        let written = minutes::write(&input, &progress, cancel, draft);
+        match written {
             Ok(Some(output)) => {
-                if let Some(transcript) = meeting.transcript.as_mut() {
-                    for (speaker, name) in &output.speaker_names {
-                        if let Some(entry) =
-                            transcript.speakers.iter_mut().find(|s| s.id == *speaker)
+                // Read again under the lock the user's changes take: what
+                // they did to the draft meanwhile is kept.
+                let _editing = lock(&self.edit_lock);
+                let mut fresh = Library::read(folder)?;
+                let renamed = user_names(&fresh, &output.speaker_names, &names_before);
+                give_names(&mut fresh, &output.speaker_names, &names_before);
+                let title = output.minutes.title.trim();
+                if fresh.title_is_auto && !title.is_empty() {
+                    fresh.title = store::safe_name(title);
+                }
+                let mut minutes = output.minutes;
+                // Tasks given to a speaker the user named since go to that
+                // name, as naming a speaker does.
+                for section in &mut minutes.sections {
+                    for entry in &mut section.entries {
+                        if let Some((_, theirs)) =
+                            renamed.iter().find(|(ours, _)| *ours == entry.owner)
                         {
-                            entry.name = name.clone();
+                            entry.owner = theirs.clone();
                         }
                     }
                 }
-                let title = output.minutes.title.trim();
-                if meeting.title_is_auto && !title.is_empty() {
-                    meeting.title = store::safe_name(title);
-                }
-                let mut minutes = output.minutes;
                 minutes.give_ids();
-                meeting.take_minutes(minutes);
+                fresh.take_minutes(minutes);
+                // Saved before the lock is let go: from here the minutes
+                // are no draft, so nothing more is changed on them until
+                // the meeting is done.
+                self.save(&fresh, folder)?;
+                *meeting = fresh;
                 Ok(true)
             }
             Ok(None) => Ok(false),
             Err(e) => Err(e),
         }
     }
+
+    /// Puts a draft of the minutes in place while they are written (#227),
+    /// with the speakers' names and the title it found where the user has
+    /// not given their own. Minutes already there stay.
+    fn show_draft(
+        &self,
+        id: &str,
+        folder: &Path,
+        draft: minutes::Output,
+        names_before: &[(u32, String)],
+    ) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        let mut meeting = Library::read(folder)?;
+        let title = draft.minutes.title.trim().to_string();
+        let mut minutes = draft.minutes;
+        minutes.give_ids();
+        if !meeting.show_draft(minutes) {
+            return Ok(());
+        }
+        give_names(&mut meeting, &draft.speaker_names, names_before);
+        if meeting.title_is_auto && !title.is_empty() {
+            meeting.title = store::safe_name(&title);
+        }
+        info!("Showing a draft of the minutes of {id}");
+        // The step the job is on stays shown.
+        let (stage, percent, step, steps) = lock(&self.slots)
+            .get(id)
+            .map(|slot| {
+                let s = &slot.summary;
+                (s.stage.clone(), s.percent, s.step, s.steps)
+            })
+            .unwrap_or_default();
+        self.save(&meeting, folder)?;
+        self.progress_steps(id, &stage, percent, step, steps);
+        Ok(())
+    }
+}
+
+/// Gives the speakers the names the minutes found, each only where the
+/// user has not named the speaker since the job began.
+fn give_names(meeting: &mut Meeting, found: &[(u32, String)], before: &[(u32, String)]) {
+    let Some(transcript) = meeting.transcript.as_mut() else {
+        return;
+    };
+    for (speaker, name) in found {
+        let then = before.iter().find(|(id, _)| id == speaker).map(|(_, n)| n);
+        if let Some(entry) = transcript.speakers.iter_mut().find(|s| s.id == *speaker) {
+            if Some(&entry.name) == then || entry.name == *name {
+                entry.name = name.clone();
+            }
+        }
+    }
+}
+
+/// The speakers the user named while the job ran: the name the minutes
+/// know each by, and the user's.
+fn user_names(
+    meeting: &Meeting,
+    found: &[(u32, String)],
+    before: &[(u32, String)],
+) -> Vec<(String, String)> {
+    let Some(transcript) = meeting.transcript.as_ref() else {
+        return Vec::new();
+    };
+    transcript
+        .speakers
+        .iter()
+        .filter_map(|speaker| {
+            let then = before.iter().find(|(id, _)| *id == speaker.id)?.1.clone();
+            let ours = found
+                .iter()
+                .find(|(id, _)| *id == speaker.id)
+                .map_or_else(|| then.clone(), |(_, name)| name.clone());
+            (speaker.name != then && speaker.name != ours).then(|| (ours, speaker.name.clone()))
+        })
+        .collect()
 }
 
 /// Reports the pipeline's progress as the meeting's.
@@ -764,5 +889,61 @@ impl Monitor for JobMonitor<'_> {
 
     fn cancel_flag(&self) -> &AtomicBool {
         self.cancel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::seogi::transcript::Transcript;
+
+    /// #227: a name the user gives a speaker while the draft is up stays
+    /// when the minutes come, and the tasks follow it; the names the
+    /// minutes found go where the user gave none.
+    #[test]
+    fn a_name_given_on_the_draft_stays() {
+        let mut meeting = Meeting::new(1_772_000_000_000, Origin::Imported, "a.wav");
+        let transcript = Transcript {
+            speakers: [(1, "화자 1"), (2, "화자 2"), (3, "화자 3")]
+                .into_iter()
+                .map(|(id, name)| Speaker {
+                    id,
+                    name: name.into(),
+                })
+                .collect(),
+            ..Transcript::default()
+        };
+        meeting.transcript = Some(transcript);
+        let before: Vec<(u32, String)> = vec![
+            (1, "화자 1".into()),
+            (2, "화자 2".into()),
+            (3, "화자 3".into()),
+        ];
+        let found = vec![(1, "김 실장".to_string()), (2, "고객".to_string())];
+        // The draft gives the names it found.
+        give_names(&mut meeting, &found, &before);
+        // Then the user names speaker 2 and speaker 3 themselves.
+        if let Some(t) = meeting.transcript.as_mut() {
+            t.speakers[1].name = "이 소장".into();
+            t.speakers[2].name = "박 대리".into();
+        }
+        let renamed = user_names(&meeting, &found, &before);
+        assert_eq!(
+            renamed,
+            vec![
+                ("고객".to_string(), "이 소장".to_string()),
+                ("화자 3".to_string(), "박 대리".to_string())
+            ]
+        );
+        give_names(&mut meeting, &found, &before);
+        let names: Vec<&str> = meeting
+            .transcript
+            .as_ref()
+            .unwrap()
+            .speakers
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["김 실장", "이 소장", "박 대리"]);
     }
 }

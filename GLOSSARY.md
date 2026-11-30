@@ -22,6 +22,10 @@ _Avoid_: 스크립트, 자막
 The write-up of a meeting: tasks first, then the story, then the rest.
 _Avoid_: 요약본, 리포트
 
+**초안** (a draft of the minutes, `Minutes::draft`):
+The minutes read from the whole 받아쓴 글 at once and shown while the 회의록 are written and checked line by line; the 회의록 take its place.
+_Avoid_: 미리보기, 임시본
+
 **할 일** (an action item):
 Something someone has to do after the meeting, with who and by when if it was said.
 _Avoid_: 태스크, 투두

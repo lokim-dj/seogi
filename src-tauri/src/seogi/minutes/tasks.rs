@@ -760,6 +760,7 @@ mod tests {
             dropped: 0,
             not_rechecked: false,
             written_by: String::new(),
+            draft: false,
         };
         minutes.recount();
         assert_eq!((minutes.verified, minutes.to_check), (0, 5));

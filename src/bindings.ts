@@ -3177,7 +3177,12 @@ minutes_until: number }
 /**
  * What a list of meetings shows of one.
  */
-export type MeetingSummary = { id: string; title: string; started_at_ms: number; duration_ms: number; origin: Origin; status: Status; stage: string; percent: number; error: string; 
+export type MeetingSummary = { id: string; title: string; started_at_ms: number; duration_ms: number; origin: Origin; status: Status; stage: string; percent: number; 
+/**
+ * Requests of the stage done, and of how many, while minutes are
+ * written (#227); 0 of 0 when the stage does not count.
+ */
+step?: number; steps?: number; error: string; 
 /**
  * The template the minutes were written with: `고객 상담`.
  */
@@ -3254,7 +3259,14 @@ not_rechecked?: boolean;
 /**
  * The model that wrote it: `ollama gemma3:12b`.
  */
-written_by: string }
+written_by: string; 
+/**
+ * A draft, read from the whole transcript at once and shown while the
+ * minutes are being written and checked: its entries were looked up
+ * in the transcript, but not put to the checker (#227). Not written
+ * while unset.
+ */
+draft?: boolean }
 export type MinutesSection = { key: string; title: string; kind: SectionKind; entries: Entry[]; 
 /**
  * Entries the user took out, newest last. Kept apart from `entries`

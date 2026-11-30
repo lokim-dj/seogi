@@ -445,9 +445,9 @@ pub(super) fn check_told(
     let batches = claims::batches(&claims_list);
     let schema = claims::schema();
     let unreachable = AtomicBool::new(false);
-    let (answers, _) = in_rounds(
+    let (answers, _) = in_turns(
         &batches,
-        input.provider.at_once(),
+        &|| input.pace.at_once(input.provider),
         &|_, batch: &Vec<usize>| {
             if unreachable.load(Ordering::Acquire) {
                 return None;
@@ -467,7 +467,7 @@ pub(super) fn check_told(
                 }
             }
         },
-        &|_| !cancelled.load(Ordering::Acquire),
+        &|_, _| !cancelled.load(Ordering::Acquire),
     );
     let mut judged: BTreeMap<usize, Judgement> = BTreeMap::new();
     for answer in answers.into_iter().flatten() {

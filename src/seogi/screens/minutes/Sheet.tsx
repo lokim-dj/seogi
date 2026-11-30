@@ -25,6 +25,7 @@ import {
   noMinutesWord,
   whatAgain,
   rewriteState,
+  draftState,
 } from "../../lib/again";
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
@@ -248,6 +249,7 @@ export function Sheet({
       ) : (
         <>
           <RewriteLine meeting={meeting} onChanged={refreshDetail} />
+          <DraftLine meeting={meeting} onChanged={refreshDetail} />
           <OtherEdits meeting={meeting} onChanged={refreshDetail} />
           {taskCount > 0 ||
           actionSections.some((s) => (s.removed ?? []).length > 0) ? (
@@ -630,6 +632,68 @@ function NoMinutes({
         <p role="status" className="mt-2 mb-0 text-[14px] text-dim">
           {note}
         </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Says that the minutes shown are a draft, and where checking them
+ *  against the transcript stands (#227): the step it is on while it moves,
+ *  red with the key to try again once it was given up on. */
+function DraftLine({
+  meeting,
+  onChanged,
+}: {
+  meeting: Meeting;
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useTranslation(NS);
+  const summary = useSeogi((s) => s.meetings.find((m) => m.id === meeting.id));
+  const [note, setNote] = useState("");
+  const state = draftState(meeting);
+  if (!state) return null;
+  const why = meeting.error
+    ? t(`trouble.${meeting.error}`, { defaultValue: "" })
+    : "";
+  const failed = state === "failed";
+  const stage = summary?.stage ?? "";
+  const steps = summary?.steps ?? 0;
+  const where =
+    state === "checking" && stage && steps > 0
+      ? t("home.stageSteps", {
+          stage: t(`home.stage.${stage}`, {
+            defaultValue: t("home.stage.writing_minutes"),
+          }),
+          step: summary?.step ?? 0,
+          steps,
+        })
+      : "";
+  const again = async () => {
+    const result = await commands.seogiRetry(meeting.id, true);
+    setNote(
+      result.status === "error" ? t("failed", { reason: result.error }) : "",
+    );
+    await onChanged();
+  };
+  return (
+    <div className="mt-8" role="status">
+      <p
+        className={`m-0 max-w-[60ch] text-[14px] leading-[1.7] ${failed ? "rt" : "t2"}`}
+      >
+        {t(`minutes.draftState.${state}`, { why }).replace(/ {2,}/g, " ")}
+        {where ? <span className="t3">{` ${where}`}</span> : null}
+      </p>
+      {failed ? (
+        <div className="flex flex-wrap items-center gap-2.5 mt-2.5">
+          <button
+            type="button"
+            className="key key-small"
+            onClick={() => void again()}
+          >
+            {t("minutes.rewrite")}
+          </button>
+          {note ? <span className="text-[13px] rt">{note}</span> : null}
+        </div>
       ) : null}
     </div>
   );

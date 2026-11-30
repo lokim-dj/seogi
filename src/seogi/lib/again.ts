@@ -91,3 +91,17 @@ export function rewriteState(
     return (meeting.retry_at_ms ?? 0) > 0 ? "retrying" : "failed";
   return "waiting";
 }
+
+/** Where a draft of the minutes stands (#227): being checked against the
+ *  transcript, waiting its turn, failed and to be tried again later, or
+ *  failed and given up on. "" when the minutes are not a draft. */
+export function draftState(
+  meeting: Pick<Meeting, "status" | "error" | "retry_at_ms" | "minutes">,
+): "" | "checking" | "waiting" | "retrying" | "failed" {
+  if (!meeting.minutes?.[0]?.draft) return "";
+  if (meeting.status === "working") return "checking";
+  if (meeting.status === "failed") return "failed";
+  if (meeting.error)
+    return (meeting.retry_at_ms ?? 0) > 0 ? "retrying" : "failed";
+  return "waiting";
+}

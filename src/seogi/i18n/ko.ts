@@ -360,8 +360,13 @@ const ko = {
       diarizing: "말한 사람 나누는 중",
       transcribing: "받아쓰는 중",
       writing_minutes: "회의록 쓰는 중",
+      writing_draft: "초안 쓰는 중",
+      reading_minutes: "내용 뽑는 중",
+      checking_minutes: "근거 확인",
+      finishing_minutes: "마무리하는 중",
     },
     stagePercent: "{{stage}} {{percent}}%",
+    stageSteps: "{{stage}} {{step}}/{{steps}}",
     paneLabel: "고른 회의의 할 일",
     pickOne: "왼쪽에서 회의를 고르면 할 일이 여기에 나옵니다.",
     when: "일시",
@@ -540,6 +545,15 @@ const ko = {
       retrying:
         "새 회의록을 아직 쓰지 못해 잠시 뒤 다시 씁니다. {{why}} 아래는 예전 회의록입니다.",
       failed: "새 회의록을 쓰지 못했습니다. {{why}} 아래는 예전 회의록입니다.",
+    },
+    draftState: {
+      checking:
+        "초안입니다. 받아쓴 글과 한 줄씩 맞춰 보는 중이고, 끝나면 이 자리의 회의록이 바뀝니다. 체크하거나 고친 할 일은 그대로 남습니다.",
+      waiting:
+        "초안입니다. 받아쓴 글과 맞춰 보려고 차례를 기다립니다. 체크하거나 고친 할 일은 그대로 남습니다.",
+      retrying:
+        "초안입니다. 받아쓴 글과 맞춰 보지 못해 잠시 뒤 다시 합니다. {{why}}",
+      failed: "초안입니다. 받아쓴 글과 맞춰 보지 못했습니다. {{why}}",
     },
     notReady: "회의록이 아직 없습니다.",
     triedOften: "여러 번 해 봤습니다.",

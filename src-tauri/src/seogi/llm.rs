@@ -21,6 +21,28 @@ use super::platform::{find_program, hide_console};
 /// How long one request may take before it is given up on.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+/// What the error says when a request was stopped by [`within`] for taking
+/// far longer than the others: the caller sends it again.
+pub const CUT_SLOW: &str = "took far longer than usual and was stopped";
+
+thread_local! {
+    /// The time limit [`within`] set for the requests made on this thread.
+    static CALL_LIMIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `ask` with the requests it makes on this thread stopped after
+/// `limit` instead of [`REQUEST_TIMEOUT`] (#227). Only a command-line tool
+/// is stopped this way: its process is ended, so the stopped request stops
+/// using the plan. A request over HTTP runs to its own end, because a key's
+/// request is paid for however it ends and a model on this computer is not
+/// faster when asked again.
+pub fn within<T>(limit: Option<Duration>, ask: impl FnOnce() -> T) -> T {
+    let before = CALL_LIMIT.with(|cell| cell.replace(limit));
+    let answer = ask();
+    CALL_LIMIT.with(|cell| cell.set(before));
+    answer
+}
+
 /// Where the summary model runs. The default is local and free.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1281,6 +1303,11 @@ fn run_tool(mut command: Command, input: &str, name: &str) -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     hide_console(&mut command);
+    // Its own process group, so a request stopped for being slow ends with
+    // whatever the tool started (an npm install's `codex` is a wrapper that
+    // starts the real one).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command
         .spawn()
         .with_context(|| format!("could not start {name}"))?;
@@ -1304,14 +1331,22 @@ fn run_tool(mut command: Command, input: &str, name: &str) -> Result<String> {
     let err = read(Box::new(stderr));
 
     let started = Instant::now();
+    let limit = CALL_LIMIT
+        .with(std::cell::Cell::get)
+        .filter(|limit| *limit < REQUEST_TIMEOUT);
     let status = loop {
         match child
             .try_wait()
             .with_context(|| format!("could not wait for {name}"))?
         {
             Some(status) => break status,
+            None if limit.is_some_and(|limit| started.elapsed() > limit) => {
+                end_tree(&mut child);
+                let _ = child.wait();
+                bail!("{name} {CUT_SLOW} after {}s", started.elapsed().as_secs());
+            }
             None if started.elapsed() > REQUEST_TIMEOUT => {
-                let _ = child.kill();
+                end_tree(&mut child);
                 let _ = child.wait();
                 bail!(
                     "{name} did not answer within {} minutes",
@@ -1334,6 +1369,30 @@ fn run_tool(mut command: Command, input: &str, name: &str) -> Result<String> {
         bail!("{name} failed: {reason}");
     }
     Ok(stdout)
+}
+
+/// Ends a tool and every process it started, then waits for it.
+fn end_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The tool leads its own process group (see `run_tool`).
+        if let Ok(group) = i32::try_from(child.id()) {
+            // SAFETY: killpg only sends a signal to the group that `child`
+            // leads; it touches no memory.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut taskkill = Command::new("taskkill");
+        taskkill.args(["/T", "/F", "/PID", &child.id().to_string()]);
+        hide_console(&mut taskkill);
+        let _ = taskkill.output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Where Claude Code's command-line tool is, if it is installed.
@@ -1726,6 +1785,67 @@ fn listed_models(listed: Option<Value>) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #227: a tool that takes far longer than the limit set for it is
+    /// ended there, not left to run for the full quarter hour, and says so
+    /// in a way the caller knows to send it again.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_running_past_its_limit_is_stopped() {
+        let started = Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("30");
+        let error = within(Some(Duration::from_millis(300)), || {
+            run_tool(slow, "", "Codex")
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_SLOW), "{error:#}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // A tool that is a wrapper around another: the one it started is
+        // ended too.
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("pid");
+        let mut wrapper = Command::new("sh");
+        wrapper.arg("-c").arg(format!(
+            "sleep 30 & echo $! > '{}'; wait",
+            pid_file.display()
+        ));
+        let error = within(Some(Duration::from_millis(500)), || {
+            run_tool(wrapper, "", "Codex")
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains(CUT_SLOW), "{error:#}");
+        let inner: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        // Gone, or a zombie waiting to be reaped: not running.
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &inner.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+        assert!(
+            state.is_empty() || state.starts_with('Z'),
+            "the process the wrapper started is still running ({state})"
+        );
+
+        // Without a limit, or after one, a tool that answers in time is
+        // read as before.
+        let mut quick = Command::new("cat");
+        quick.arg("-");
+        assert_eq!(run_tool(quick, "{}", "Codex").unwrap(), "{}");
+        let mut quick = Command::new("cat");
+        quick.arg("-");
+        let answer = within(Some(Duration::from_secs(20)), || {
+            run_tool(quick, "{\"a\":1}", "Codex")
+        });
+        assert_eq!(answer.unwrap(), "{\"a\":1}");
+        assert_eq!(CALL_LIMIT.with(std::cell::Cell::get), None);
+    }
 
     #[test]
     fn a_question_goes_to_the_chosen_way_then_only_to_this_computer() {

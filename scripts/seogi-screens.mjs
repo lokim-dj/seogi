@@ -19,6 +19,7 @@ const screens = [
   ["home-many", 1280, 800, false],
   ["waiting", 1280, 800, false],
   ["minutes", 1280, 800, true],
+  ["minutes&draft=checking", 1280, 800, true, "minutes-draft"],
   ["recording", 1280, 800, false],
   ["onboarding", 1280, 800, true],
   ["onboarding&step=2", 1280, 800, true, "onboarding-2"],

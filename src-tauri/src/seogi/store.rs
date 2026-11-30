@@ -342,6 +342,12 @@ pub struct MeetingSummary {
     pub status: Status,
     pub stage: String,
     pub percent: u8,
+    /// Requests of the stage done, and of how many, while minutes are
+    /// written (#227); 0 of 0 when the stage does not count.
+    #[serde(default)]
+    pub step: u32,
+    #[serde(default)]
+    pub steps: u32,
     pub error: String,
     /// The template the minutes were written with: `고객 상담`.
     pub kind: String,
@@ -416,10 +422,28 @@ impl Meeting {
         !super::text_in::is_text(Path::new(&self.audio_file))
     }
 
-    /// Whether minutes are to be written: there are none yet, or the user
-    /// asked for new ones.
+    /// Whether minutes are to be written: there are none yet, only a draft
+    /// of them (#227), or the user asked for new ones.
     pub fn wants_minutes(&self) -> bool {
-        self.minutes.is_empty() || self.rewrite_minutes
+        self.minutes.is_empty() || self.rewrite_minutes || self.has_draft()
+    }
+
+    /// Whether the minutes shown are a draft, waiting to be replaced by
+    /// minutes checked line by line (#227).
+    pub fn has_draft(&self) -> bool {
+        self.minutes.first().is_some_and(|minutes| minutes.draft)
+    }
+
+    /// Shows a draft where the minutes go, while they are written. Minutes
+    /// already there are not replaced by a draft: old ones being written
+    /// again, nor an earlier draft the user may have ticked. Returns
+    /// whether it was put in.
+    pub fn show_draft(&mut self, draft: Minutes) -> bool {
+        if !self.minutes.is_empty() {
+            return false;
+        }
+        self.minutes = vec![draft];
+        true
     }
 
     /// Asks for the minutes to be written again. The ones there are stay
@@ -431,10 +455,13 @@ impl Meeting {
 
     /// Puts newly written minutes in place of the old ones, if any. A task
     /// the user ticked off stays ticked when the new minutes have the same
-    /// task ([`Minutes::carry_done`]).
+    /// task ([`Minutes::carry_done`]); what the user did to a draft is kept
+    /// as a whole ([`Minutes::carry_from_draft`]).
     pub fn take_minutes(&mut self, mut minutes: Minutes) {
-        if let Some(old) = self.minutes.first() {
-            minutes.carry_done(old);
+        match self.minutes.first() {
+            Some(old) if old.draft => minutes.carry_from_draft(old),
+            Some(old) => minutes.carry_done(old),
+            None => {}
         }
         self.minutes = vec![minutes];
         self.rewrite_minutes = false;
@@ -451,6 +478,8 @@ impl Meeting {
             status: self.status,
             stage: self.stage.clone(),
             percent: self.percent,
+            step: 0,
+            steps: 0,
             error: self.error.clone(),
             kind: minutes.map_or(String::new(), |m| m.template_name.clone()),
             template_id: minutes
@@ -1031,6 +1060,45 @@ mod tests {
         meeting.title = "주간 회의".to_string();
         meeting.duration_ms = 60_000;
         meeting
+    }
+
+    /// #227: a draft goes where the minutes go while they are written, and
+    /// the meeting still wants its minutes; minutes already written (and
+    /// being written again) are not replaced by a draft.
+    #[test]
+    fn a_draft_shows_until_the_minutes_take_its_place() {
+        let mut meeting = Meeting::new(1_772_000_000_000, Origin::Imported, "a.wav");
+        let mut draft = minutes_with_tasks("초안", &[("도면 보내기", "", true)]);
+        draft.draft = true;
+        assert!(meeting.wants_minutes());
+        assert!(meeting.show_draft(draft.clone()));
+        assert!(meeting.has_draft());
+        assert!(meeting.wants_minutes());
+        let json = serde_json::to_string(&meeting).unwrap();
+        assert!(json.contains("\"draft\":true"));
+
+        // The minutes take its place, with its tick.
+        meeting.take_minutes(minutes_with_tasks("최종", &[("도면 보내기", "", false)]));
+        assert!(!meeting.has_draft());
+        assert!(!meeting.wants_minutes());
+        assert!(meeting.minutes[0].sections[0].entries[0].done);
+        assert!(!serde_json::to_string(&meeting)
+            .unwrap()
+            .contains("\"draft\""));
+
+        // Written again: the old minutes stay until the new ones are done.
+        meeting.ask_for_new_minutes();
+        assert!(!meeting.show_draft(draft.clone()));
+        assert_eq!(meeting.minutes[0].summary, "최종");
+
+        // Nor does a second draft replace the first, which may be ticked.
+        let mut fresh = Meeting::new(1_772_000_000_000, Origin::Imported, "b.wav");
+        assert!(fresh.show_draft(draft.clone()));
+        let mut other = draft;
+        other.summary = "두 번째 초안".into();
+        assert!(!fresh.show_draft(other));
+        assert_eq!(fresh.minutes[0].summary, "초안");
+        assert_eq!(meeting.minutes[0].summary, "최종");
     }
 
     #[test]

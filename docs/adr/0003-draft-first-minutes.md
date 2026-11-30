@@ -1,0 +1,7 @@
+# A draft first, the checked minutes after
+
+Decided by: agent (#227: a 2 h 50 min meeting took over 50 minutes with codex; can be checked again with `eval/long_minutes.py`) · 2026-11-30
+
+When a meeting has no minutes yet and is long enough to take a while (three windows or more), the whole transcript is read in one or a few large requests (40,000 characters each for a model elsewhere, 12,000 for one on this computer) and shown at once as a draft, marked as one on the screen and in `회의록.md`. The minutes made window by window, with every quote looked up, put to the checker and reconciled, are written behind it and take its place; what the user ticked, changed, took out or added on the draft is kept (`Minutes::carry_from_draft`), and names given to speakers meanwhile stay. Principle 1 holds for the minutes, not the draft: the draft's items are still looked up in the transcript by machine (an item whose quote is not there is left out), but they are not put to the checker. Minutes being written again keep the old ones until the new ones are done, as before (#157); no draft replaces them.
+
+Turned down: making the checked minutes from the one large request (fast, but a model that reads three hours at once drops and merges things, and the checks are what make the minutes trusted); writing the draft beside the windows at the same time (one more request at once is what made a signed-in tool slow); leaving the draft out for a model on this computer (the same flow everywhere, at the cost of a few more minutes on such a model).
