@@ -224,7 +224,8 @@ const NOT_SETTLED =
 type Heading = { key: string; title: string; kind?: string };
 const isOpen = (section: Heading) =>
   section.key === "open" || NOT_SETTLED.test(section.title);
-const isDecisions = (section: Heading) =>
+/** A part of the minutes that lists what was settled (not what is still open). */
+export const isDecisions = (section: Heading) =>
   !isOpen(section) &&
   (section.key === "decisions" ||
     /결정|정한|합의|약속한|확정/.test(section.title));
