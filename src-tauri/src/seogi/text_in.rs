@@ -600,10 +600,10 @@ mod tests {
 
     #[test]
     fn names_the_user_gave_in_clova_note_are_the_speakers() {
-        let text = "김하늘 00:01\n오늘 안건은 두 가지입니다.\n\n박바다 00:15\n네, 알겠습니다.\n";
+        let text = "박서기 00:01\n오늘 안건은 두 가지입니다.\n\n이서기 00:15\n네, 알겠습니다.\n";
         let t = parse(text).unwrap().transcript;
-        assert_eq!(t.speaker_name(1), "김하늘");
-        assert_eq!(t.speaker_name(2), "박바다");
+        assert_eq!(t.speaker_name(1), "박서기");
+        assert_eq!(t.speaker_name(2), "이서기");
         assert_eq!(t.segments[0].start_ms, 1_000);
     }
 
