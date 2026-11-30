@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi.dictation
 
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -31,7 +32,11 @@ import io.github.lokimdj.seogi.R
  * - while the speech becomes text, the mark fades and a light arc turns;
  * - once the user types by hand ([stepBack]), it shrinks and fades so it is
  *   out of the way, until it is touched. The window itself shrinks with it
- *   ([onSmall]): the face is drawn relative to the window.
+ *   ([onSmall]): the face is drawn relative to the window. The window changes
+ *   size in one frame, so the view's scale carries the face across smoothly
+ *   ([KeyResize]): shrinking, the face shrinks in the full window first and
+ *   the window follows; growing, the window grows first and the face, kept at
+ *   its old size in that same frame, springs up from there.
  *
  * The face is drawn at [KeyFace.FACE] of the window, just leaving the spring
  * room to grow without being cut off. Only the face takes touches: the
@@ -78,9 +83,23 @@ class BubbleView(
         }
     }
 
-    /** True while the user types by hand: the key is small and faint. */
+    /** True while the user types by hand: the key is (or is becoming) small and faint. */
     private var steppedBack = false
     private var pressed = false
+
+    /** Whether the window was last asked ([onSmall]) to be the small one. */
+    private var windowSmall = false
+
+    /**
+     * The window was just asked to change size: its next size keeps the face
+     * as drawn ([onSizeChanged]). Left over when the ask came to nothing (small,
+     * then full again before a frame), a later size change (the Fold opening)
+     * just springs from the old face too.
+     */
+    private var resizing = false
+
+    /** Counts [settle]s, so the end of a shrink that was overtaken does not shrink the window. */
+    private var settled = 0
 
     var mode: BubbleGesture.Mode = BubbleGesture.Mode.IDLE
         set(v) {
@@ -135,9 +154,7 @@ class BubbleView(
     fun press() {
         pressed = true
         small(false)
-        animate().cancel()
-        animate().scaleX(PRESSED).scaleY(PRESSED).alpha(1f)
-            .setDuration(90).setInterpolator(DecelerateInterpolator()).start()
+        settle()
     }
 
     /** The finger is gone: the key springs back to its size. */
@@ -149,10 +166,16 @@ class BubbleView(
     /** Step out of the way ([on]) or come back; [animate] false puts it there at once (a key just shown). */
     fun stepBack(on: Boolean, animate: Boolean = true) {
         if (pressed || mode != BubbleGesture.Mode.IDLE || steppedBack == on) return
-        small(on)
         if (animate) {
+            small(on)
             settle()
         } else {
+            steppedBack = on
+            settled++
+            animate().cancel()
+            window(on, keepFace = false)
+            scaleX = 1f
+            scaleY = 1f
             alpha = if (on) BACK_ALPHA else 1f
         }
     }
@@ -160,27 +183,73 @@ class BubbleView(
     /**
      * The smaller size comes from the window (the face is drawn relative to
      * it), not from scaling, so a touch beside the small face is not taken.
+     * Growing, the window grows now; shrinking, it waits for the face
+     * ([settle]), so the full face is never cut by a small window.
      */
     private fun small(on: Boolean) {
         if (steppedBack == on) return
         steppedBack = on
-        onSmall(on)
+        if (!on) window(false)
     }
 
+    /** Asks for the small or full window; with [keepFace] its next size draws the face as it was. */
+    private fun window(small: Boolean, keepFace: Boolean = true) {
+        if (windowSmall == small) return
+        windowSmall = small
+        resizing = keepFace
+        onSmall(small)
+    }
+
+    /**
+     * Animates to where the key belongs now, from wherever it is (an
+     * animation it overtakes ends here): under the finger, small and faint,
+     * or full. With the phone's animations off, it is there at once.
+     */
     private fun settle() {
-        if (pressed) return
+        val run = ++settled
         animate().cancel()
-        if (steppedBack) {
-            animate().scaleX(1f).scaleY(1f).alpha(BACK_ALPHA)
-                .setDuration(180).setInterpolator(DecelerateInterpolator()).start()
-        } else {
-            animate().scaleX(1f).scaleY(1f).alpha(1f)
-                .setDuration(380).setInterpolator(OvershootInterpolator(3.2f)).start()
+        val now = !ValueAnimator.areAnimatorsEnabled()
+        when {
+            pressed -> go(KeyResize.PRESSED, 1f, PRESS_MS, DecelerateInterpolator(), now)
+            steppedBack && !windowSmall -> {
+                // The face shrinks in the full window, then the window shrinks to it.
+                val to = KeyResize.shrinkTo(width)
+                go(to, BACK_ALPHA, KeyResize.SHRINK_MS, DecelerateInterpolator(), now) {
+                    if (run == settled) window(true)
+                }
+            }
+            steppedBack -> go(1f, BACK_ALPHA, KeyResize.SHRINK_MS, DecelerateInterpolator(), now)
+            else -> go(1f, 1f, KeyResize.GROW_MS, OvershootInterpolator(KeyResize.springFrom(scaleX)), now)
         }
+    }
+
+    private fun go(scale: Float, fade: Float, ms: Long, ease: TimeInterpolator, now: Boolean, then: (() -> Unit)? = null) {
+        if (now) {
+            scaleX = scale
+            scaleY = scale
+            alpha = fade
+            then?.invoke()
+            return
+        }
+        val a = animate().scaleX(scale).scaleY(scale).alpha(fade).setDuration(ms).setInterpolator(ease)
+        if (then != null) a.withEndAction(then)
+        a.start()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if (resizing && w != oldw) {
+            resizing = false
+            // This layout runs before this frame is drawn: the face is drawn
+            // at its old size in the new window, then settles from there.
+            if (oldw > 0 && ValueAnimator.areAnimatorsEnabled()) {
+                animate().cancel()
+                val s = KeyResize.keep(oldw, scaleX, w)
+                scaleX = s
+                scaleY = s
+            }
+            settle()
+        }
         val c = w / 2f
         tail.shader = SweepGradient(c, c, intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, RED), floatArrayOf(0f, 0.35f, 1f))
         touchFace()
@@ -233,7 +302,9 @@ class BubbleView(
 
     override fun onDetachedFromWindow() {
         spinner.cancel()
+        settled++
         animate().cancel()
+        resizing = false
         super.onDetachedFromWindow()
     }
 
@@ -252,7 +323,7 @@ class BubbleView(
          * fills about half of it (the canvas edges fall outside, and are empty).
          */
         const val MARK_SCALE = 1.2f
-        const val PRESSED = 0.86f
+        const val PRESS_MS = 90L
         const val BACK_ALPHA = 0.45f
         const val LISTEN_TURN_MS = 2400L
         const val WORK_TURN_MS = 900L
