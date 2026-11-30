@@ -389,7 +389,7 @@ class DictationService : Service() {
      */
     private fun fit(small: Boolean) {
         val p = params ?: return
-        val n = if (small) (fullSize() * KeyFace.BACK).toInt() else fullSize()
+        val n = if (small) KeyResize.backSize(fullSize()) else fullSize()
         if (p.width == n) return
         p.width = n
         p.height = n

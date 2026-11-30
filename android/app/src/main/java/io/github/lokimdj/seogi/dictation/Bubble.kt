@@ -87,6 +87,88 @@ object KeyFace {
 }
 
 /**
+ * The numbers behind the key growing and shrinking smoothly (#223). The small
+ * key is a smaller window (so a touch beside it reaches what is below), and a
+ * window changes size in one frame; the face is drawn relative to the window,
+ * so the view's scale carries the face from one size to the other:
+ * - shrinking, the face is scaled down first, in the full window, to the small
+ *   window's size ([shrinkTo]); then the window shrinks and the scale, now 1,
+ *   draws the same face ([keep]);
+ * - growing, the window grows first and, in the same frame, the scale keeps
+ *   the face as small as it was ([keep]); then it springs to 1 ([springFrom]).
+ */
+object KeyResize {
+    /** Shrinking: short and calm. */
+    const val SHRINK_MS = 200L
+
+    /** Growing (and every spring back to full size): the key's own spring. */
+    const val GROW_MS = 380L
+
+    /** The scale of a key under the finger. */
+    const val PRESSED = 0.86f
+
+    /** The spring the key comes back with after a press (OvershootInterpolator's tension). */
+    const val SPRING = 3.2f
+
+    /**
+     * The small window for a [full]-pixel one: [KeyFace.BACK] of it, made a
+     * pixel larger where need be so the two differ by an even number of
+     * pixels and the centre stays on the same pixel.
+     */
+    fun backSize(full: Int): Int {
+        val n = (full * KeyFace.BACK).toInt()
+        return if ((full - n) % 2 == 0) n else n + 1
+    }
+
+    /** The scale that draws a [full]-pixel window's face as large as the small window's. */
+    fun shrinkTo(full: Int): Float = if (full <= 0) 1f else backSize(full).toFloat() / full
+
+    /**
+     * The scale that keeps the face as it was drawn, [oldScale] in an
+     * [oldPx]-pixel window, now that the window is [newPx] pixels.
+     */
+    fun keep(oldPx: Int, oldScale: Float, newPx: Int): Float =
+        if (oldPx <= 0 || newPx <= 0) oldScale else oldPx * oldScale / newPx
+
+    /**
+     * How far past the end OvershootInterpolator([tension]) goes, as a share
+     * of the way: its value is (t-1)²((T+1)(t-1)+T)+1, which peaks at
+     * t-1 = -2T/(3(T+1)), at 4T³/(27(T+1)²) past 1.
+     */
+    fun overshoot(tension: Float): Float {
+        if (tension <= 0f) return 0f
+        val t = tension.toDouble()
+        return (4 * t * t * t / (27 * (t + 1) * (t + 1))).toFloat()
+    }
+
+    /** The scale a spring from [from] to 1 with [tension] reaches at its peak. */
+    fun peak(from: Float, tension: Float): Float = 1f + (1f - from) * overshoot(tension)
+
+    /**
+     * The tension for a spring from [from] to 1 that peaks where the key's own
+     * spring back from [PRESSED] does: the same little bounce, never larger,
+     * so a long way (from the small key) does not overshoot out of the window.
+     * Never more than [SPRING]; a key already at (or past) full size just settles.
+     */
+    fun springFrom(from: Float): Float {
+        val room = peak(PRESSED, SPRING) - 1f
+        val way = 1f - from
+        if (way <= 0f) return 0f
+        val wanted = room / way
+        // (A hair of room for rounding: the key's own way, from PRESSED, keeps its own spring.)
+        if (overshoot(SPRING) <= wanted * 1.0001f) return SPRING
+        // overshoot() grows with the tension: halve the bracket until it fits.
+        var lo = 0f
+        var hi = SPRING
+        repeat(40) {
+            val mid = (lo + hi) / 2
+            if (overshoot(mid) > wanted) hi = mid else lo = mid
+        }
+        return lo
+    }
+}
+
+/**
  * What a touch on the floating key means. Speaking starts the moment the key
  * is touched (no words lost while deciding); then
  * - let go after holding at least [holdMs]: stop and write (hold to talk);
