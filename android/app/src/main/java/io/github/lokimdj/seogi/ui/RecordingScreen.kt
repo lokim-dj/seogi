@@ -154,6 +154,8 @@ fun RecordingScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
+        // Read here: inside the Columns below, the box's maxHeight is out of reach.
+        val screenHeight = maxHeight
         if (isWide()) {
             // Sideways or unfolded: time on the left, marks and keys on the right,
             // so the keys never fall off the screen.
@@ -176,7 +178,7 @@ fun RecordingScreen(
                 BackBar(null, onBack, action = stringResource(R.string.discard)) { askDiscard = true }
                 // On a small phone (a long name, large text) the head scrolls, like the
                 // wide one, so the mark and stop keys never fall off the screen.
-                Column(Modifier.heightIn(max = (maxHeight - KeysRoom).coerceAtLeast(120.dp)).verticalScroll(rememberScrollState())) {
+                Column(Modifier.heightIn(max = (screenHeight - KeysRoom).coerceAtLeast(120.dp)).verticalScroll(rememberScrollState())) {
                     head()
                 }
                 Spacer(Modifier.height(30.dp))
