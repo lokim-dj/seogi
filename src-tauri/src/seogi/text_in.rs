@@ -135,7 +135,7 @@ struct Block {
 }
 
 /// A line that starts a block: a speaker's label and a time (`참석자 1 01:23`,
-/// `김민수 1:02:03`), or a time alone when the other app did not tell the
+/// `박서기 1:02:03`), or a time alone when the other app did not tell the
 /// speakers apart.
 fn block_start(line: &str) -> Option<(String, u64)> {
     static START: LazyLock<Regex> = LazyLock::new(|| {
@@ -151,9 +151,30 @@ fn block_start(line: &str) -> Option<(String, u64)> {
     Some((name.to_string(), ms))
 }
 
+/// The address Clova Note writes on a line of its own under its export.
+const CLOVA_SIGNATURE: &str = "clovanote.naver.com";
+
+/// `lines` without the address Clova Note signs its export with: when the
+/// last line that is not blank is that address alone, it and the blank lines
+/// around it are not talk.
+fn without_signature<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
+    let Some(last) = lines.iter().rposition(|line| !line.is_empty()) else {
+        return lines;
+    };
+    if !lines[last].eq_ignore_ascii_case(CLOVA_SIGNATURE) {
+        return lines;
+    }
+    let end = lines[..last]
+        .iter()
+        .rposition(|line| !line.is_empty())
+        .map_or(0, |kept| kept + 1);
+    &lines[..end]
+}
+
 /// The timed shape, when `lines` are in it: a short header, then at least
 /// two blocks, each after a blank line, whose times run forward.
 fn timed(lines: &[&str]) -> Option<TextIn> {
+    let lines = without_signature(lines);
     let mut header: Vec<&str> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut after_blank = true;
@@ -529,6 +550,26 @@ mod tests {
         assert_eq!(read.started_at_ms, start);
     }
 
+    #[test]
+    fn clova_note_s_address_under_the_export_is_not_talk() {
+        let text = format!("{CLOVA}\nclovanote.naver.com\n\n");
+        let t = parse(&text).unwrap().transcript;
+        assert_eq!(t.segments.len(), 3);
+        assert_eq!(t.segments[2].text, "좋습니다. 그럼 마치겠습니다.");
+        // Glued under the last words, with no blank line, it goes too.
+        let glued = "참석자 1 00:00\n시작합니다.\n\n참석자 2 00:05\n네.\nclovanote.naver.com";
+        let t = parse(glued).unwrap().transcript;
+        assert_eq!(t.segments[1].text, "네.");
+    }
+
+    #[test]
+    fn the_address_said_inside_talk_stays() {
+        let text = "참석자 1 00:00\nclovanote.naver.com 에서 받았어요.\n\n참석자 2 00:05\n네.\n";
+        let t = parse(text).unwrap().transcript;
+        assert_eq!(t.segments[0].text, "clovanote.naver.com 에서 받았어요.");
+        assert_eq!(t.segments[1].text, "네.");
+    }
+
     use chrono::TimeZone;
 
     #[test]
@@ -889,6 +930,18 @@ mod end_to_end {
             .flat_map(|section| section.entries.iter())
             .find(|entry| entry.text.contains("신발장 도면"))
             .expect("the task the lines ask for")
+    }
+
+    #[test]
+    fn the_practice_export_s_address_is_not_the_last_speaker_s_words() {
+        let t = parse(CLOVA).unwrap().transcript;
+        let last = t.segments.last().unwrap();
+        assert!(!last.text.contains("clovanote"), "{}", last.text);
+        assert!(
+            last.text.ends_with("화요일까지 드리겠습니다."),
+            "{}",
+            last.text
+        );
     }
 
     #[test]
