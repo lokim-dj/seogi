@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.ComputerSeen
+import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.UploadState
@@ -46,6 +48,8 @@ fun UploadsScreen(
     onRefresh: () -> Unit = {},
     reading: Boolean = false,
     onPull: () -> Unit = {},
+    computer: ComputerState = ComputerState.Unknown,
+    onGetComputer: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
@@ -77,6 +81,11 @@ fun UploadsScreen(
                                 stringResource(R.string.upload_not_logged_in), size = 12.5.sp, color = pal.rt,
                                 modifier = Modifier.clickable(onClick = onLogin),
                             )
+                        }
+                        // The minutes come from the computer (#232): where it stands, while
+                        // a recording waits for it or none was ever connected.
+                        if (account != null && (computer == ComputerState.None || entries.any { ComputerSeen.waitsForComputer(it) })) {
+                            ComputerLine(computer, now, onGetComputer, Modifier.padding(top = 10.dp))
                         }
                         if (listProblem != null) {
                             T(

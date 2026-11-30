@@ -1045,7 +1045,9 @@ const drive: DriveStatus = {
   trouble: "",
 };
 let backlogLeft = 7;
-let atLogin = true;
+// `?atLogin=off`: Seogi does not open at login (the phone row offers it, #232).
+let atLogin =
+  new URLSearchParams(window.location.search).get("atLogin") !== "off";
 const trashedRows: MeetingSummary[] = [];
 
 mockIPC(
@@ -1819,6 +1821,9 @@ async function show() {
       state.go({ name: "settings", part: "dictation" });
     if (screen === "settings-polish")
       state.go({ name: "settings", part: "recording" });
+    // The phone and Drive (with `&atLogin=off`, the line offering to open at login).
+    if (screen === "settings-keep")
+      state.go({ name: "settings", part: "keep" });
     if (screen === "settings-vocabulary") {
       state.go({ name: "settings", part: "recording" });
       // Press the vocabulary's "열기" once the settings are on the screen.

@@ -1,9 +1,19 @@
 package io.github.lokimdj.seogi.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.Ago
+import io.github.lokimdj.seogi.data.ComputerSeen
+import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.DriveMeeting
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
@@ -39,7 +49,10 @@ fun lineText(r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, d
         UploadState.UPLOADING -> LineText(
             stringResource(R.string.st_uploading, (r.progress * 100).toInt()), p.t1, false, base, r.progress,
         )
-        UploadState.UPLOADED -> LineText(stringResource(R.string.st_uploaded), p.t3, true, base, null)
+        // In Drive, and nothing more happens here: the computer's Seogi writes the minutes (#232).
+        UploadState.UPLOADED -> LineText(
+            stringResource(R.string.st_waiting_computer), p.t3, true, "$base · ${stringResource(R.string.sub_waiting_computer)}", null,
+        )
         UploadState.WAITING -> {
             val behind = all.any { it.upload == UploadState.UPLOADING && it.id != r.id }
             val state = stringResource(if (wifiOnly) R.string.st_waiting_wifi else R.string.st_waiting)
@@ -80,3 +93,39 @@ fun meetingLineText(m: DriveMeeting, now: Long): LineText {
 @Composable
 fun entryLineText(e: ListEntry, recordings: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean): LineText =
     e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed)
+
+/** `방금`, `20분 전`, `3시간 전`, `2일 전`. */
+@Composable
+fun agoText(seenMs: Long, now: Long): String {
+    val a = ComputerSeen.ago(seenMs, now)
+    return when (a.scale) {
+        Ago.Scale.JUST_NOW -> stringResource(R.string.ago_just_now)
+        Ago.Scale.MINUTES -> stringResource(R.string.ago_minutes, a.n.toInt())
+        Ago.Scale.HOURS -> stringResource(R.string.ago_hours, a.n.toInt())
+        Ago.Scale.DAYS -> stringResource(R.string.ago_days, a.n.toInt())
+    }
+}
+
+/**
+ * Under recordings waiting for their minutes (#232): when the computer's
+ * Seogi last looked at the shared folder, or, when none ever did, that none
+ * is connected yet and where to get it. Nothing for a computer from before
+ * #232, which does not say when it looked.
+ */
+@Composable
+fun ComputerLine(state: ComputerState, now: Long, onGetComputer: () -> Unit, modifier: Modifier = Modifier) {
+    when (state) {
+        is ComputerState.Seen -> T(
+            stringResource(R.string.computer_seen, agoText(state.atMs, now)), size = 12.5.sp, color = pal.t3, quiet = true,
+            modifier = modifier,
+        )
+        ComputerState.None -> Column(modifier) {
+            T(stringResource(R.string.computer_none), size = 12.5.sp, color = pal.rt)
+            T(
+                "${stringResource(R.string.set_computer_app)} ↗", size = 12.5.sp, color = pal.t2,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onGetComputer).padding(top = 4.dp, bottom = 4.dp, end = 16.dp),
+            )
+        }
+        ComputerState.Unknown -> Unit
+    }
+}

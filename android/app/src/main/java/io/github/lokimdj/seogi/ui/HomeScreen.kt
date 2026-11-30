@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.ComputerSeen
+import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.UploadState
@@ -53,6 +55,8 @@ fun HomeScreen(
     entries: List<ListEntry>,
     wifiOnly: Boolean,
     signedIn: Boolean,
+    computer: ComputerState = ComputerState.Unknown,
+    onGetComputer: () -> Unit = {},
     onRecord: () -> Unit,
     onSettings: () -> Unit,
     onUploads: () -> Unit,
@@ -132,7 +136,8 @@ fun HomeScreen(
                 )
                 Hairline()
             }
-            entries.take(3).forEach { e ->
+            val shown = entries.take(3)
+            shown.forEach { e ->
                 val l = entryLineText(e, recordings, wifiOnly, now, detailed = false)
                 val r = e.recording
                 ListLine(
@@ -150,6 +155,10 @@ fun HomeScreen(
                     longClickLabel = stringResource(R.string.delete_confirm),
                 )
                 Hairline()
+            }
+            // The minutes come from the computer: say where it stands while a line waits for it (#232).
+            if (shown.any { ComputerSeen.waitsForComputer(it) }) {
+                ComputerLine(computer, now, onGetComputer, Modifier.padding(top = 10.dp))
             }
             Spacer(Modifier.height(10.dp))
         }

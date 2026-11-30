@@ -44,6 +44,18 @@ class DriveApiTest {
         assertTrue(decoded(http.sent[0].second).contains("orderBy=createdTime"))
     }
 
+    /** #232: when the computer last looked is read off the shared folder itself, nothing else. */
+    @Test fun readsWhenTheComputerLastLookedOffTheFolder() {
+        val http = Fake(
+            HttpResponse(200, emptyMap(), """{"appProperties":{"seogi":"recordings-root","seogi_computer_seen":"1795741200000"}}"""),
+            HttpResponse(200, emptyMap(), """{}"""),
+        )
+        assertEquals(1795741200000L, DriveApi(http).computerSeen("t", "ROOT"))
+        assertEquals(null, DriveApi(http).computerSeen("t", "ROOT"))
+        assertEquals("GET", http.sent[0].first)
+        assertTrue(http.sent[0].second, http.sent[0].second.contains("/files/ROOT?fields=appProperties"))
+    }
+
     /** A move changes the file's folder in one call: the same file, no copy, nothing trashed. */
     @Test fun aMoveChangesTheFolderOfTheSameFile() {
         val http = Fake(HttpResponse(200, emptyMap(), """{"id":"A1"}"""))

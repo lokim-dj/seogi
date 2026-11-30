@@ -33,6 +33,24 @@ Both devices follow this rule, and neither trusts a folder it saved (issue
 - When the computer finds more than one marked folder, it writes one line in
   its log, once a run. It shows no dialog.
 
+## When a computer last looked
+
+Each time a computer's Seogi has looked at the folder (every five minutes
+while it runs and Google is connected), it writes when on the folder
+itself, at most once every 15 minutes: the `appProperties` entry
+`seogi_computer_seen`, the time in milliseconds since 1970 as decimal
+digits (`"1795741200000"`). Nothing else is written for it: no file, and
+the folder's marker, name and contents stay as they are. With more than one
+computer, the latest look stands.
+
+The phone reads it from the shared folder each time it looks at the
+meetings, and keeps the last value it read. A recording uploaded but without
+minutes yet says "컴퓨터 서기를 기다리는 중", and the phone says when a
+computer last looked, or, with no `seogi_computer_seen` and no meeting from a
+computer in the folder, that no computer's Seogi is connected yet, with
+where to get it (issue #232). A computer from before this has no entry; its
+meetings still tell the phone that one is connected.
+
 ## What is in it
 
 ```

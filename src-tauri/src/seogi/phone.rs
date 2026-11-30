@@ -7,7 +7,8 @@
 //! folder, and the downloaded audio has the SHA-256 the JSON (or, for a
 //! JSON that has none, Drive) gives. Audio without a JSON, or a JSON
 //! without its audio, waits for the next look. Nothing in Drive is changed
-//! or deleted here; once the meeting's minutes are ready the recording and
+//! or deleted here, except one property of the shared folder that says when
+//! this computer last looked (for the phone, issue #232); once the meeting's minutes are ready the recording and
 //! its JSON move into the meeting's own Drive folder ([`super::upload`]).
 //! What was brought in is noted in the ledger by the Drive file and its
 //! SHA-256, so nothing comes in twice.
@@ -35,6 +36,16 @@ const SIDECAR_LIMIT: usize = 256 * 1024;
 /// before it is tried again.
 const HOLD_FOR: Duration = Duration::from_secs(60 * 60);
 const INCOMING: &str = "phone-incoming";
+/// How often a look notes on the shared folder that this computer looked
+/// ([`google::SEEN_KEY`]): enough for the phone to say "N분 전", without a
+/// write at every look.
+const MARK_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// Whether a look now should note itself on the folder: the first look of
+/// a run (or of a new connection), then once every [`MARK_EVERY`].
+fn mark_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= MARK_EVERY)
+}
 
 /// The JSON the phone uploads beside each recording.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -312,6 +323,8 @@ pub struct Phone {
     status: Mutex<PhoneStatus>,
     pulling: AtomicBool,
     wake: (Mutex<bool>, Condvar),
+    /// When a look last noted itself on the folder.
+    marked: Mutex<Option<Instant>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -328,6 +341,7 @@ impl Phone {
             status: Mutex::new(PhoneStatus::default()),
             pulling: AtomicBool::new(false),
             wake: (Mutex::new(false), Condvar::new()),
+            marked: Mutex::new(None),
         }
     }
 
@@ -378,6 +392,8 @@ impl Phone {
         let mut status = lock(&self.status);
         status.trouble.clear();
         status.last_look_ms = 0;
+        // Another account next: its folder is noted at the first look.
+        *lock(&self.marked) = None;
         Ok(())
     }
 
@@ -461,6 +477,7 @@ impl Phone {
                 plan.waiting
             );
         }
+        self.mark_seen(drive, &folder);
         let mut look = Look::default();
         for ready in plan.ready {
             if !drive.connected() {
@@ -507,6 +524,19 @@ impl Phone {
         Ok(look)
     }
 
+    /// Notes on the folder that this computer looked, when it is due. A
+    /// failure only goes in the log: it is tried again at the next look.
+    fn mark_seen(&self, drive: &dyn Drive, folder: &str) {
+        let now = Instant::now();
+        if !mark_due(*lock(&self.marked), now) {
+            return;
+        }
+        match drive.mark_seen(folder, chrono::Utc::now().timestamp_millis()) {
+            Ok(()) => *lock(&self.marked) = Some(now),
+            Err(e) => warn!("Could not note on the Drive folder that this computer looked: {e:#}"),
+        }
+    }
+
     /// Reads each JSON once (again only when Drive says it changed). One
     /// that cannot be read counts as not the phone's until it changes.
     fn read_sidecars(
@@ -547,6 +577,9 @@ impl Phone {
     /// Downloads one recording, checks it, and hands it over.
     fn bring_in(&self, drive: &dyn Drive, host: &dyn Host, ready: &Ready) -> Result<String> {
         let arrival = Arrival::of(ready)?;
+        // A long recording's download is not cut off by the computer dozing
+        // off; once in, the queue keeps it awake while it is worked on.
+        let _awake = super::power::KeepAwake::new();
         let dir = self.data_dir.join(INCOMING);
         // Its own folder, so the file keeps its name for the meeting.
         let place = dir.join(&ready.audio.id);
@@ -600,6 +633,8 @@ trait Drive {
     fn list(&self, folder: &str) -> Result<Vec<DriveFile>>;
     fn read_small(&self, id: &str, limit: usize) -> Result<Vec<u8>>;
     fn download(&self, id: &str, to: &Path) -> Result<u64>;
+    /// Notes on the folder that this computer looked at it at `at_ms`.
+    fn mark_seen(&self, folder: &str, at_ms: i64) -> Result<()>;
 }
 
 /// [`Drive`] through the user's Google sign-in.
@@ -624,6 +659,10 @@ impl Drive for Live<'_> {
 
     fn download(&self, id: &str, to: &Path) -> Result<u64> {
         self.0.call(|token| google::download(token, id, to))
+    }
+
+    fn mark_seen(&self, folder: &str, at_ms: i64) -> Result<()> {
+        self.0.call(|token| google::mark_seen(token, folder, at_ms))
     }
 }
 
@@ -842,6 +881,10 @@ mod tests {
         /// The user disconnects while a download runs.
         disconnect_while_downloading: bool,
         gone: AtomicBool,
+        /// The folders noted as looked at.
+        marks: Mutex<Vec<String>>,
+        /// Noting fails.
+        refuse_mark: bool,
     }
 
     impl Drive for FakeDrive {
@@ -870,6 +913,14 @@ mod tests {
                 self.gone.store(true, Ordering::SeqCst);
             }
             Ok(self.content[id].len() as u64)
+        }
+        fn mark_seen(&self, folder: &str, at_ms: i64) -> Result<()> {
+            assert!(at_ms > 0);
+            if self.refuse_mark {
+                return Err(google::HttpStatus(403).into());
+            }
+            lock(&self.marks).push(folder.to_string());
+            Ok(())
         }
     }
 
@@ -1034,6 +1085,41 @@ mod tests {
         // Back online, both come in.
         drive.offline = false;
         assert_eq!(phone.pull_once(&drive, &library).unwrap().brought_in, 2);
+    }
+
+    #[test]
+    fn a_look_notes_itself_on_the_folder_once_in_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = Phone::new(dir.path(), Arc::new(Google::new(dir.path())));
+        let drive = FakeDrive::default();
+        let library = FakeLibrary::default();
+        phone.pull_once(&drive, &library).unwrap();
+        phone.pull_once(&drive, &library).unwrap();
+        // The second look comes before the next note is due.
+        assert_eq!(*lock(&drive.marks), vec!["F".to_string()]);
+    }
+
+    #[test]
+    fn a_note_drive_refuses_does_not_stop_the_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = Phone::new(dir.path(), Arc::new(Google::new(dir.path())));
+        let mut drive = FakeDrive {
+            refuse_mark: true,
+            ..FakeDrive::default()
+        };
+        put(&mut drive, 1, b"one", b"one");
+        let library = FakeLibrary::default();
+        assert_eq!(phone.pull_once(&drive, &library).unwrap().brought_in, 1);
+        // Not noted, so the next look tries again.
+        assert!(lock(&phone.marked).is_none());
+    }
+
+    #[test]
+    fn a_note_is_due_first_and_then_every_quarter_hour() {
+        let now = Instant::now();
+        assert!(mark_due(None, now));
+        assert!(!mark_due(Some(now), now + Duration::from_secs(14 * 60)));
+        assert!(mark_due(Some(now), now + MARK_EVERY));
     }
 
     #[test]

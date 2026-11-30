@@ -37,6 +37,12 @@
     <string name="on">켬</string>
 
     <!-- first run -->
+    <!-- first run, before the permissions: the minutes come from the computer (#232) -->
+    <string name="onb_computer_title">회의록은\n컴퓨터 서기가 만들어요</string>
+    <string name="onb_computer_lead">폰은 회의를 녹음해 내 구글 드라이브로 올려요. 컴퓨터(맥 · 윈도우)의 서기가 켜져 있으면 받아쓰기와 회의록을 써서 폰에도 보여 줘요.</string>
+    <string name="onb_computer_need">그래서 폰으로 녹음하려면 컴퓨터 서기가 꼭 있어야 해요. 녹음이 끝난 뒤 컴퓨터를 켜고 서기를 열어 두면 정리돼요.</string>
+    <string name="onb_computer_same">컴퓨터 서기에서도 같은 구글 계정을 연결해 주세요.</string>
+    <string name="onb_next">다음</string>
     <string name="onb_title">시작하기 전에\n네 가지만 여쭐게요</string>
     <string name="onb_lead">회의를 폰에 녹음하고, 끝나면 내 구글 드라이브로 넘기는 데 필요한 것만.</string>
     <string name="onb_mic">마이크</string>
@@ -70,7 +76,15 @@
     <string name="st_waiting">기다림</string>
     <string name="st_waiting_wifi">기다림 · 와이파이</string>
     <string name="st_uploading">올리는 중 %1$d%%</string>
-    <string name="st_uploaded">드라이브에 올림</string>
+    <!-- a recording in Drive whose minutes are not written yet (#232) -->
+    <string name="st_waiting_computer">컴퓨터 서기를 기다리는 중</string>
+    <string name="sub_waiting_computer">컴퓨터를 켜고 서기를 열어 두면 정리돼요</string>
+    <string name="computer_seen">컴퓨터 서기가 마지막으로 확인: %1$s</string>
+    <string name="computer_none">아직 연결된 컴퓨터 서기가 없어요</string>
+    <string name="ago_just_now">방금</string>
+    <string name="ago_minutes">%1$d분 전</string>
+    <string name="ago_hours">%1$d시간 전</string>
+    <string name="ago_days">%1$d일 전</string>
     <string name="st_failed_retry">실패 · 다시</string>
     <string name="st_retry_now">지금 다시</string>
     <string name="err_offline">인터넷 끊김</string>

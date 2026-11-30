@@ -37,6 +37,12 @@ class MeetingLibraryTest {
         var offline = false
         var made = 0
         var usable = true
+        var seen: Long? = null
+        var seenRefused = false
+        override fun computerSeen(token: String, folderId: String): Long? {
+            if (seenRefused) throw io.github.lokimdj.seogi.upload.DriveHttpException(500, "busy")
+            return if (folderId == "ROOT") seen else null
+        }
 
         override fun ensureFolder(token: String): String { made++; return "ROOT" }
         override fun folderUsable(token: String, folderId: String) = usable && folderId == "ROOT"
@@ -131,6 +137,26 @@ class MeetingLibraryTest {
         assertEquals("A-m1", m1.audioFileId)
         assertEquals("견적서 보내기", lib.doc("m1")!!.tasks.single().text)
         assertEquals(61000L, lib.doc("m1")!!.tasks.single().sources.single().ms)
+    }
+
+    /** #232: when the computer last looked is read with the meetings and kept for offline. */
+    @Test fun readsWhenTheComputerLastLooked() = runBlocking {
+        val r = FakeReader()
+        val lib = library(r)
+        lib.refresh()
+        assertNull(lib.computerSeen.value)
+        r.seen = 1795741200000L
+        lib.refresh()
+        assertEquals(1795741200000L, lib.computerSeen.value)
+        // Drive refusing just this keeps the last value, and the meetings still come.
+        r.seenRefused = true
+        r.meeting("m1", "견적 회의", 1000)
+        assertEquals(MeetingLibrary.Outcome.DONE, lib.refresh())
+        assertEquals(1795741200000L, lib.computerSeen.value)
+        assertEquals(listOf("m1"), lib.all.value.map { it.id })
+        // The next start says it without a network.
+        r.offline = true
+        assertEquals(1795741200000L, library(r).computerSeen.value)
     }
 
     /** #142: no internet while asking Google for a token reads as "offline", not as a lost login. */

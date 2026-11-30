@@ -43,6 +43,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
+import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.Edits
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.MeetingLibrary
@@ -78,6 +79,7 @@ import io.github.lokimdj.seogi.ui.LicensesScreen
 import io.github.lokimdj.seogi.ui.ModelDownload
 import io.github.lokimdj.seogi.ui.UndoBar
 import io.github.lokimdj.seogi.ui.HomeScreen
+import io.github.lokimdj.seogi.ui.ComputerIntro
 import io.github.lokimdj.seogi.ui.OnboardingScreen
 import io.github.lokimdj.seogi.ui.Perms
 import io.github.lokimdj.seogi.ui.ReadingWidth
@@ -456,6 +458,9 @@ class MainActivity : ComponentActivity() {
         val editsChanged by app.meetings.editsChanged.collectAsState()
         val deletingMeetings by app.deletingMeetings.collectAsState()
         val entries = MeetingList.merge(recordings, driveMeetings.filter { it.id !in deletingMeetings })
+        val computerSeen by app.meetings.computerSeen.collectAsState()
+        val computer = ComputerSeen.state(computerSeen, meetingsInDrive = driveMeetings.isNotEmpty())
+        var computerIntroDone by rememberSaveable { mutableStateOf(false) }
         var openEntry by rememberSaveable { mutableStateOf<String?>(null) }
         var openedFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
         var dict by remember { mutableStateOf(dictationSetup()) }
@@ -622,7 +627,14 @@ class MainActivity : ComponentActivity() {
         ) {
           Box(if (reading) Modifier.widthIn(max = ReadingWidth).fillMaxHeight() else Modifier.fillMaxSize()) {
             when (screen) {
-                Screen.ONBOARDING -> OnboardingScreen(
+                // First, that the minutes come from the computer (#232); then the questions.
+                Screen.ONBOARDING -> if (!computerIntroDone) {
+                    ComputerIntro(
+                        onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
+                        onCopyComputer = { ComputerApp.copyLink(this@MainActivity) },
+                        onNext = { computerIntroDone = true },
+                    )
+                } else OnboardingScreen(
                     perms = perms,
                     account = account,
                     onMic = { request(Manifest.permission.RECORD_AUDIO) },
@@ -643,6 +655,8 @@ class MainActivity : ComponentActivity() {
                     entries = entries,
                     wifiOnly = wifiOnly,
                     signedIn = account != null,
+                    computer = computer,
+                    onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
                     onRecord = {
                         when {
                             rec !is RecState.Idle -> screen = Screen.RECORDING
@@ -702,6 +716,8 @@ class MainActivity : ComponentActivity() {
                     onRefresh = { readMeetingsAgain() },
                     reading = readingMeetings,
                     onPull = { app.refreshMeetings(now = true, pull = true) },
+                    computer = computer,
+                    onGetComputer = { open(ComputerApp.DOWNLOAD_URL) },
                 )
                 Screen.MEETING -> {
                     val e = entries.firstOrNull { it.key == openEntry }

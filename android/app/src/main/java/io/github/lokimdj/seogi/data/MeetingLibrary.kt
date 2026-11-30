@@ -65,6 +65,9 @@ data class PhoneEdits(val edits: Map<String, Edit> = emptyMap(), val pending: Bo
  * folder and reads each `회의.json` that is new or changed; the recordings
  * stay in Drive until the user plays one ([audio]).
  *
+ * It also reads when a computer's Seogi last looked at the shared folder
+ * ([computerSeen], issue #232).
+ *
  * Nothing here writes to Drive except making the shared folder when there is
  * none yet, and moving the phone's recordings out of a newer marked folder
  * into the shared one ([SharedRoot]), as uploading does.
@@ -82,6 +85,7 @@ class MeetingLibrary(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val listSerializer = ListSerializer(DriveMeeting.serializer())
     private val indexFile = File(dir, INDEX)
+    private val seenFile = File(dir, SEEN)
     private val lock = Mutex()
     private val docs = HashMap<String, MeetingDoc>()
     private val downloading = HashMap<String, Mutex>()
@@ -92,6 +96,14 @@ class MeetingLibrary(
 
     /** Newest first. */
     val all: StateFlow<List<DriveMeeting>> = state.asStateFlow()
+
+    private val seenState = MutableStateFlow(seenFile.takeIf { it.exists() }?.let { runCatching { it.readText().trim().toLong() }.getOrNull() })
+
+    /**
+     * When a computer's Seogi last looked at the shared folder, as last read
+     * (kept, so it is said without a network); null when none has said so.
+     */
+    val computerSeen: StateFlow<Long?> = seenState.asStateFlow()
 
     private fun load(): List<DriveMeeting> = try {
         if (indexFile.exists()) json.decodeFromString(listSerializer, indexFile.readText()) else emptyList()
@@ -310,6 +322,7 @@ class MeetingLibrary(
 
     private fun sync(token: String) {
         val root = rootFolder(token)
+        readSeen(token, root)
         val folders = reader.folders(token, root).filter { it.meetingId != null }
         val items = if (folders.isEmpty()) emptyList() else reader.filesIn(token, folders.map { it.id })
         val byFolder = items.groupBy { it.parent }
@@ -374,6 +387,22 @@ class MeetingLibrary(
 
     /** The oldest marked folder, asked of Drive at every look; the saved one only offline (issue #123). */
     private fun rootFolder(token: String): String = root.resolve(token).id
+
+    /**
+     * Reads when a computer last looked at [root]. Drive refusing just this
+     * leaves the last value; signed out stops the look as everywhere else.
+     */
+    private fun readSeen(token: String, root: String) {
+        val seen = try {
+            reader.computerSeen(token, root)
+        } catch (e: DriveHttpException) {
+            if (needsLogin(e)) throw e
+            return
+        }
+        if (seen == seenState.value) return
+        if (seen == null) seenFile.delete() else writeAtomically(seenFile, seen.toString())
+        seenState.value = seen
+    }
 
     private fun read(token: String, record: DriveItem): MeetingDoc? {
         val text = reader.readText(token, record.id)
@@ -477,6 +506,7 @@ class MeetingLibrary(
     companion object {
         const val MEETING_JSON = "회의.json"
         private const val INDEX = "meetings.json"
+        private const val SEEN = "computer-seen.txt"
         private const val AUDIO_DIR = "meeting-audio"
 
         /** Text files the computer writes; anything else in a meeting's folder is its recording. */

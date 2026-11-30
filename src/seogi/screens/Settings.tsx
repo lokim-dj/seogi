@@ -1264,7 +1264,13 @@ export default function Settings() {
                     </div>
                   ) : null}
                 </div>
-                <PhoneRow onNote={setNote} config={config} onSave={save} />
+                <PhoneRow
+                  onNote={setNote}
+                  config={config}
+                  onSave={save}
+                  atLogin={atLogin}
+                  onAtLogin={() => void chooseAtLogin(true)}
+                />
                 <div className="srow">
                   <div>
                     <div className="l">{t("settings.calendar")}</div>

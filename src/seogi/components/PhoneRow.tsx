@@ -7,7 +7,9 @@
 // them, and "지난 회의 올리기" puts up the meetings done before, saying how
 // many and how much first. While the browser sign-in is open, or a look or
 // an upload is under way, the row reads the backend again every few
-// seconds.
+// seconds. While it is connected and Seogi does not open when the computer
+// starts, one line offers to turn that on: the phone's recordings are
+// written up only while Seogi runs here (#232).
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -44,10 +46,16 @@ export default function PhoneRow({
   onNote,
   config,
   onSave,
+  atLogin,
+  onAtLogin,
 }: {
   onNote: (text: string) => void;
   config: Config;
   onSave: (next: Config) => Promise<void>;
+  /** Whether Seogi opens when the computer starts; null until read. */
+  atLogin: boolean | null;
+  /** Turns that on (it opens without its window, as any login start). */
+  onAtLogin: () => void;
 }) {
   const { t } = useTranslation(NS);
   const [status, setStatus] = useState<PhoneStatus | null>(null);
@@ -216,6 +224,16 @@ export default function PhoneRow({
                 {t("settings.phonePullNow")}
               </button>
             </div>
+            {atLogin === false ? (
+              <div className="flex items-center gap-3">
+                <span className="flex-1 min-w-0 rt">
+                  {t("settings.phoneAtLogin")}
+                </span>
+                <button type="button" className="lnk" onClick={onAtLogin}>
+                  {t("settings.phoneAtLoginOn")}
+                </button>
+              </div>
+            ) : null}
             {status.trouble ? (
               <p className="m-0 rt">
                 {t(

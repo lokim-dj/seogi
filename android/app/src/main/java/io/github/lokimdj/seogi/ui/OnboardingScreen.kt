@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -20,6 +22,53 @@ import io.github.lokimdj.seogi.R
 
 /** What the phone has allowed so far. */
 data class Perms(val mic: Boolean, val notifications: Boolean, val calendar: Boolean)
+
+/**
+ * First run, before anything is asked (#232): the phone records and uploads,
+ * and the minutes are written by Seogi on a computer, while it is on; with
+ * where to get it (a tap opens the page, "링크 복사" copies the address to
+ * send to the computer).
+ */
+@Composable
+fun ComputerIntro(onGetComputer: () -> Unit, onCopyComputer: () -> Unit, onNext: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(10.dp))
+            BrandBar()
+            Spacer(Modifier.height(22.dp))
+            T(stringResource(R.string.onb_computer_title), size = 23.sp, title = true, letterSpacing = (-0.025).em, lineHeight = 1.3f)
+            T(
+                stringResource(R.string.onb_computer_lead), size = 14.sp, color = pal.t2, quiet = true,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+            T(
+                stringResource(R.string.onb_computer_need), size = 14.sp, modifier = Modifier.padding(top = 12.dp, bottom = 22.dp),
+            )
+            Hairline()
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onGetComputer).padding(vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                T(stringResource(R.string.set_computer_app), size = 15.sp)
+                Spacer(Modifier.weight(1f))
+                T("↗", size = 13.5.sp, color = pal.t1, maxLines = 1)
+            }
+            Hairline()
+            T(
+                stringResource(R.string.set_copy_link), size = 12.5.sp, color = pal.t2,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onCopyComputer).padding(top = 12.dp, bottom = 8.dp, end = 16.dp),
+            )
+            T(
+                stringResource(R.string.onb_computer_same), size = 11.5.sp, color = pal.t3, quiet = true,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            ArrowKey(stringResource(R.string.onb_next), bright = true, onClick = onNext)
+        }
+    }
+}
 
 /**
  * First run, A: the four questions on one sheet, each with one line on why.
