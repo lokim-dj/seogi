@@ -14,6 +14,7 @@ import {
   lineAt,
   lineText,
   reportOf,
+  SPEAKER_MAX,
   STORY_PARTS_MAX,
   STORY_TEXT_MAX,
   TASK_TEXT_MAX,
@@ -311,6 +312,70 @@ assert.equal(
     lines.map((l) => l.ms),
     [...lines.map((l) => l.ms)].sort((a, b) => a - b),
   );
+}
+
+// keyLines: twenty tasks do not crowd out the decisions; they take turns.
+{
+  const many: Segment[] = Array.from({ length: 40 }, (_, i) =>
+    line(i * 5000, 1, `${i}번째로 길게 말한 문장입니다 확인 부탁드립니다`),
+  );
+  const base = meeting();
+  const cite = (i: number) => ({ ms: i * 5000 + 100, quote: `${i}번째로` });
+  const entries = (from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      text: `${from + i}`,
+      owner: "",
+      due: "",
+      reasons: [],
+      sources: [cite(from + i)],
+    }));
+  const m = meeting({
+    transcript: { ...base.transcript!, segments: many },
+    minutes: [
+      {
+        ...base.minutes![0],
+        story: [],
+        sections: [
+          {
+            key: "actions",
+            title: "할 일",
+            kind: "actions",
+            entries: entries(0, 20),
+          },
+          {
+            key: "decisions",
+            title: "결정한 것",
+            kind: "items",
+            entries: entries(30, 4),
+          },
+        ],
+      },
+    ],
+  });
+  const lines = keyLines(m, words);
+  assert.equal(lines.length, KEY_LINES_MAX);
+  assert.equal(lines.filter((l) => l.why === "decision").length, 4);
+  assert.equal(lines.filter((l) => l.why === "task").length, KEY_LINES_MAX - 4);
+}
+
+// keyLines: a very long speaker's name is cut.
+{
+  const base = meeting();
+  const long = meeting({
+    transcript: {
+      ...base.transcript!,
+      speakers: base.transcript!.speakers.map((s) => ({
+        ...s,
+        name: "아주아주긴이름을가진말한사람입니다정말로깁니다",
+      })),
+    },
+  });
+  for (const l of keyLines(long, words)) {
+    assert.ok(
+      letters(l.speaker) <= SPEAKER_MAX && l.speaker.endsWith("…"),
+      l.speaker,
+    );
+  }
 }
 
 // reportOf: the header, the tasks with their marks, and the caps.

@@ -21,9 +21,12 @@ export const TASK_NOTE_MAX = 24;
 export const STORY_PARTS_MAX = 8;
 /** The longest paragraph of the story, in letters. */
 export const STORY_TEXT_MAX = 220;
-/** How many lines as said the report aims for, and the most it takes. */
-export const KEY_LINES_MIN = 8;
+/** The most lines as said. The report takes up to this many from what the
+ *  minutes cite (tasks, decisions, then the story and the rest), and fewer
+ *  only when the minutes point at fewer: no line is quoted unasked. */
 export const KEY_LINES_MAX = 12;
+/** The longest speaker's name beside a line, in letters. */
+export const SPEAKER_MAX = 16;
 /** The longest line as said, in letters; a longer one keeps the part
  *  around what the minutes quote, its other ends left off with "…". */
 export const KEY_LINE_MAX = 120;
@@ -201,8 +204,9 @@ export function lineAt(
 }
 
 /**
- * The lines as said that the report quotes: first the lines the tasks rest
- * on, then the decisions', then the story's and the rest of the minutes',
+ * The lines as said that the report quotes: first the lines the tasks and
+ * the decisions rest on, taking turns, then the story's and the rest of the
+ * minutes',
  * until `KEY_LINES_MAX`; in the order they were said. Lines too short to
  * say anything alone are passed over; nothing is picked that the minutes do
  * not point at.
@@ -214,28 +218,38 @@ export function keyLines(meeting: Meeting, words: ReportWords): KeyLine[] {
   if (!minutes || segments.length === 0) return [];
   const sections = minutes.sections ?? [];
 
-  const cited: { ms: number; quote: string; why: KeyReason }[] = [];
-  const cite = (entries: { sources: Entry["sources"] }[], why: KeyReason) => {
-    for (const entry of entries) {
-      for (const source of entry.sources) cited.push({ ...source, why });
-    }
-  };
-  cite(
+  type Cited = { ms: number; quote: string; why: KeyReason };
+  const cites = (entries: { sources: Entry["sources"] }[], why: KeyReason) =>
+    entries.flatMap((entry) =>
+      entry.sources.map((source): Cited => ({ ...source, why })),
+    );
+  const tasks = cites(
     sections
       .filter((section) => section.kind === "actions")
       .flatMap((section) => section.entries),
     "task",
   );
-  cite(
+  const decisions = cites(
     sections.filter(isDecisions).flatMap((section) => section.entries),
     "decision",
   );
-  cite(minutes.story ?? [], "story");
-  cite(
-    sections
-      .filter((section) => section.kind !== "actions" && !isDecisions(section))
-      .flatMap((section) => section.entries),
-    "minutes",
+  // Tasks and decisions take turns, so many tasks do not crowd out every
+  // decision; then the story's lines and the rest of the minutes'.
+  const cited: Cited[] = [];
+  for (let at = 0; at < Math.max(tasks.length, decisions.length); at++) {
+    if (at < tasks.length) cited.push(tasks[at]);
+    if (at < decisions.length) cited.push(decisions[at]);
+  }
+  cited.push(
+    ...cites(minutes.story ?? [], "story"),
+    ...cites(
+      sections
+        .filter(
+          (section) => section.kind !== "actions" && !isDecisions(section),
+        )
+        .flatMap((section) => section.entries),
+      "minutes",
+    ),
   );
 
   const names = new Map(
@@ -257,7 +271,10 @@ export function keyLines(meeting: Meeting, words: ReportWords): KeyLine[] {
     .sort(([a], [b]) => a.start_ms - b.start_ms)
     .map(([line, { quote, why }]) => ({
       ms: line.start_ms,
-      speaker: words.speaker(names.get(line.speaker) ?? `화자 ${line.speaker}`),
+      speaker: shorten(
+        words.speaker(names.get(line.speaker) ?? `화자 ${line.speaker}`),
+        SPEAKER_MAX,
+      ),
       text: trimQuote(flat(lineText(line)), flat(quote), KEY_LINE_MAX),
       why,
     }));

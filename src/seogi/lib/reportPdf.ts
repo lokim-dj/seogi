@@ -284,13 +284,16 @@ export async function reportPdf(
       );
       return { text, who, due, height: lines * body.lead + 10 };
     };
+    const anyDue = report.tasks.groups.some((group) =>
+      group.tasks.some((task) => task.due),
+    );
     const firstRow = rowOf(report.tasks.groups[0].tasks[0]);
     part(labels.tasks, 22 + firstRow.height);
     const columns = (at: PdfPage) => {
       say(at, small, LEFT, y + 8, labels.at);
       say(at, small, LEFT + KEY, y + 8, labels.task);
       say(at, small, whoX, y + 8, labels.who);
-      say(at, small, dueX, y + 8, labels.due);
+      if (anyDue) say(at, small, dueX, y + 8, labels.due);
       y += 14;
       at.line(LEFT, y, RIGHT, y, 0.6, RULE);
     };
@@ -390,7 +393,14 @@ export async function reportPdf(
   if (report.lines.length > 0) {
     const textWidth = WIDTH - KEY;
     const blocks = report.lines.map((line) => {
-      const speaker = `${line.speaker}  `;
+      // A long name is cut so the line as said keeps most of its room.
+      const name = fit(
+        doc,
+        style(bold, 9, SOFT),
+        line.speaker,
+        textWidth * 0.4,
+      );
+      const speaker = `${name}  `;
       const speakerWidth = doc.width(strong.font, 9, speaker);
       const text = `「${line.text}」`;
       return {

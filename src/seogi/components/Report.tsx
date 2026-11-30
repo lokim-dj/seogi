@@ -148,8 +148,14 @@ export function useReport(meeting: Meeting) {
   const [state, setState] = useState<State>("idle");
   const making = state === "making";
 
-  // Another meeting: what was said about the last one goes.
-  useEffect(() => setState("idle"), [meeting.id]);
+  // Another meeting: what was said about the last one goes, and a report
+  // of it still being made does not speak for this one when it is done.
+  const shown = useRef(meeting.id);
+  useEffect(() => {
+    shown.current = meeting.id;
+    setState("idle");
+  }, [meeting.id]);
+  const forId = meeting.id;
 
   const key = (
     <button
@@ -192,7 +198,9 @@ export function useReport(meeting: Meeting) {
   const maker = making ? (
     <Maker
       meeting={meeting}
-      onDone={(saved) => setState(saved ? "saved" : "failed")}
+      onDone={(saved) => {
+        if (shown.current === forId) setState(saved ? "saved" : "failed");
+      }}
     />
   ) : null;
 
