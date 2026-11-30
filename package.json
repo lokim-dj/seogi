@@ -17,6 +17,7 @@
     "format:backend": "cd src-tauri && cargo fmt",
     "test:keyboard": "bun src/lib/utils/keyboard.test.ts",
     "test:format": "bun src/seogi/lib/format.test.ts",
+    "test:tidy": "bun src/seogi/lib/tidy.test.ts",
     "make:dmg-background": "node scripts/dmg-background.mjs",
     "test:playwright": "playwright test",
     "test:playwright:ui": "playwright test --ui",

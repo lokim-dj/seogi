@@ -298,6 +298,14 @@ impl Transcript {
     }
 }
 
+/// One speaker made one with another when the speakers are tidied (#224):
+/// every line of `speaker` becomes `into`'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpeakerJoin {
+    pub speaker: u32,
+    pub into: u32,
+}
+
 /// Who said one line, by when it starts: part of a naming kept so it can
 /// be put back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -775,13 +783,31 @@ impl Transcript {
             .iter()
             .find(|s| s.id != speaker && s.name == name)?
             .id;
+        self.join_into(speaker, into);
+        Some(into)
+    }
+
+    /// Makes speaker `speaker` one with speaker `into`, whatever either is
+    /// called: every line of `speaker` becomes `into`'s and `speaker` is
+    /// gone. Returns `speaker`'s old name and `into`'s name, or `None`
+    /// (changing nothing) when either is not there or they are the same.
+    pub fn join_speaker(&mut self, speaker: u32, into: u32) -> Option<(String, String)> {
+        if speaker == into {
+            return None;
+        }
+        let old = self.speakers.iter().find(|s| s.id == speaker)?.name.clone();
+        let name = self.speakers.iter().find(|s| s.id == into)?.name.clone();
+        self.join_into(speaker, into);
+        Some((old, name))
+    }
+
+    fn join_into(&mut self, speaker: u32, into: u32) {
         for segment in &mut self.segments {
             if segment.speaker == speaker {
                 segment.speaker = into;
             }
         }
         self.speakers.retain(|s| s.id != speaker);
-        Some(into)
     }
 }
 

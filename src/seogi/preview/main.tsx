@@ -215,6 +215,46 @@ if (screen === "minutes-text" || screen === "minutes-plaintext") {
     done.transcript.corrections = [];
   }
 }
+if (screen === "minutes-split" || screen === "minutes-split-recorded") {
+  // Two people heard as many (#224): a Clova Note .txt that split them
+  // into "참석자 N", or a recording whose speaker model did.
+  const text = screen === "minutes-split";
+  const segments = done.transcript?.segments ?? [];
+  const label = (id: number) => (text ? `참석자 ${id}` : `화자 ${id}`);
+  segments.forEach((line) => {
+    if (line.speaker === 3) line.speaker = 2;
+  });
+  const split: Record<number, number> = {
+    5: 4,
+    9: 5,
+    13: 4,
+    15: 6,
+    17: 7,
+    21: 8,
+    25: 6,
+    31: 9,
+    33: 10,
+    38: 11,
+  };
+  Object.entries(split).forEach(([index, speaker]) => {
+    const line = segments[Number(index)];
+    if (line) line.speaker = speaker;
+  });
+  if (done.transcript) {
+    const ids = [...new Set(segments.map((line) => line.speaker))].sort(
+      (a, b) => a - b,
+    );
+    done.transcript.speakers = ids.map((id) => ({ id, name: label(id) }));
+  }
+  if (text) {
+    done.audio_file = "한빛아파트 상담.txt";
+    done.stats = null;
+    done.people = [];
+    if (done.transcript) done.transcript.model = "text:timed";
+  } else {
+    done.people = ["김서윤", "이서진"];
+  }
+}
 if (screen === "card-empty") {
   // Nothing decided, no amounts, nothing doubted, and a long title.
   done.customer = "";
@@ -1129,6 +1169,22 @@ mockIPC(
           (one) => one.id === args.speaker,
         );
         if (speaker && args.scope === "all") speaker.name = String(args.name);
+        return null;
+      }
+      case "seogi_tidy_speakers": {
+        // As the backend does it: names given, then speakers joined.
+        const t = done.transcript;
+        if (!t) return null;
+        for (const named of args.names as { id: number; name: string }[]) {
+          const one = t.speakers.find((s) => s.id === named.id);
+          if (one) one.name = named.name;
+        }
+        for (const join of args.joins as { speaker: number; into: number }[]) {
+          t.segments.forEach((line) => {
+            if (line.speaker === join.speaker) line.speaker = join.into;
+          });
+          t.speakers = t.speakers.filter((s) => s.id !== join.speaker);
+        }
         return null;
       }
       case "seogi_restore_naming": {
