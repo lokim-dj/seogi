@@ -28,6 +28,14 @@ pub enum Refusal {
     NotTranscribed,
     /// A recording is already under way.
     Recording,
+    /// A transcript file brought in is not text this app can read: not
+    /// UTF-8, UTF-16 or CP949/EUC-KR, or not text at all.
+    TextUnreadable,
+    /// A transcript file brought in has no words in it.
+    TextEmpty,
+    /// The meeting came from another app's text: it has no recording to
+    /// play or to transcribe again.
+    NoRecording,
 }
 
 impl Refusal {
@@ -41,6 +49,9 @@ impl Refusal {
             Refusal::Changed => "changed",
             Refusal::NotTranscribed => "not_transcribed",
             Refusal::Recording => "recording",
+            Refusal::TextUnreadable => "text_unreadable",
+            Refusal::TextEmpty => "text_empty",
+            Refusal::NoRecording => "no_recording",
         }
     }
 
@@ -55,6 +66,9 @@ impl Refusal {
             Refusal::Changed => "it has changed since",
             Refusal::NotTranscribed => "it has not been transcribed yet",
             Refusal::Recording => "a recording is already in progress",
+            Refusal::TextUnreadable => "the file is not text in UTF-8 or CP949",
+            Refusal::TextEmpty => "the file has no words in it",
+            Refusal::NoRecording => "the meeting came from text and has no recording",
         }
     }
 }

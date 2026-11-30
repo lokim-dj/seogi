@@ -32,6 +32,7 @@ import { NS } from "../i18n";
 import { clock, daysAgo, fullDay, hm, keysLabel, longDay } from "../lib/format";
 import { arrange, goingNow, nextAfter } from "../lib/upcoming";
 import { minutesStopped } from "../lib/waiting";
+import { troubleOf } from "../lib/trouble";
 import { MICROPHONE_DENIED, useSeogi } from "../store";
 
 const RECORDING_KINDS = [
@@ -52,6 +53,10 @@ const RECORDING_KINDS = [
   "caf",
   "aiff",
 ];
+
+/** What the picker offers: recordings, and transcripts another app wrote
+ *  (#216). A folder dropped in is looked through for recordings only. */
+const IMPORT_KINDS = [...RECORDING_KINDS, "txt"];
 
 type Filter = "all" | "consult" | "vendor" | "meeting";
 const FILTERS: Filter[] = ["all", "consult", "vendor", "meeting"];
@@ -94,8 +99,13 @@ export default function Home() {
     };
   }, []);
 
-  const bringIn = async (paths: string[]) => {
-    const tally = await importPaths(paths);
+  // What bringing in did, by the picker or dropped on the window (App.tsx),
+  // told here once; a tally from before the home opened is not news.
+  const lastImport = useSeogi((s) => s.lastImport);
+  const opened = useRef(Date.now());
+  useEffect(() => {
+    if (!lastImport || lastImport.at < opened.current) return;
+    const { tally } = lastImport;
     const parts: string[] = [];
     if (tally.added > 0 || tally.duplicates > 0) {
       parts.push(
@@ -104,19 +114,29 @@ export default function Home() {
           : t("home.imported", { n: tally.added }),
       );
     }
-    for (const name of tally.failed) {
+    for (const { path, reason } of tally.failed) {
+      const name = path.split(/[\\/]/).pop() ?? path;
+      // A file the backend could say why about (text it cannot read, no
+      // words) gets that sentence; anything else the plain one.
+      const { code } = troubleOf(reason);
       parts.push(
-        t("home.importFailed", { name: name.split(/[\\/]/).pop() ?? name }),
+        code
+          ? t("home.importFailedWhy", { name, why: t(`refused.${code}`) })
+          : t("home.importFailed", { name }),
       );
     }
     setBad(tally.failed.length > 0);
     setNote(parts.join(" "));
+  }, [lastImport, t]);
+
+  const bringIn = async (paths: string[]) => {
+    await importPaths(paths);
   };
 
   const pickFiles = async () => {
     const picked = await open({
       multiple: true,
-      filters: [{ name: t("home.box"), extensions: RECORDING_KINDS }],
+      filters: [{ name: t("home.importKinds"), extensions: IMPORT_KINDS }],
     });
     if (picked) await bringIn(Array.isArray(picked) ? picked : [picked]);
   };

@@ -773,6 +773,9 @@ pub async fn seogi_audio_snippet(
     off_screen(move || {
         let folder = secretary.folder(&id).map_err(text)?;
         let meeting = secretary.meeting(&id).map_err(text)?;
+        if !meeting.has_recording() {
+            return Err(super::refusal::Refusal::NoRecording.to_string());
+        }
         let audio = folder.join(&meeting.audio_file);
         super::snippet::wav(&audio, start_ms, end_ms)
             .map(|bytes| super::snippet::base64(&bytes))

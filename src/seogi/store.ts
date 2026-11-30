@@ -62,7 +62,8 @@ export interface Finding {
 export interface ImportTally {
   added: number;
   duplicates: number;
-  failed: string[];
+  /** Files not brought in: the path, and the backend's reason. */
+  failed: { path: string; reason: string }[];
 }
 
 interface Seogi {
@@ -97,6 +98,9 @@ interface Seogi {
   speechNoticeLater: boolean;
   /** Documents dropped on an open meeting, for its words. */
   droppedDocuments: { id: string; paths: string[] } | null;
+  /** What the last bringing in did, by the picker or dropped on the window,
+   *  for the home to tell; `at` tells two alike apart. */
+  lastImport: { tally: ImportTally; at: number } | null;
   /** The meeting just moved to the trash, which can be brought back. */
   trashed: { title: string; at: number } | null;
   jump: Jump | null;
@@ -148,6 +152,7 @@ export const useSeogi = create<Seogi>((set, get) => ({
   backStack: [],
   forwardStack: [],
   droppedDocuments: null,
+  lastImport: null,
   trashed: null,
   jump: null,
   finding: { open: false, query: "", found: null },
@@ -342,14 +347,17 @@ export const useSeogi = create<Seogi>((set, get) => ({
     if (paths.length === 0) return tally;
     const result = await commands.seogiImport(paths);
     if (result.status !== "ok") {
-      tally.failed.push(result.error);
+      tally.failed.push({ path: paths[0] ?? "", reason: result.error });
+      set({ lastImport: { tally, at: Date.now() } });
       return tally;
     }
     for (const file of result.data) {
-      if (file.error) tally.failed.push(file.path);
+      if (file.error)
+        tally.failed.push({ path: file.path, reason: file.error });
       else if (file.duplicate) tally.duplicates += 1;
       else tally.added += 1;
     }
+    set({ lastImport: { tally, at: Date.now() } });
     await get().refreshMeetings();
     const newest = result.data.find((file) => file.id);
     if (newest) get().select(newest.id);

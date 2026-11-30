@@ -245,7 +245,9 @@ impl Secretary {
 
     /// Brings a recording file into the library and queues it. The file is
     /// copied; the one given is left exactly as it was. A recording already
-    /// here (the same bytes, whatever its name) is not added again.
+    /// here (the same bytes, whatever its name) is not added again. A `.txt`
+    /// is a transcript another app wrote (#216): it is kept the same way, and
+    /// its words go straight to the minutes.
     pub fn import(&self, source: &Path, origin: Origin, template_id: &str) -> Result<Imported> {
         self.bring_in(source, origin, template_id, None)
     }
@@ -300,6 +302,21 @@ impl Secretary {
             }
         }
 
+        // A transcript another app wrote (#216) is read now, before anything
+        // is made of it: a file that cannot be read is told about at once,
+        // and its words are the meeting's transcript, with no speech model.
+        let text = if arrival.is_none() && text_in::is_text(source) {
+            let mut text = text_in::read(source)?;
+            let config = self.config();
+            match Vocabulary::load(&config.vocabulary(&self.data_dir)) {
+                Ok(vocabulary) => text_in::apply_vocabulary(&mut text.transcript, &vocabulary),
+                Err(e) => warn!("The vocabulary could not be read, going without: {e:#}"),
+            }
+            Some(text)
+        } else {
+            None
+        };
+
         let name = source
             .file_name()
             .and_then(|name| name.to_str())
@@ -315,20 +332,25 @@ impl Secretary {
         let modified_ms = Look::at(source).map_or_else(now_ms, |look| look.modified_ms);
         // A time the recorder wrote inside the file is the next best: it is
         // still true when the file was uploaded or renamed hours later.
-        let (started_at_ms, time_source) = match (arrival, store::time_in_name(&name)) {
-            // The phone's own clock, written when it started recording.
-            (Some(arrival), _) => (arrival.started_at_ms, "phone"),
-            (None, Some(at)) => (at, "file_name"),
-            (None, None) => match evidence::created_in_file(source) {
-                Some(at) if at > 946_684_800_000 && at <= modified_ms + 86_400_000 => {
-                    (at, "file_metadata")
-                }
-                _ => (modified_ms, "file_modified"),
-            },
-        };
-        let title = match arrival {
-            Some(arrival) => store::safe_name(&arrival.title),
-            None => store::title_in_name(stem),
+        let written_start = text.as_ref().and_then(|text| text.started_at_ms);
+        let (started_at_ms, time_source) =
+            match (arrival, written_start, store::time_in_name(&name)) {
+                // The phone's own clock, written when it started recording.
+                (Some(arrival), _, _) => (arrival.started_at_ms, "phone"),
+                // The time the other app wrote above the transcript.
+                (None, Some(at), _) => (at, "text_header"),
+                (None, None, Some(at)) => (at, "file_name"),
+                (None, None, None) => match evidence::created_in_file(source) {
+                    Some(at) if at > 946_684_800_000 && at <= modified_ms + 86_400_000 => {
+                        (at, "file_metadata")
+                    }
+                    _ => (modified_ms, "file_modified"),
+                },
+            };
+        let title = match (arrival, &text) {
+            (Some(arrival), _) => store::safe_name(&arrival.title),
+            (None, Some(text)) if !text.title.trim().is_empty() => store::safe_name(&text.title),
+            (None, _) => store::title_in_name(stem),
         };
 
         let folder = self.library().create_folder(started_at_ms, &title)?;
@@ -372,6 +394,15 @@ impl Secretary {
             if arrival.recovered {
                 meeting.capture_note = "app_stopped".to_string();
             }
+        }
+        if let Some(text) = text {
+            // Nothing to transcribe: the minutes are next, as for a
+            // recording whose transcript is done. The calendar can say which
+            // meeting it was now that its time is known.
+            meeting.duration_ms = text.duration_ms;
+            meeting.transcript = Some(text.transcript);
+            meeting.status = Status::Transcribed;
+            self.apply_calendar(&mut meeting, None);
         }
         meeting.sha256 = sha256.clone();
         meeting.template_id = template_id.to_string();
@@ -501,6 +532,11 @@ impl Secretary {
         let mut meeting = Library::read(&folder)?;
         if matches!(meeting.status, Status::Recording | Status::Working) {
             bail!(crate::seogi::refusal::Refusal::Busy);
+        }
+        // Another app's transcript is the whole of it: there is nothing to
+        // hear again.
+        if !meeting.has_recording() {
+            bail!(crate::seogi::refusal::Refusal::NoRecording);
         }
         meeting.transcript = None;
         meeting.stats = None;

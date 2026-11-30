@@ -5850,6 +5850,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "earshot",
+ "encoding_rs",
  "enigo",
  "env_filter",
  "ferrous-opencc",

@@ -808,6 +808,13 @@ impl Transcript {
             .unwrap_or_else(|| Self::default_speaker_name(id))
     }
 
+    /// Whether its times say when each line was said. Words brought in
+    /// from another app without times (#216) have times only to keep the
+    /// lines in order, and they are never shown.
+    pub fn timed(&self) -> bool {
+        self.model != super::text_in::MODEL_PLAIN
+    }
+
     /// Whether more than one speaker was told apart.
     pub fn has_speakers(&self) -> bool {
         self.speakers.len() > 1
@@ -901,7 +908,9 @@ impl Transcript {
             while let Some(gap) = gaps.next_if(|(at_ms, _)| *at_ms <= paragraph.start_ms) {
                 gap_line(&mut out, gap);
             }
-            out.push_str(&format!("[{}] ", clock(paragraph.start_ms)));
+            if self.timed() {
+                out.push_str(&format!("[{}] ", clock(paragraph.start_ms)));
+            }
             if self.has_speakers() {
                 out.push_str(&format!("{}: ", self.speaker_name(paragraph.speaker)));
             }
@@ -924,7 +933,7 @@ impl Transcript {
                     self.speaker_name(paragraph.speaker),
                     clock(paragraph.start_ms)
                 ));
-            } else {
+            } else if self.timed() {
                 out.push_str(&format!("`{}`\n\n", clock(paragraph.start_ms)));
             }
             out.push_str(&paragraph.text);

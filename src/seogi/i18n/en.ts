@@ -24,6 +24,11 @@ const en: Strings = {
       "The meeting changed in the meantime, so nothing was done. Try again.",
     not_transcribed: "There is no transcript yet.",
     recording: "A recording is already under way.",
+    text_unreadable:
+      "The letters in this file cannot be read. Check that it is a .txt saved as UTF-8 or CP949 (EUC-KR).",
+    text_empty: "There are no words in the file.",
+    no_recording:
+      "This meeting was made from text another app transcribed, so it has no recording.",
   },
   today: "Today",
   yesterday: "Yesterday",
@@ -303,7 +308,7 @@ const en: Strings = {
     colStatus: "Status and tasks",
     empty: "No meetings yet.",
     emptyHow:
-      "Press Record above, or drop a recording on this window. The rest happens on its own.",
+      "Press Record above, or drop a recording, or a transcript (txt) from another app, on this window. The rest happens on its own.",
     nothingFound: "No meeting has those words.",
     foundInMinutes: "Minutes",
     foundMore: "{{n}} more",
@@ -311,6 +316,8 @@ const en: Strings = {
     imported: "Brought in {{n}}.",
     importedSome: "Brought in {{n}}; {{dup}} were already here.",
     importFailed: "{{name}}: could not be brought in",
+    importFailedWhy: "{{name}}: {{why}}",
+    importKinds: "Recordings, transcripts (txt)",
     origin: {
       recorded: "Recorded here",
       watched: "From a watched folder",
@@ -441,6 +448,8 @@ const en: Strings = {
     checkTitle: "{{n}} to check",
     checkLead:
       "Where people disagreed or left it vague. Five seconds of listening settles each.",
+    checkLeadText:
+      "Where people disagreed or left it vague. Reading the line settles each.",
     checkPast: "{{n}} more are marked 'check' in the minutes, shown faintly.",
     listen5: "Hear 5 s",
     listen5From: "Hear 5 seconds from {{time}}",
@@ -491,6 +500,7 @@ const en: Strings = {
     rewrite: "Write the minutes again",
     showMinutesFile: "Show the minutes file",
     showRecording: "Show the original recording",
+    showText: "Show the text brought in",
     thisIsMinutes: "Minutes",
     noiseLine:
       "Shown faintly: the transcript seems to have misheard this line. The minutes do not use it.",
@@ -539,6 +549,8 @@ const en: Strings = {
     corrected: "Corrected from your vocabulary",
     took: "Took {{length}}.",
     writtenBy: "Transcribed by {{speech}} · minutes by {{summary}}",
+    writtenFromText:
+      "Made from text another app transcribed · minutes by {{summary}}",
     stoodIn: " (in place of {{wanted}}, not downloaded yet)",
     transcribedBy: "Transcribed by {{speech}}",
     redoWith: "Transcribe again with {{model}}",

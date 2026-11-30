@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type Meeting } from "@/bindings";
-import { TimeKey, useLength } from "../../components/common";
+import { TimeKey, useHasAudio, useLength } from "../../components/common";
 import DocumentWords from "../../components/DocumentWords";
 import { Marked } from "../../components/Found";
 import Feedback from "../../components/Feedback";
@@ -13,6 +13,7 @@ import { PeopleLine } from "../../components/People";
 import { useConfirmRedo } from "../../components/Edit";
 import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
+import { fromText } from "../../lib/sound";
 import { type Player } from "../../lib/player";
 import { doubtCount, doubted } from "../../lib/doubts";
 import { titleNeeded } from "../../lib/tasks";
@@ -101,6 +102,7 @@ export function Sheet({
     spot?.at === "entry" && spot.section === section ? spot.index : null;
   const minutes = meeting.minutes?.[0];
   const working = meeting.status === "working";
+  const hasAudio = useHasAudio();
   const listen = (ms: number) => player.seek(ms - 500);
   const hear = (ms: number) => player.seek(ms - 1000, 6000);
 
@@ -363,7 +365,7 @@ export function Sheet({
             countRed
           >
             <p className="mt-0 mb-2 text-[13.5px] t3">
-              {t("minutes.checkLead")}
+              {hasAudio ? t("minutes.checkLead") : t("minutes.checkLeadText")}
             </p>
             {checks.map(({ section, entry, key }) => (
               <div
@@ -379,7 +381,14 @@ export function Sheet({
                     <span className="t3">{` · ${section.title}`}</span>
                   </span>
                 </span>
-                {entry.sources[0] ? (
+                {entry.sources[0] && !hasAudio ? (
+                  // No recording (#216): the time it rests on, to read.
+                  <TimeKey
+                    ms={entry.sources[0].ms}
+                    onListen={listen}
+                    className="self-start"
+                  />
+                ) : entry.sources[0] ? (
                   <button
                     type="button"
                     className="chip self-start"
@@ -503,14 +512,16 @@ export function Sheet({
             </dd>
           </dl>
           <p className="mt-3 mb-0 text-[13px] leading-[1.6] t3">
-            {minutes && meeting.transcript
-              ? t("minutes.writtenBy", {
-                  speech: speechBy(meeting),
-                  summary: minutes.written_by,
-                })
-              : meeting.stats?.stood_in_for
-                ? t("minutes.transcribedBy", { speech: speechBy(meeting) })
-                : null}
+            {minutes && fromText(meeting)
+              ? t("minutes.writtenFromText", { summary: minutes.written_by })
+              : minutes && meeting.transcript
+                ? t("minutes.writtenBy", {
+                    speech: speechBy(meeting),
+                    summary: minutes.written_by,
+                  })
+                : meeting.stats?.stood_in_for
+                  ? t("minutes.transcribedBy", { speech: speechBy(meeting) })
+                  : null}
             {(meeting.total_ms ?? 0) > 0
               ? ` · ${t("minutes.took", { length: length(meeting.total_ms ?? 0) })}`
               : null}

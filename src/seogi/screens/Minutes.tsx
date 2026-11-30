@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type Meeting, type Template } from "@/bindings";
 import { BackIcon, CopyIcon, MoreIcon } from "../components/icons";
+import { SoundContext } from "../components/common";
 import { setMeetingInfo } from "../components/MeetingContext";
 import { ConfirmDelete, busy } from "../components/DeleteMeeting";
 import { useConfirmRedo, type Redo } from "../components/Edit";
@@ -13,6 +14,7 @@ import { SummaryCardDialog } from "../components/SummaryCard";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
 import { joinPath, usePlayer } from "../lib/player";
+import { hasRecording, soundOf } from "../lib/sound";
 import { whatAgain } from "../lib/again";
 import { taskLine, titleNeeded } from "../lib/tasks";
 import { useSeogi } from "../store";
@@ -35,8 +37,12 @@ export default function Minutes({ id }: { id: string }) {
   // the menu it is asked from.
   const redo = useConfirmRedo(meeting);
 
+  // A meeting made from another app's text (#216) has nothing to play.
   const path =
-    summary && meeting ? joinPath(summary.folder, meeting.audio_file) : null;
+    summary && meeting && hasRecording(meeting)
+      ? joinPath(summary.folder, meeting.audio_file)
+      : null;
+  const sound = meeting ? soundOf(meeting) : { audio: true, times: true };
   const player = usePlayer(id, path, meeting?.duration_ms ?? 0);
   const minutes = meeting?.minutes?.[0];
   const tasks = (minutes?.sections ?? []).filter((s) => s.kind === "actions");
@@ -56,7 +62,10 @@ export default function Minutes({ id }: { id: string }) {
         const owner = who ? `${who} – ` : "";
         const mark = unowned ? ` (${t("ownerUnknown")})` : "";
         const due = entry.due || t("dueUnknown");
-        const at = entry.sources[0] ? ` (${clock(entry.sources[0].ms)})` : "";
+        const at =
+          entry.sources[0] && sound.times
+            ? ` (${clock(entry.sources[0].ms)})`
+            : "";
         return `- [${entry.done ? "x" : " "}] ${owner}${text}${mark} – ${due}${at}`;
       }),
     ]);
@@ -131,19 +140,23 @@ export default function Minutes({ id }: { id: string }) {
         </span>
       </header>
 
-      <main className="flex-1 a-col-wide pt-[22px] pb-16">
-        {meeting ? (
-          <Sheet
-            meeting={meeting}
-            folder={summary?.folder ?? ""}
-            player={player}
-            jump={jump?.id === id ? jump : null}
-            onCard={minutes ? () => setCard(true) : undefined}
-          />
-        ) : null}
-      </main>
+      <SoundContext.Provider value={sound}>
+        <main className="flex-1 a-col-wide pt-[22px] pb-16">
+          {meeting ? (
+            <Sheet
+              meeting={meeting}
+              folder={summary?.folder ?? ""}
+              player={player}
+              jump={jump?.id === id ? jump : null}
+              onCard={minutes ? () => setCard(true) : undefined}
+            />
+          ) : null}
+        </main>
+      </SoundContext.Provider>
 
-      {meeting ? <PlayerLine player={player} meeting={meeting} /> : null}
+      {meeting && sound.audio ? (
+        <PlayerLine player={player} meeting={meeting} />
+      ) : null}
     </div>
   );
 }
@@ -266,7 +279,9 @@ function MoreMenu({
           onClose();
         }}
       >
-        {t("minutes.showRecording")}
+        {hasRecording(meeting)
+          ? t("minutes.showRecording")
+          : t("minutes.showText")}
       </button>
       <button
         type="button"

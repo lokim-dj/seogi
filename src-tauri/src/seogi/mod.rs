@@ -46,6 +46,7 @@ pub mod status;
 pub mod store;
 pub mod talk;
 pub mod templates;
+pub mod text_in;
 pub mod transcript;
 pub mod upload;
 pub mod vocab;

@@ -10,7 +10,7 @@
 //            indicator-nowhere | card | card-empty | minutes-edited |
 //            minutes-editing | minutes-fixed | settings-vocabulary |
 //            minutes-polished | settings-polish | minutes-failed |
-//            minutes-unwritten
+//            minutes-unwritten | minutes-text | minutes-plaintext
 //   &claude=missing|signed_out|signed_in&codex=… sets where the two
 //   subscription tools stand (settings, onboarding).
 //   &summary=key starts on '내 API 키' (Anthropic); &key=anthropic has its
@@ -32,6 +32,9 @@
 //   '받아쓴 글 다듬기' on.
 //   minutes-failed is a recording that could not be transcribed;
 //   minutes-unwritten one transcribed whose minutes could not be written.
+//   minutes-text is a meeting brought in as another app's transcript with
+//   speakers and times (Clova Note's export, #216): no recording, the times
+//   shown alone; minutes-plaintext the same from text without times.
 //   card opens the one-page summary of the made-up consultation; card-empty
 //   the same meeting with no decisions, no numbers, nothing to check and a
 //   long title. What the card's save keys would write is kept in
@@ -200,6 +203,17 @@ if (screen === "minutes-unwritten") {
   done.error = "summary_model_refused";
   done.retry_at_ms = 0;
   done.minutes = [];
+}
+if (screen === "minutes-text" || screen === "minutes-plaintext") {
+  // Brought in as a .txt another app wrote (src-tauri/src/seogi/text_in.rs):
+  // nothing to play, and for plain text no times to show.
+  done.audio_file = "한빛아파트 상담.txt";
+  done.stats = null;
+  if (done.transcript) {
+    done.transcript.model =
+      screen === "minutes-text" ? "text:timed" : "text:plain";
+    done.transcript.corrections = [];
+  }
 }
 if (screen === "card-empty") {
   // Nothing decided, no amounts, nothing doubted, and a long title.

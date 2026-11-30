@@ -42,7 +42,8 @@ use super::watch::{self, Ledger, Look, Settling};
 // The parts below reach these as `super::vocab` and so on, as they did when
 // they were in this file.
 use super::{
-    ask, banner, dictation, documents, feedback, mac_calendar, secrets, status, transcript, vocab,
+    ask, banner, dictation, documents, feedback, mac_calendar, secrets, status, text_in,
+    transcript, vocab,
 };
 
 mod changes;

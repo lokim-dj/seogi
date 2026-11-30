@@ -1240,7 +1240,8 @@ impl Uploads {
         let mut audio_in_folder = false;
         if phone {
             audio_in_folder = self.move_phone_files(remote, library, id, root, &drive_folder)?;
-        } else if settings.audio {
+        } else if settings.audio && meeting.has_recording() {
+            // A meeting made from another app's text (#216) has no recording.
             audio_in_folder =
                 self.upload_audio(remote, library, id, &meeting, &folder, &drive_folder)?;
         } else {
@@ -1529,7 +1530,7 @@ impl Uploads {
             }
             let size = |name: &str| std::fs::metadata(folder.join(name)).map_or(0, |m| m.len());
             let mut bytes = size(store::TRANSCRIPT_NAME) * 2 + size(store::MINUTES_NAME);
-            if !phone && settings.audio {
+            if !phone && settings.audio && meeting.has_recording() {
                 bytes += size(&meeting.audio_file);
             }
             ids.push(meeting.id.clone());

@@ -146,12 +146,15 @@ pub struct Meeting {
     /// `file_name` (a time in the imported file's name), `file_metadata`
     /// (a time the recorder wrote inside the file), `file_modified`
     /// (the file's modification time, not yet corrected) or
-    /// `file_modified_minus_length` (that time less the recording's length).
+    /// `file_modified_minus_length` (that time less the recording's length)
+    /// or `text_header` (the time another app wrote above a transcript
+    /// brought in).
     #[serde(default)]
     pub time_source: String,
     pub duration_ms: u64,
     pub origin: Origin,
-    /// The original recording's file name, in the meeting's folder.
+    /// The original recording's file name, in the meeting's folder; for a
+    /// meeting brought in as another app's transcript (#216), that `.txt`.
     pub audio_file: String,
     /// Where an imported or watched file came from.
     #[serde(default)]
@@ -383,6 +386,13 @@ impl Meeting {
             total_ms: 0,
             polish: None,
         }
+    }
+
+    /// Whether the meeting has a recording. One brought in as another app's
+    /// transcript (#216) has only that text: nothing to play or to
+    /// transcribe again.
+    pub fn has_recording(&self) -> bool {
+        !super::text_in::is_text(Path::new(&self.audio_file))
     }
 
     /// Whether minutes are to be written: there are none yet, or the user
@@ -960,10 +970,13 @@ impl Meeting {
                     .is_some_and(super::facts::starts_mid_talk),
             source_file: self.audio_file.clone(),
             sha256: self.sha256.clone(),
-            transcribed_by: self
-                .transcript
-                .as_ref()
-                .map_or(String::new(), |t| short_model_name(&t.model)),
+            transcribed_by: self.transcript.as_ref().map_or(String::new(), |t| {
+                if super::text_in::is_text_model(&t.model) {
+                    "가져온 글".to_string()
+                } else {
+                    short_model_name(&t.model)
+                }
+            }),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             capture_note: self.capture_note.clone(),
             gaps: self.gaps.clone(),
