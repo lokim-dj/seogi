@@ -156,10 +156,11 @@ impl Provider {
 }
 
 /// Whether minutes that hit a limit after trying the ways in `tried`, in
-/// order, may wait it out by trying again every hour: the last way, the one
-/// whose error came back, is a signed-in plan, and no way tried costs per
-/// call. A key's limit (a per-minute one can be hit partway through a long
-/// meeting) would make every hour pay again for the calls before it (#140).
+/// order, may wait it out until it resets without using up a try: the last
+/// way, the one whose error came back, is a signed-in plan, and no way tried
+/// costs per call. A key's limit (a per-minute one can be hit partway
+/// through a long meeting) would make every reset pay again for the calls
+/// before it (#140).
 pub fn waits_out_limit(tried: &[Provider]) -> bool {
     matches!(
         tried.last(),
@@ -340,6 +341,163 @@ pub fn cannot_use(error: &str) -> bool {
     ]
     .iter()
     .any(|sign| error.contains(sign))
+}
+
+/// Which of `to_try` writes the minutes after the way at `index` failed
+/// with `error`, or `None` when none should.
+///
+/// A limit (a plan's usage limit, a key's quota or rate limit) moves only
+/// to a model on this computer: never to another plan or key, not even the
+/// same company's (ADR 0002, 4). The user chose which company sees the
+/// text, and a plan running out is not consent to send it elsewhere. Any
+/// other reason this way cannot be used ([`cannot_use`]) moves to the next.
+pub fn next_way(to_try: &[Provider], index: usize, error: &str) -> Option<usize> {
+    if hit_limit(error) || out_of_credit(error) {
+        return (index + 1..to_try.len()).find(|&next| to_try[next].is_local());
+    }
+    (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
+}
+
+/// The furthest ahead a plan's reset is taken to be: a weekly limit's,
+/// with a day to spare. Anything further is read as a mistake.
+pub const MAX_RESET_AHEAD_MS: i64 = 8 * 24 * 3_600_000;
+/// A stated reset this far past is taken to be now: the clock here or the
+/// plan's may be a little off.
+const JUST_PAST_MS: i64 = 3 * 3_600_000;
+/// How soon a reset taken to be now is tried.
+const RESET_SOON_MS: i64 = 15 * 60_000;
+
+/// When a plan's limit resets, in milliseconds, as its answer says it:
+/// Claude Code's "resets 4pm (Asia/Seoul)" or "resets Dec 3, 5am", Codex's
+/// "try again in 2 hours 5 minutes" or "try again at 4:05 PM". A time
+/// already past is the next day's. `None` when the answer does not say.
+pub fn limit_resets_at<Tz: chrono::TimeZone>(
+    error: &str,
+    now: chrono::DateTime<Tz>,
+) -> Option<i64> {
+    use chrono::{Duration as Span, NaiveTime};
+    let after = regex::Regex::new(
+        r"(?i)try again in((?:\s*\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?),?(?:\s*and)?)+)",
+    )
+    .ok()?;
+    if let Some(found) = after.captures(error) {
+        let part = regex::Regex::new(r"(?i)(\d+)\s*([a-z]+)").ok()?;
+        let now_ms = now.timestamp_millis();
+        let cap = now_ms + MAX_RESET_AHEAD_MS;
+        let mut span = Span::zero();
+        for unit in part.captures_iter(&found[1]) {
+            // A number too large to read is further than any reset.
+            let Ok(n) = unit[1].parse::<i64>() else {
+                return Some(cap);
+            };
+            let piece = match unit[2][..1].to_ascii_lowercase().as_str() {
+                "d" => Span::try_days(n),
+                "h" => Span::try_hours(n),
+                "m" => Span::try_minutes(n),
+                _ => Span::try_seconds(n),
+            };
+            match piece.and_then(|piece| span.checked_add(&piece)) {
+                Some(sum) => span = sum,
+                None => return Some(cap),
+            }
+        }
+        let when = now
+            .checked_add_signed(span)
+            .map_or(cap, |when| when.timestamp_millis());
+        return Some(when.clamp(now_ms + 1, cap));
+    }
+
+    let at = regex::Regex::new(
+        r"(?i)(?:resets|try again at)\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?",
+    )
+    .ok()?;
+    let found = at.captures(error)?;
+    let hour: u32 = found[4].parse().ok()?;
+    let minute: u32 = found.get(5).map_or(Some(0), |m| m.as_str().parse().ok())?;
+    if !(1..=12).contains(&hour) {
+        return None;
+    }
+    let hour = hour % 12
+        + if found[6].eq_ignore_ascii_case("pm") {
+            12
+        } else {
+            0
+        };
+    let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+    let month = match found.get(1) {
+        Some(name) => Some(
+            [
+                "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+            ]
+            .iter()
+            .position(|month| month.eq_ignore_ascii_case(name.as_str()))? as u32
+                + 1,
+        ),
+        None => None,
+    };
+    let day = match found.get(2) {
+        Some(day) => Some(day.as_str().parse::<u32>().ok()?),
+        None => None,
+    };
+    let year = match found.get(3) {
+        Some(year) => Some(year.as_str().parse::<i32>().ok()?),
+        None => None,
+    };
+    let date = month.zip(day).map(|(month, day)| (year, month, day));
+    // The zone the answer names, as written ("Asia/Seoul"), else the one
+    // `now` is in: the computer's, which the plan's tool runs in.
+    let named = found
+        .get(7)
+        .and_then(|name| name.as_str().parse::<chrono_tz::Tz>().ok());
+    match named {
+        Some(zone) => next_at(&now.with_timezone(&zone), date, time),
+        None => next_at(&now, date, time),
+    }
+}
+
+/// The moment a stated reset at `time` (on `date`: year, month and day,
+/// when given) means, in `now`'s zone, in milliseconds. A time up to a few
+/// hours past is taken to be now and tried soon (a clock a little off); a
+/// time of day further past is tomorrow's, a date further past next year's.
+/// Never more than [`MAX_RESET_AHEAD_MS`] away.
+fn next_at<Tz: chrono::TimeZone>(
+    now: &chrono::DateTime<Tz>,
+    date: Option<(Option<i32>, u32, u32)>,
+    time: chrono::NaiveTime,
+) -> Option<i64> {
+    use chrono::{Datelike, NaiveDate};
+    let zone = now.timezone();
+    let today = now.date_naive();
+    let at = |date: NaiveDate| {
+        date.and_time(time)
+            .and_local_timezone(zone.clone())
+            .earliest()
+            .map(|when| when.timestamp_millis())
+    };
+    let now_ms = now.timestamp_millis();
+    let (stated, later) = match date {
+        Some((year, month, day)) => {
+            let stated = at(NaiveDate::from_ymd_opt(
+                year.unwrap_or(today.year()),
+                month,
+                day,
+            )?)?;
+            let later = match year {
+                Some(_) => None,
+                None => NaiveDate::from_ymd_opt(today.year() + 1, month, day).and_then(at),
+            };
+            (stated, later)
+        }
+        None => (at(today)?, today.succ_opt().and_then(at)),
+    };
+    let when = if stated > now_ms {
+        stated
+    } else if now_ms - stated <= JUST_PAST_MS {
+        now_ms + RESET_SOON_MS
+    } else {
+        later.unwrap_or(now_ms + RESET_SOON_MS)
+    };
+    Some(when.min(now_ms + MAX_RESET_AHEAD_MS))
 }
 
 /// The keys the settings offer, by the name each is kept under, with the
@@ -1580,6 +1738,8 @@ mod tests {
             codex: true,
             keys: vec!["anthropic".into(), "openai".into()],
             ollama: gemma.clone(),
+            ollama_here: true,
+            ollama_remote: Vec::new(),
         };
         // A plan chosen: that plan, then the model here; never the other
         // plan or a key, not even the same company's.
@@ -2409,6 +2569,177 @@ mod tests {
         }
     }
 
+    const LIMIT: &str = "Claude Code: You've hit your 5-hour limit · resets 4pm (Asia/Seoul)";
+
+    /// A limit never moves the minutes to another way off this computer:
+    /// not the other plan, not another company's key, not the same
+    /// company's key. Only a model here may take over (ADR 0002, 4).
+    #[test]
+    fn a_limit_moves_only_to_a_model_on_this_computer() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let all = ways(
+            true,
+            true,
+            &["anthropic", "openai", "gemini"],
+            &["gemma3:12b"],
+        );
+        let list = all.to_try(&claude);
+        assert!(list.len() > 2, "{list:?}");
+        let local = list.iter().position(Provider::is_local).unwrap();
+        assert_eq!(next_way(&list, 0, LIMIT), Some(local));
+
+        // Without a model here there is nothing to move to.
+        let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&claude);
+        assert_eq!(next_way(&away, 0, LIMIT), None);
+
+        // A key's limit or quota likewise stays with the company chosen.
+        let key = anthropic_key();
+        let list = all.to_try(&key);
+        let local = list.iter().position(Provider::is_local).unwrap();
+        assert_eq!(
+            next_way(
+                &list,
+                0,
+                "Anthropic answered 429 Too Many Requests: rate limit"
+            ),
+            Some(local)
+        );
+
+        // Other reasons to move on are as they were: the next way.
+        assert_eq!(
+            next_way(&list, 0, "Claude Code: Not logged in · Please run /login"),
+            Some(1)
+        );
+        assert_eq!(next_way(&list, 0, "connection refused"), None);
+        assert_eq!(next_way(&list, list.len() - 1, "Not logged in"), None);
+
+        // A key out of credit is like a limit: never another company.
+        let broke =
+            "Anthropic answered 400: Your credit balance is too low to access the Anthropic API.";
+        assert_eq!(next_way(&list, 0, broke), Some(local));
+        let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&key);
+        assert_eq!(next_way(&away, 0, broke), None);
+    }
+
+    /// The model on this computer that takes over after a limit is one that
+    /// runs here: Ollama's list is read as #213 reads it, so a cloud model
+    /// or one answered from a remote host never takes over.
+    #[test]
+    fn the_stand_in_after_a_limit_is_never_a_cloud_model() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let tags = serde_json::json!({ "models": [
+            { "name": "gpt-oss:120b-cloud", "size": 900 },
+            { "name": "kimi:cloud", "size": 800 },
+            { "name": "remote-big:latest", "size": 700, "remote_host": "https://ollama.com:443" },
+            { "name": "qwen3:8b", "size": 100 },
+        ]});
+        let mut here = ways(true, false, &["anthropic"], &[]);
+        here.ollama = listed_models(Some(tags.clone())).unwrap();
+        here.ollama_remote = remote_models(&tags);
+        let list = here.to_try(&claude);
+        let local = next_way(&list, 0, LIMIT).expect("a model here takes over");
+        assert_eq!(
+            list[local],
+            Provider::Ollama {
+                base_url: LOCAL_OLLAMA.into(),
+                model: "qwen3:8b".into(),
+            }
+        );
+        let only_cloud = serde_json::json!({ "models": [{ "name": "gpt-oss:120b-cloud" }] });
+        let mut away = ways(true, false, &["anthropic"], &[]);
+        away.ollama = listed_models(Some(only_cloud)).unwrap();
+        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT), None);
+    }
+
+    /// When a plan says when its limit resets, that is when the minutes
+    /// are written again.
+    #[test]
+    fn the_reset_time_is_read_from_the_plans_answer() {
+        use chrono::{FixedOffset, TimeZone};
+        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
+        let now = seoul.with_ymd_and_hms(2026, 11, 29, 13, 20, 0).unwrap();
+        let at = |y, mo, d, h, mi| {
+            seoul
+                .with_ymd_and_hms(y, mo, d, h, mi, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        assert_eq!(limit_resets_at(LIMIT, now), Some(at(2026, 11, 29, 16, 0)));
+        assert_eq!(
+            limit_resets_at("hit your limit · resets 4:30pm", now),
+            Some(at(2026, 11, 29, 16, 30))
+        );
+        // A time already past today is tomorrow's.
+        assert_eq!(
+            limit_resets_at("hit your limit · resets 9am", now),
+            Some(at(2026, 11, 30, 9, 0))
+        );
+        assert_eq!(
+            limit_resets_at(
+                "hit your weekly limit · resets Dec 3, 5am (Asia/Seoul)",
+                now
+            ),
+            Some(at(2026, 12, 3, 5, 0))
+        );
+        // The zone named is the one meant.
+        assert_eq!(
+            limit_resets_at("hit your limit · resets 4pm (UTC)", now),
+            Some(at(2026, 11, 30, 1, 0))
+        );
+        assert_eq!(
+            limit_resets_at("usage limit. Try again in 2 hours 5 minutes.", now),
+            Some(at(2026, 11, 29, 15, 25))
+        );
+        assert_eq!(
+            limit_resets_at("usage limit. Try again in 1 day 3 hours.", now),
+            Some(at(2026, 11, 30, 16, 20))
+        );
+        assert_eq!(
+            limit_resets_at("usage limit. Try again at 4:05 PM.", now),
+            Some(at(2026, 11, 29, 16, 5))
+        );
+        assert_eq!(limit_resets_at("usage limit reached", now), None);
+        assert_eq!(limit_resets_at("resets 25pm", now), None);
+        // Codex's dated form, with an ordinal and the year.
+        assert_eq!(
+            limit_resets_at("usage limit. Try again at Dec 3rd, 2026 5:00 PM.", now),
+            Some(at(2026, 12, 3, 17, 0))
+        );
+    }
+
+    /// A reset just past (a clock a little fast) is soon, not a day or a
+    /// year away; and no reset is ever more than about a week away, nor
+    /// can a huge number break the reading.
+    #[test]
+    fn a_reset_is_never_far_away() {
+        use chrono::{FixedOffset, TimeZone};
+        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
+        let now = seoul.with_ymd_and_hms(2026, 11, 29, 16, 3, 0).unwrap();
+        let now_ms = now.timestamp_millis();
+        let soon = |found: Option<i64>| {
+            let found = found.unwrap();
+            assert!(found > now_ms && found <= now_ms + 15 * 60_000, "{found}");
+        };
+        soon(limit_resets_at("hit your limit · resets 4pm", now));
+        soon(limit_resets_at("hit your limit · resets Nov 29, 4pm", now));
+        soon(limit_resets_at("Try again at Nov 29th, 2026 4:00 PM.", now));
+        let cap = now_ms + MAX_RESET_AHEAD_MS;
+        for far in [
+            "Try again in 500 days.",
+            "Try again in 100000000 days.",
+            "Try again in 99999999999999 hours.",
+            "hit your limit · resets Oct 1, 4pm",
+            "Try again at Dec 3rd, 2031 5:00 PM.",
+        ] {
+            let found = limit_resets_at(far, now).unwrap();
+            assert!(found > now_ms && found <= cap, "{far}: {found}");
+        }
+    }
+
     #[test]
     fn a_key_that_is_not_saved_gives_way_to_a_signed_in_plan() {
         let chosen = anthropic_key();
@@ -2451,10 +2782,10 @@ mod tests {
         assert_eq!(list[0].label(), "claude");
     }
 
-    /// A limit is waited out an hour at a time only when nothing tried
-    /// costs per call: a signed-in plan hit it, and no saved key was tried
-    /// before it. A key's per-minute limit partway through a long meeting
-    /// would otherwise rerun the paid calls every hour without end (#140).
+    /// A limit is waited out until it resets only when nothing tried costs
+    /// per call: a signed-in plan hit it, and no saved key was tried before
+    /// it. A key's per-minute limit partway through a long meeting would
+    /// otherwise rerun the paid calls at every reset without end (#140).
     #[test]
     fn only_a_plans_limit_is_waited_out_and_never_with_a_paid_key_tried() {
         let claude = Provider::ClaudeCli {

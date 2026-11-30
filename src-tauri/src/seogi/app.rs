@@ -71,10 +71,6 @@ const MAX_TRANSCRIBE_ATTEMPTS: u32 = 4;
 /// the user or the next start ([`minutes_next`]); the transcript is kept
 /// meanwhile.
 const MAX_MINUTES_ATTEMPTS: u32 = 12;
-/// How often minutes held up by a plan's limit are tried once their tries
-/// are used up: a weekly limit can outlast them, and the screen promises
-/// they are written once it lifts (#140).
-const LIMIT_WAIT_MS: i64 = 60 * 60_000;
 /// How often minutes with no way to be written look again for one (a
 /// sign-in, a saved key, a model on this computer). Waiting does not use up
 /// their tries.
@@ -230,9 +226,9 @@ struct Trouble {
     detail: String,
     /// Whether trying again could help.
     retry: bool,
-    /// Whether a limit it hit costs nothing to wait out by trying again
-    /// every hour ([`llm::waits_out_limit`]).
-    waits_out: bool,
+    /// When a signed-in plan's limit resets, in milliseconds, for minutes
+    /// that wait it out ([`wait_out_limit`]).
+    resets_at_ms: Option<i64>,
 }
 
 impl Trouble {
@@ -241,7 +237,7 @@ impl Trouble {
             code,
             detail: format!("{error:#}"),
             retry,
-            waits_out: false,
+            resets_at_ms: None,
         }
     }
 }
@@ -273,6 +269,9 @@ pub struct Secretary {
     calendar_status: Mutex<CalendarStatus>,
     /// What the banner window shows, if anything.
     banner: Mutex<Option<Banner>>,
+    /// The reset last told of for minutes waiting out a plan's limit, so
+    /// meetings waiting for the same reset are told of once.
+    limit_told: Mutex<i64>,
     /// The meeting shortcuts the system holds now; also held for the whole
     /// of a shortcut change.
     shortcuts: Mutex<recording::HeldShortcuts>,
@@ -323,6 +322,78 @@ fn transcribe_now<E>(
     Ok(outcome)
 }
 
+/// How long after a plan's limit resets the minutes are tried again, so the
+/// plan has surely let go of it.
+const AFTER_RESET_MS: i64 = 60_000;
+/// When a plan does not say when its limit resets, how long minutes wait
+/// before trying again.
+const LIMIT_UNSAID_MS: i64 = 60 * 60_000;
+/// Resets this close together are the same one, told of once.
+const SAME_RESET_MS: i64 = 10 * 60_000;
+
+/// Minutes whose plan hit its limit, with no model on this computer to
+/// write them instead, wait for the limit to reset and are written then
+/// (ADR 0002, 4). The try that met the limit is not counted: waiting is
+/// what the user was told, and a plan costs nothing per call. Returns
+/// whether to tell the user: once, not again for a meeting already waiting
+/// out a limit, nor for one waiting for a reset already told of.
+fn wait_out_limit(meeting: &mut Meeting, resets_at_ms: i64, told: &mut i64) -> bool {
+    let already_waiting = meeting.error == "summary_limit" && meeting.retry_at_ms > 0;
+    meeting.minutes_attempts = meeting.minutes_attempts.saturating_sub(1);
+    meeting.error = "summary_limit".to_string();
+    meeting.retry_at_ms = resets_at_ms + AFTER_RESET_MS;
+    if already_waiting || (resets_at_ms - *told).abs() < SAME_RESET_MS {
+        return false;
+    }
+    *told = resets_at_ms;
+    true
+}
+
+/// The one notice for minutes waiting out a plan's limit, saying when
+/// they are written: "구독 한도가 차서 오후 4시에 다시 써요", with the day
+/// when it is not today.
+fn limit_notice(korean: bool, resets_at_ms: i64, now: i64) -> String {
+    use chrono::{Local, TimeZone, Timelike};
+    let (Some(when), Some(today)) = (
+        Local.timestamp_millis_opt(resets_at_ms).single(),
+        Local.timestamp_millis_opt(now).single(),
+    ) else {
+        return if korean {
+            "구독 한도가 차서 한도가 풀리면 다시 써요".to_string()
+        } else {
+            "Your plan's limit is reached. The minutes will be written once it lifts.".to_string()
+        };
+    };
+    let days = (when.date_naive() - today.date_naive()).num_days();
+    if korean {
+        let half = if when.hour() < 12 { "오전" } else { "오후" };
+        let hour = match when.hour() % 12 {
+            0 => 12,
+            hour => hour,
+        };
+        let day = match days {
+            0 => String::new(),
+            1 => "내일 ".to_string(),
+            _ => when.format("%-m월 %-d일 ").to_string(),
+        };
+        let minute = match when.minute() {
+            0 => String::new(),
+            minute => format!(" {minute}분"),
+        };
+        format!("구독 한도가 차서 {day}{half} {hour}시{minute}에 다시 써요")
+    } else {
+        let day = match days {
+            0 => String::new(),
+            1 => "tomorrow ".to_string(),
+            _ => when.format("on %b %-d ").to_string(),
+        };
+        format!(
+            "Your plan's limit is reached. The minutes will be written {day}at {}.",
+            when.format("%-I:%M %p")
+        )
+    }
+}
+
 fn backoff_ms(attempts: u32) -> i64 {
     let index = (attempts.saturating_sub(1) as usize).min(BACKOFF_SECS.len() - 1);
     BACKOFF_SECS[index] * 1_000
@@ -337,21 +408,14 @@ enum MinutesNext {
     Stop,
 }
 
-/// What follows the `attempts`-th failure to write minutes with `code`:
-/// within their tries they come back sooner each time; past them a limit
-/// that costs nothing to wait out (`waits_out`: a signed-in plan's, with no
-/// paid key tried) is waited out an hour at a time, and anything else stops
-/// (#140).
-fn minutes_next(code: &str, retry: bool, waits_out: bool, attempts: u32) -> MinutesNext {
-    if !retry {
-        MinutesNext::Stop
-    } else if attempts < MAX_MINUTES_ATTEMPTS {
+/// What follows the `attempts`-th failure to write minutes: within their
+/// tries they come back sooner each time; past them, or when trying again
+/// cannot help, they stop (#140). A plan's limit never comes here: it is
+/// waited out until its reset without using up a try ([`wait_out_limit`]).
+fn minutes_next(retry: bool, attempts: u32) -> MinutesNext {
+    if retry && attempts < MAX_MINUTES_ATTEMPTS {
         MinutesNext::Again {
             after_ms: backoff_ms(attempts),
-        }
-    } else if code == "summary_limit" && waits_out {
-        MinutesNext::Again {
-            after_ms: LIMIT_WAIT_MS,
         }
     } else {
         MinutesNext::Stop
@@ -361,9 +425,9 @@ fn minutes_next(code: &str, retry: bool, waits_out: bool, attempts: u32) -> Minu
 /// What the user is told when minutes fail, besides the meeting itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MinutesNotice {
-    /// Their tries are used up and a plan's limit holds them: they are
-    /// written once it lifts.
-    WaitingOutLimit,
+    /// A plan's limit holds them: they are written after it resets, at
+    /// this time (ADR 0002, 4).
+    WaitingForReset(i64),
     /// Nothing tries again until the user asks.
     Stopped,
 }
@@ -379,25 +443,33 @@ struct AfterFailure {
 /// Writes into `meeting` that its minutes failed with `trouble` at `now`,
 /// and says what else to do. The cause stays in `error`, so the screen says
 /// why; minutes that stopped are told by their state alone: transcribed,
-/// an error, and `retry_at_ms` 0 (#140). The user hears once: when they stop,
-/// or when their tries run out and a plan's limit is waited out.
-fn minutes_failed(meeting: &mut Meeting, trouble: Trouble, now: i64) -> AfterFailure {
+/// an error, and `retry_at_ms` 0 (#140). A plan's limit (`resets_at_ms`)
+/// waits for the reset without using up a try and is told of once
+/// ([`wait_out_limit`], `told`); anything else uses a try and, when they
+/// stop, is told of then.
+fn minutes_failed(
+    meeting: &mut Meeting,
+    trouble: Trouble,
+    now: i64,
+    told: &mut i64,
+) -> AfterFailure {
     meeting.status = Status::Transcribed;
     meeting.stage.clear();
-    meeting.error = trouble.code.to_string();
     meeting.error_detail = trouble.detail;
-    match minutes_next(
-        trouble.code,
-        trouble.retry,
-        trouble.waits_out,
-        meeting.minutes_attempts,
-    ) {
+    if let Some(resets_at_ms) = trouble.resets_at_ms {
+        let tell = wait_out_limit(meeting, resets_at_ms, told);
+        return AfterFailure {
+            parked: false,
+            notice: tell.then_some(MinutesNotice::WaitingForReset(resets_at_ms)),
+        };
+    }
+    meeting.error = trouble.code.to_string();
+    match minutes_next(trouble.retry, meeting.minutes_attempts) {
         MinutesNext::Again { after_ms } => {
             meeting.retry_at_ms = now + after_ms;
             AfterFailure {
                 parked: false,
-                notice: (meeting.minutes_attempts == MAX_MINUTES_ATTEMPTS)
-                    .then_some(MinutesNotice::WaitingOutLimit),
+                notice: None,
             }
         }
         MinutesNext::Stop => {
@@ -434,6 +506,7 @@ impl Secretary {
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
+            limit_told: Mutex::new(0),
             shortcuts: Mutex::new(Default::default()),
             quiet,
         });
@@ -681,6 +754,127 @@ fn say<'a>(app: &AppHandle, korean: &'a str, english: &'a str) -> &'a str {
 mod tests {
     use super::*;
 
+    /// Minutes that wait out a plan's limit wait until it resets without
+    /// using up a try, and the user hears of it once: not again at each
+    /// reset that comes and goes still limited, and not once per meeting
+    /// waiting for the same reset (ADR 0002, 4).
+    #[test]
+    fn a_plans_limit_is_waited_out_with_one_notice() {
+        let now = 1_800_000_000_000;
+        let resets = now + 3 * 3_600_000;
+        let mut announced = 0;
+        let mut first = Meeting::new(now, Origin::Recorded, "a.wav");
+        first.minutes_attempts = 3;
+        assert!(wait_out_limit(&mut first, resets, &mut announced));
+        assert_eq!(first.minutes_attempts, 2);
+        assert_eq!(first.error, "summary_limit");
+        assert!(first.retry_at_ms >= resets && first.retry_at_ms <= resets + 5 * 60_000);
+
+        // Another meeting waiting for the same reset: no second notice.
+        let mut second = Meeting::new(now, Origin::Recorded, "b.wav");
+        second.minutes_attempts = 1;
+        assert!(!wait_out_limit(&mut second, resets, &mut announced));
+        assert_eq!(second.minutes_attempts, 0);
+
+        // Still limited after the reset (a weekly limit behind the daily
+        // one): the meeting keeps waiting, and says nothing more.
+        let later = resets + 24 * 3_600_000;
+        first.minutes_attempts += 1;
+        assert!(!wait_out_limit(&mut first, later, &mut announced));
+        assert_eq!(first.minutes_attempts, 2);
+        assert!(first.retry_at_ms >= later);
+    }
+
+    fn limit_trouble(resets_at_ms: Option<i64>) -> Trouble {
+        let mut trouble = Trouble::new(
+            "summary_limit",
+            anyhow::anyhow!("Claude Code: You've hit your limit · resets 4pm"),
+            true,
+        );
+        trouble.resets_at_ms = resets_at_ms;
+        trouble
+    }
+
+    /// The queue's handling of minutes that failed: a plan's limit waits
+    /// for its reset, uses no try, is not set aside, and is told of once;
+    /// any other failure counts a try and, at the last, is set aside.
+    #[test]
+    fn minutes_that_failed_on_a_plans_limit_wait_for_the_reset() {
+        let now = 1_800_000_000_000;
+        let resets = now + 2 * 3_600_000;
+        let mut told = 0;
+        let mut meeting = Meeting::new(now, Origin::Recorded, "a.wav");
+        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS;
+        let after = minutes_failed(&mut meeting, limit_trouble(Some(resets)), now, &mut told);
+        assert_eq!(after.notice, Some(MinutesNotice::WaitingForReset(resets)));
+        assert!(!after.parked);
+        assert_eq!(meeting.minutes_attempts, MAX_MINUTES_ATTEMPTS - 1);
+        assert_eq!(meeting.status, Status::Transcribed);
+        assert_eq!(meeting.error, "summary_limit");
+        assert!(meeting.retry_at_ms > resets);
+
+        // Tried again at the reset and still limited: no second notice.
+        meeting.minutes_attempts += 1;
+        let after = minutes_failed(&mut meeting, limit_trouble(Some(resets)), resets, &mut told);
+        assert_eq!(after.notice, None);
+        assert!(!after.parked);
+        assert_eq!(meeting.minutes_attempts, MAX_MINUTES_ATTEMPTS - 1);
+
+        // Any other failure: a try used, set aside at the last, told then.
+        let mut other = Meeting::new(now, Origin::Recorded, "b.wav");
+        other.minutes_attempts = 1;
+        let after = minutes_failed(&mut other, limit_trouble(None), now, &mut told);
+        assert_eq!(after.notice, None);
+        assert!(!after.parked);
+        assert_eq!(other.retry_at_ms, now + backoff_ms(1));
+        other.minutes_attempts = MAX_MINUTES_ATTEMPTS;
+        let after = minutes_failed(&mut other, limit_trouble(None), now, &mut told);
+        assert_eq!(after.notice, Some(MinutesNotice::Stopped));
+        assert!(after.parked);
+        assert_eq!(other.retry_at_ms, 0);
+    }
+
+    /// The notice says when, in plain words, today or another day.
+    #[test]
+    fn the_limit_notice_says_when() {
+        use chrono::{Local, TimeZone};
+        let at = |d, h, m| {
+            Local
+                .with_ymd_and_hms(2026, 11, d, h, m, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let now = at(29, 13, 0);
+        assert_eq!(
+            limit_notice(true, at(29, 16, 0), now),
+            "구독 한도가 차서 오후 4시에 다시 써요"
+        );
+        assert_eq!(
+            limit_notice(true, at(30, 9, 30), now),
+            "구독 한도가 차서 내일 오전 9시 30분에 다시 써요"
+        );
+        let dec = Local
+            .with_ymd_and_hms(2026, 12, 3, 0, 5, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(
+            limit_notice(true, dec, now),
+            "구독 한도가 차서 12월 3일 오전 12시 5분에 다시 써요"
+        );
+        assert_eq!(
+            limit_notice(false, at(29, 16, 0), now),
+            "Your plan's limit is reached. The minutes will be written at 4:00 PM."
+        );
+        assert_eq!(
+            limit_notice(false, at(30, 9, 30), now),
+            "Your plan's limit is reached. The minutes will be written tomorrow at 9:30 AM."
+        );
+        assert_eq!(
+            limit_notice(false, dec, now),
+            "Your plan's limit is reached. The minutes will be written on Dec 3 at 12:05 AM."
+        );
+    }
+
     #[test]
     fn a_read_that_panics_still_lets_the_calendars_be_read_again() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -762,75 +956,35 @@ mod tests {
     }
 
     /// Minutes that keep failing (#140): within their tries they come back
-    /// sooner, then a signed-in plan's limit is waited out an hour at a
-    /// time, as the screen says; anything else stops and waits for the
-    /// user, and so does a limit hit with a paid key, which trying every
-    /// hour would keep paying for.
+    /// sooner; past them, or when trying again cannot help, they stop and
+    /// wait for the user. A plan's limit is not counted here at all: it
+    /// waits for its reset ([`wait_out_limit`]).
     #[test]
-    fn minutes_that_keep_failing_wait_out_a_limit_and_stop_otherwise() {
+    fn minutes_that_keep_failing_stop_after_their_tries() {
         assert_eq!(
-            minutes_next("summary_model", true, false, 1),
+            minutes_next(true, 1),
             MinutesNext::Again { after_ms: 60_000 }
         );
         assert_eq!(
-            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS - 1),
+            minutes_next(true, MAX_MINUTES_ATTEMPTS - 1),
             MinutesNext::Again {
                 after_ms: 1_800_000
             }
         );
-        // A key's limit is tried again within the tries like anything else.
+        assert_eq!(minutes_next(true, MAX_MINUTES_ATTEMPTS), MinutesNext::Stop);
         assert_eq!(
-            minutes_next("summary_limit", true, false, MAX_MINUTES_ATTEMPTS - 1),
-            MinutesNext::Again {
-                after_ms: 1_800_000
-            }
-        );
-        assert_eq!(
-            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS),
-            MinutesNext::Again {
-                after_ms: LIMIT_WAIT_MS
-            }
-        );
-        assert_eq!(
-            minutes_next("summary_limit", true, true, MAX_MINUTES_ATTEMPTS + 30),
-            MinutesNext::Again {
-                after_ms: LIMIT_WAIT_MS
-            }
-        );
-        assert_eq!(LIMIT_WAIT_MS, 60 * 60_000);
-        // Past the tries, a limit hit with a paid key stops.
-        assert_eq!(
-            minutes_next("summary_limit", true, false, MAX_MINUTES_ATTEMPTS),
+            minutes_next(true, MAX_MINUTES_ATTEMPTS + 30),
             MinutesNext::Stop
         );
-        assert_eq!(
-            minutes_next("summary_model", true, false, MAX_MINUTES_ATTEMPTS),
-            MinutesNext::Stop
-        );
-        assert_eq!(
-            minutes_next("summary_model", true, true, MAX_MINUTES_ATTEMPTS),
-            MinutesNext::Stop
-        );
-        assert_eq!(
-            minutes_next("summary_model_refused", true, false, MAX_MINUTES_ATTEMPTS),
-            MinutesNext::Stop
-        );
-        assert_eq!(
-            minutes_next("summary_model", false, false, 1),
-            MinutesNext::Stop
-        );
-        assert_eq!(
-            minutes_next("summary_limit", false, true, 1),
-            MinutesNext::Stop
-        );
+        assert_eq!(minutes_next(false, 1), MinutesNext::Stop);
     }
 
-    fn a_failure(code: &'static str, waits_out: bool) -> Trouble {
+    fn a_failure(code: &'static str) -> Trouble {
         Trouble {
             code,
             detail: "it broke".to_string(),
             retry: true,
-            waits_out,
+            resets_at_ms: None,
         }
     }
 
@@ -838,7 +992,7 @@ mod tests {
     /// kept, so the screen says why; within the tries they come back later;
     /// on the twelfth failure they stop, parked with nothing to wait for
     /// (the state the screens read as "stopped"), and the user is told once;
-    /// a plan's limit is waited out instead, said once, then tried hourly.
+    /// a plan's limit waits for its reset instead, without using a try.
     #[test]
     fn a_failure_keeps_its_cause_and_the_twelfth_stops_and_says_so_once() {
         let now = 1_000_000;
@@ -846,7 +1000,12 @@ mod tests {
         meeting.status = Status::Working;
         meeting.stage = "writing_minutes".to_string();
         meeting.minutes_attempts = 3;
-        let after = minutes_failed(&mut meeting, a_failure("summary_model_refused", false), now);
+        let after = minutes_failed(
+            &mut meeting,
+            a_failure("summary_model_refused"),
+            now,
+            &mut 0,
+        );
         assert_eq!(
             after,
             AfterFailure {
@@ -861,7 +1020,12 @@ mod tests {
         assert_eq!(meeting.retry_at_ms, now + backoff_ms(3));
 
         meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS;
-        let after = minutes_failed(&mut meeting, a_failure("summary_model_refused", false), now);
+        let after = minutes_failed(
+            &mut meeting,
+            a_failure("summary_model_refused"),
+            now,
+            &mut 0,
+        );
         assert_eq!(
             after,
             AfterFailure {
@@ -877,33 +1041,28 @@ mod tests {
         assert_eq!(summary.error, "summary_model_refused");
         assert_eq!(summary.retry_at_ms, 0);
 
-        // A paid key's limit stops too, its cause kept.
-        let after = minutes_failed(&mut meeting, a_failure("summary_limit", false), now);
+        // A key's limit stops too, its cause kept.
+        let after = minutes_failed(&mut meeting, a_failure("summary_limit"), now, &mut 0);
         assert!(after.parked);
         assert_eq!(after.notice, Some(MinutesNotice::Stopped));
         assert_eq!(meeting.error, "summary_limit");
         assert_eq!(meeting.retry_at_ms, 0);
 
-        // A plan's limit: said once at the twelfth, then waited out hourly.
-        let after = minutes_failed(&mut meeting, a_failure("summary_limit", true), now);
+        // A plan's limit, even past the tries: it waits for its reset,
+        // neither stopped nor counted, and is told of once.
+        let mut told = 0;
+        let mut limited = a_failure("summary_limit");
+        limited.resets_at_ms = Some(now + 3_600_000);
+        let after = minutes_failed(&mut meeting, limited, now, &mut told);
         assert_eq!(
             after,
             AfterFailure {
                 parked: false,
-                notice: Some(MinutesNotice::WaitingOutLimit)
+                notice: Some(MinutesNotice::WaitingForReset(now + 3_600_000))
             }
         );
-        assert_eq!(meeting.retry_at_ms, now + LIMIT_WAIT_MS);
-        meeting.minutes_attempts = MAX_MINUTES_ATTEMPTS + 1;
-        let after = minutes_failed(&mut meeting, a_failure("summary_limit", true), now);
-        assert_eq!(
-            after,
-            AfterFailure {
-                parked: false,
-                notice: None
-            }
-        );
-        assert_eq!(meeting.retry_at_ms, now + LIMIT_WAIT_MS);
+        assert_eq!(meeting.minutes_attempts, MAX_MINUTES_ATTEMPTS - 1);
+        assert!(meeting.retry_at_ms > now + 3_600_000);
         assert_eq!(meeting.error, "summary_limit");
     }
 }
