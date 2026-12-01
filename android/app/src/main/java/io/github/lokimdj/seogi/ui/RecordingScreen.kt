@@ -94,7 +94,7 @@ fun RecordingScreen(
             Spacer(Modifier.height(30.dp))
             T(stringResource(R.string.saving), size = 18.sp, color = pal.t3, quiet = true)
             // Right after stopping, too: what happens next, and where (#232).
-            NeedsComputerLine(onGuide, Modifier.padding(top = 14.dp))
+            NeedsComputerLine(onGuide, Modifier.padding(top = 14.dp), strong = true)
         }
         return
     }
@@ -114,7 +114,7 @@ fun RecordingScreen(
             LevelBars(levels, Modifier.padding(top = 22.dp, bottom = 8.dp))
             T(stringResource(R.string.recording_note), size = 11.5.sp, color = pal.t3, quiet = true)
             // Always here, small: the minutes come from the computer, not from this phone (#232).
-            NeedsComputerLine(onGuide, Modifier.padding(top = 2.dp))
+            NeedsComputerLine(onGuide, Modifier.padding(top = 2.dp), strong = true)
         }
     }
     val marks: @Composable (Modifier) -> Unit = { modifier ->

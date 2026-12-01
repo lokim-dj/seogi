@@ -125,15 +125,19 @@ fun agoText(seenMs: Long, now: Long): String {
 /**
  * The quiet sentence that the computer's Seogi writes the minutes (#232):
  * always on the recording screen and while saving, and under recordings
- * here without minutes. A tap opens the guide.
+ * here without minutes. A tap opens the guide. [strong] (recording screen
+ * only, #236) makes it red and bold, so nobody recording misses it.
  */
 @Composable
-fun NeedsComputerLine(onGuide: () -> Unit, modifier: Modifier = Modifier) {
+fun NeedsComputerLine(onGuide: () -> Unit, modifier: Modifier = Modifier, strong: Boolean = false) {
     Row(
         modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onGuide).padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        T(stringResource(R.string.needs_computer), size = 11.5.sp, color = pal.t3, quiet = true, modifier = Modifier.weight(1f))
+        T(
+            stringResource(R.string.needs_computer), size = 11.5.sp,
+            color = if (strong) pal.rt else pal.t3, quiet = !strong, title = strong, modifier = Modifier.weight(1f),
+        )
         T("›", size = 12.5.sp, color = pal.t2, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
     }
 }
