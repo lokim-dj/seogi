@@ -1,6 +1,7 @@
 // The meeting report ("회의 보고서"): what goes in it, taken from the
 // minutes and the transcript alone. Page 1 is the one-page summary; then the
-// tasks, the story of the meeting, and a few lines as they were said. It is
+// tasks, the design choices when options were compared, the story of the
+// meeting, and a few lines as they were said. It is
 // meant to be read by someone who was not there, so it stays short: every
 // part has a cap, and what is cut is marked with "…". Nothing is written
 // anew — no model is asked — and a line quoted from the transcript keeps
@@ -8,6 +9,7 @@
 
 import type { Entry, Meeting, MinutesSection, Segment } from "@/bindings";
 import { isDecisions, shorten } from "./card";
+import { choiceOf, isChoices } from "./choices";
 import { sideOf, taskLine, titleNeeded } from "./tasks";
 import { pieces } from "./wordfix";
 
@@ -17,6 +19,8 @@ export const TASKS_MAX = 16;
 export const TASK_TEXT_MAX = 90;
 /** The longest owner or due date in the table. */
 export const TASK_NOTE_MAX = 24;
+/** The most rows of design choices; the rest are counted. */
+export const CHOICES_MAX = 12;
 /** The most parts of the story. */
 export const STORY_PARTS_MAX = 8;
 /** The longest paragraph of the story, in letters. */
@@ -62,6 +66,19 @@ export interface ReportTaskGroup {
   tasks: ReportTask[];
 }
 
+/** One area where options were compared (#239). */
+export interface ReportChoice {
+  area: string;
+  /** "정함: 3번", "미정: 정하지 않음", as the minutes write it. */
+  status: string;
+  decided: boolean;
+  /** The words it rests on, as transcribed. */
+  quote: string;
+  ms: number | null;
+  /** Marked "확인 필요". */
+  flagged: boolean;
+}
+
 export interface ReportStoryPart {
   title: string;
   text: string;
@@ -92,6 +109,8 @@ export interface Report {
   morePeople: number;
   /** Null when the minutes have no tasks: the part is left out. */
   tasks: { groups: ReportTaskGroup[]; more: number } | null;
+  /** Null when no options were compared: the part is left out. */
+  choices: { rows: ReportChoice[]; more: number } | null;
   /** Null when the minutes tell no story. */
   story: { parts: ReportStoryPart[]; more: number } | null;
   /** Empty when nothing in the minutes points at a line. */
@@ -352,6 +371,28 @@ function taskOf(
   };
 }
 
+function choicesOf(meeting: Meeting): Report["choices"] {
+  const entries = (meeting.minutes?.[0]?.sections ?? [])
+    .filter(isChoices)
+    .flatMap((section) => section.entries);
+  if (entries.length === 0) return null;
+  const rows = entries.slice(0, CHOICES_MAX).map((entry): ReportChoice => {
+    const choice = choiceOf(flat(entry.text));
+    return {
+      area: shorten(choice.area, 40),
+      status: shorten(choice.status, TASK_TEXT_MAX),
+      decided: choice.decided,
+      quote: shorten(flat(entry.sources[0]?.quote ?? ""), KEY_LINE_MAX),
+      ms: firstMs(entry),
+      flagged:
+        (entry.reasons ?? []).length > 0 ||
+        Boolean(entry.faint) ||
+        firstMs(entry) === null,
+    };
+  });
+  return { rows, more: entries.length - rows.length };
+}
+
 function storyOf(meeting: Meeting): Report["story"] {
   const minutes = meeting.minutes?.[0];
   const parts = (minutes?.story ?? [])
@@ -388,6 +429,7 @@ export function reportOf(meeting: Meeting, words: ReportWords): Report {
     people: people.slice(0, PEOPLE_MAX),
     morePeople: Math.max(0, people.length - PEOPLE_MAX),
     tasks: tasksOf(meeting, words),
+    choices: choicesOf(meeting),
     story: storyOf(meeting),
     lines: keyLines(meeting, words),
   };

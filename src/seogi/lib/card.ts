@@ -225,9 +225,11 @@ const NOT_SETTLED =
 type Heading = { key: string; title: string; kind?: string };
 const isOpen = (section: Heading) =>
   section.key === "open" || NOT_SETTLED.test(section.title);
-/** A part of the minutes that lists what was settled (not what is still open). */
+/** A part of the minutes that lists what was settled (not what is still open).
+ *  The design choices ("시안 결정") hold open rows too: not this. */
 export const isDecisions = (section: Heading) =>
   !isOpen(section) &&
+  section.key !== "choices" &&
   (section.key === "decisions" ||
     /결정|정한|합의|약속한|확정/.test(section.title));
 const isBudget = (section: Heading) =>

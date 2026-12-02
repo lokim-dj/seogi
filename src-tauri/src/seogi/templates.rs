@@ -15,6 +15,10 @@ use specta::Type;
 /// The key of the section unsettled things go to. Every template has one:
 /// the pipeline moves items there when their evidence is weak.
 pub const OPEN_SECTION: &str = "open";
+/// The key of the section of design choices (#239): one row per area where
+/// two or more options were compared. Optional: a template without it has
+/// no such rows, and minutes where nothing was compared have none either.
+pub const CHOICES_SECTION: &str = "choices";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Template {

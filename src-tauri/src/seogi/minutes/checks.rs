@@ -210,14 +210,16 @@ pub(super) fn reconcile(
     index: &Index<'_>,
     transcript: &Transcript,
 ) -> (u32, bool) {
-    // Facts and choices; tasks are read together later.
+    // Facts and choices; tasks are read together later, and the rows of
+    // design choices are put in order by area already.
     let candidates: Vec<usize> = entries
         .iter()
         .enumerate()
         .filter(|(_, (key, _))| {
-            template
-                .section(key)
-                .is_some_and(|section| section.kind != SectionKind::Actions)
+            key != CHOICES_SECTION
+                && template
+                    .section(key)
+                    .is_some_and(|section| section.kind != SectionKind::Actions)
         })
         .map(|(at, _)| at)
         .collect();
@@ -429,7 +431,10 @@ pub(super) fn likeness(a: &str, b: &str) -> f32 {
 /// Numbers must agree: "40만 원" and "280만 원" are different facts however
 /// alike the sentences around them.
 pub(super) fn same_thing(a: &Item, b: &Item) -> bool {
-    if a.section != b.section {
+    // Rows of design choices are one per area, put together by area (the
+    // last word standing) in `check_choices`: "객실 — 정함: 3번" and "욕실
+    // — 정함: 3번" read alike and are not the same.
+    if a.section != b.section || a.section == CHOICES_SECTION {
         return false;
     }
     let alike = likeness(&a.entry.text, &b.entry.text);

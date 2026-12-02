@@ -152,6 +152,8 @@ const en: Strings = {
     toCheck: "Check",
     done: "Done",
     moreTasks: "{{n}} more are in the minutes.",
+    choices: "Design choices",
+    moreChoices: "{{n}} more are in the minutes.",
     story: "How it went",
     moreStory: "{{n}} more parts are in the minutes.",
     lines: "Key lines",

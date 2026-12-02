@@ -174,6 +174,51 @@ async function check(name: string, repeat: number, maxPages: number) {
   );
   assert.ok(long.report.tasks!.more > 0);
   await check("consult_3spk", 1, 3);
+  // 시안 결정 (#239) has its part when options were compared.
+  {
+    const report = {
+      ...short.report,
+      choices: {
+        rows: [
+          {
+            area: "객실",
+            status: "정함: 3번",
+            decided: true,
+            quote: "객실은 3번으로 할게요",
+            ms: 6000,
+            flagged: false,
+          },
+          {
+            area: "1층 로비",
+            status: "미정: 실장님이 예산을 보고 조합해 고르기로 함",
+            decided: false,
+            quote: "로비는 제가 예산 보고 다음 주까지 정리해 드릴게요",
+            ms: 21000,
+            flagged: true,
+          },
+        ],
+        more: 0,
+      },
+    };
+    const { bytes } = await reportPdf(report, fonts, labels, cover);
+    if (process.env.REPORT_OUT)
+      writeFileSync(join(process.env.REPORT_OUT, "choices.pdf"), bytes);
+    const all = objects(bytes);
+    // Both weights' maps back to letters: the heading is set in bold.
+    const map = [...all.values()]
+      .filter(
+        (o) =>
+          o.includes("/FlateDecode") &&
+          streamOf(bytes, o).includes("beginbfchar"),
+      )
+      .map((o) => streamOf(bytes, o))
+      .join("");
+    for (const letter of "시안결정객실로비")
+      assert.ok(
+        map.includes(`<${letter.charCodeAt(0).toString(16).padStart(4, "0")}>`),
+        letter,
+      );
+  }
   console.log(
     `reportPdf: ok (${short.pages} and ${long.pages} pages, ${long.bytes} bytes)`,
   );
