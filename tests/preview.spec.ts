@@ -120,3 +120,72 @@ test("a transcript without minutes offers to write them again", async ({
     ),
   ).resolves.toMatchObject({ rewrite: true });
 });
+
+// A meeting is renamed after the fact (issue #238): its title on the minutes
+// turns into a box; Escape and an empty box keep the old name, Enter or a
+// click elsewhere saves the new one. The meeting's line has it in its menu.
+test("the title on the minutes renames the meeting in place", async ({
+  page,
+}) => {
+  await page.goto(`/src/seogi/preview/index.html?screen=minutes`, {
+    waitUntil: "networkidle",
+  });
+  const calls = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as {
+          __seogiCalls: { command: string; args: { title?: string } }[];
+        }
+      ).__seogiCalls.filter((call) => call.command === "seogi_rename_meeting"),
+    );
+  const heading = page.locator("article h1");
+  const old = (await heading.textContent()) ?? "";
+  const box = page.getByRole("textbox", { name: "회의 이름" });
+
+  // Escape leaves it as it was.
+  await heading.getByRole("button").click();
+  await expect(box).toBeFocused();
+  await box.fill("아무 이름");
+  await box.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(heading).toHaveText(old);
+
+  // Emptied, the old name comes back and nothing is saved.
+  await heading.getByRole("button").click();
+  await box.fill("   ");
+  await box.press("Enter");
+  await expect(heading).toHaveText(old);
+  expect(await calls()).toEqual([]);
+
+  // Enter saves.
+  await heading.getByRole("button").click();
+  await box.fill("  현장 견적 회의 ");
+  await box.press("Enter");
+  await expect(heading).toHaveText("현장 견적 회의");
+
+  // A click elsewhere saves too.
+  await heading.getByRole("button").click();
+  await box.fill("현장 견적 2차");
+  await page.locator(".a-meta").click();
+  await expect(heading).toHaveText("현장 견적 2차");
+  expect((await calls()).map((call) => call.args.title)).toEqual([
+    "현장 견적 회의",
+    "현장 견적 2차",
+  ]);
+});
+
+test("a meeting's line renames it from its menu", async ({ page }) => {
+  await page.goto(`/src/seogi/preview/index.html?screen=home`, {
+    waitUntil: "networkidle",
+  });
+  const line = page.locator(".a-line").first();
+  await line.hover();
+  await line.locator(".a-more").click();
+  await page.getByRole("menuitem", { name: "이름 바꾸기" }).click();
+  const box = page.getByRole("textbox", { name: "회의 이름" });
+  await expect(box).toBeFocused();
+  await box.fill("현장 견적 회의");
+  await box.press("Enter");
+  await expect(box).toHaveCount(0);
+  await expect(page.locator(".a-line").first()).toContainText("현장 견적 회의");
+});

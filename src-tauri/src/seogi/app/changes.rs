@@ -77,6 +77,65 @@ impl Secretary {
         self.save_edit(&meeting, &folder)
     }
 
+    /// Renames a meeting after the fact (#238): the record and the minutes'
+    /// heading at once, and the folder with them unless the meeting is being
+    /// transcribed or written up; then the folder follows when the queue lets
+    /// go of it. One being recorded is named on the recording screen.
+    pub fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        let folder = self.folder(id)?;
+        let status = Library::read(&folder)?.status;
+        if status == Status::Recording {
+            bail!(Refusal::Busy);
+        }
+        let in_hand = lock(&self.in_hand).as_deref() == Some(id);
+        let may_move = store::folder_may_move(status, in_hand);
+        let (meeting, now) = Library::rename(&folder, title, may_move)?;
+        {
+            let mut titles = lock(&self.titles);
+            if may_move {
+                titles.remove(id);
+            } else {
+                titles.insert(id.to_string(), meeting.title.clone());
+            }
+        }
+        if now != folder {
+            info!("Renamed the folder of {id} to {}", now.display());
+        }
+        // Written in the folder it is in now; the slot follows, and a
+        // meeting in Drive goes up again with its folder's new name.
+        self.save_edit(&meeting, &now)
+    }
+
+    /// Renames the folder of a meeting the user named while the queue held
+    /// it, once the queue has let go and the meeting is finished (#238). One
+    /// that waits to be tried again keeps the name for the queue, which
+    /// renames the folder when it is done.
+    pub(super) fn settle_title(&self, id: &str) {
+        let _editing = lock(&self.edit_lock);
+        if !lock(&self.titles).contains_key(id) {
+            return;
+        }
+        let Ok(folder) = self.folder(id) else {
+            lock(&self.titles).remove(id);
+            return;
+        };
+        let Ok(meeting) = Library::read(&folder) else {
+            return;
+        };
+        if !store::folder_may_move(meeting.status, false) {
+            return;
+        }
+        lock(&self.titles).remove(id);
+        let now = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
+        if now != folder {
+            info!("Renamed the folder of {id} to {}", now.display());
+            if let Err(e) = self.save_edit(&meeting, &now) {
+                warn!("Could not save {id} after renaming its folder: {e:#}");
+            }
+        }
+    }
+
     /// Candidate words for a meeting from its documents, without those it
     /// has already or the vocabulary knows.
     pub fn terms_from_documents(

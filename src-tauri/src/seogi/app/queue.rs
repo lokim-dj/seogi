@@ -81,7 +81,12 @@ impl Secretary {
                     if !self.quiet {
                         super::status::set_meeting_busy(&self.app, true);
                     }
-                    if let Err(e) = self.process(&id) {
+                    *lock(&self.in_hand) = Some(id.clone());
+                    let result = self.process(&id);
+                    *lock(&self.in_hand) = None;
+                    // A name given meanwhile renames the folder now (#238).
+                    self.settle_title(&id);
+                    if let Err(e) = result {
                         // The meeting's own record could not be read or
                         // written. Leave it be for a while, not in a spin.
                         error!("Could not work on {id}: {e:#}");
@@ -201,7 +206,9 @@ impl Secretary {
                 }
                 Err(trouble) => return self.set_back(&mut meeting, &folder, trouble),
             }
-            // The start time may be known better now; the folder is named by it.
+            // The start time may be known better now; the folder is named by
+            // it, and by a name the user gave meanwhile (#238).
+            self.take_given_title(&mut meeting);
             folder = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
             meeting.status = Status::Transcribed;
             meeting.stage.clear();
@@ -312,6 +319,7 @@ impl Secretary {
             meeting.total_ms += meeting.minutes_ms;
         }
 
+        self.take_given_title(&mut meeting);
         folder = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
         meeting.status = Status::Done;
         meeting.stage.clear();
@@ -535,6 +543,15 @@ impl Secretary {
             to_try.push(chosen);
         }
         to_try
+    }
+
+    /// Puts a name the user gave while the queue held the meeting on the
+    /// queue's own copy of it (#238).
+    fn take_given_title(&self, meeting: &mut Meeting) {
+        if let Some(title) = lock(&self.titles).get(&meeting.id) {
+            meeting.title = title.clone();
+            meeting.title_is_auto = false;
+        }
     }
 
     /// Saves what the queue changes of a meeting the user may be changing

@@ -115,7 +115,17 @@ impl Secretary {
 
     /// Writes the meeting to its folder and tells the screen.
     pub(super) fn save(&self, meeting: &Meeting, folder: &Path) -> Result<()> {
+        // A name the user gave while the queue worked on its own copy stands.
+        let given = lock(&self.titles).get(&meeting.id).cloned();
+        let meeting = &*store::with_title(meeting, given.as_deref());
         Library::save(meeting, folder)?;
+        self.saved(meeting, folder);
+        Ok(())
+    }
+
+    /// Notes a meeting just written to `folder` in its slot and tells the
+    /// screen.
+    fn saved(&self, meeting: &Meeting, folder: &Path) {
         let mut slot = Self::slot(meeting, folder);
         {
             let mut slots = lock(&self.slots);
@@ -136,7 +146,6 @@ impl Secretary {
             slots.insert(meeting.id.clone(), slot);
         }
         self.changed(&meeting.id);
-        Ok(())
     }
 
     /// [`save`] for a change the user made: what it changed of the things
