@@ -7,7 +7,7 @@
 //! sections follow folded under "자세히".
 
 use super::minutes::{Entry, Minutes, MinutesSection};
-use super::templates::{SectionKind, OPEN_SECTION};
+use super::templates::{SectionKind, CHOICES_SECTION, OPEN_SECTION};
 use super::transcript::{clock, Transcript};
 
 /// What the document says about the recording itself.
@@ -744,6 +744,28 @@ fn section_markdown(section: &MinutesSection) -> String {
     let mut out = format!("## {}\n\n", section.title);
     match section.kind {
         SectionKind::Actions => out.push_str(&task_lines(section, &[])),
+        // A design choice with the words it rests on, as the screen shows
+        // it: "객실 — 정함: 3번 「객실은 3번으로 할게요」".
+        SectionKind::Items if section.key == CHOICES_SECTION => {
+            for entry in &section.entries {
+                let quote = entry
+                    .sources
+                    .first()
+                    .map(|source| source.quote.trim())
+                    .filter(|quote| !quote.is_empty())
+                    .map_or(String::new(), |quote| format!(" 「{quote}」"));
+                out.push_str(&format!(
+                    "- {}{quote}{} {}\n",
+                    entry.text,
+                    if entry.needs_check() {
+                        " _(확인 필요)_"
+                    } else {
+                        ""
+                    },
+                    times(entry)
+                ));
+            }
+        }
         SectionKind::Items => {
             for entry in &section.entries {
                 out.push_str(&format!(

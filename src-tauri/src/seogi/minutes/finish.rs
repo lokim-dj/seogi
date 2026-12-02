@@ -145,9 +145,10 @@ pub(super) fn finish(
     // Facts and choices that may say different things of one matter.
     let facts: Vec<usize> = (0..cited.len())
         .filter(|&n| {
-            template
-                .section(&cited[n].0)
-                .is_some_and(|s| s.kind != SectionKind::Actions)
+            cited[n].0 != CHOICES_SECTION
+                && template
+                    .section(&cited[n].0)
+                    .is_some_and(|s| s.kind != SectionKind::Actions)
         })
         .collect();
     let said: Vec<super::facts::Said<'_>> = facts
@@ -595,6 +596,9 @@ pub(super) fn apply(
     }
     if found > 0 {
         info!("The finishing request found {found} items the reads had missed");
+        // A design choice found here is put in order as those of the reads
+        // were: written one way, a liking never decided, one row an area.
+        check_choices(entries);
         entries.sort_by_key(|(_, entry)| entry.sources.first().map_or(0, |s| s.ms));
     }
 
@@ -741,6 +745,7 @@ mod tests {
             "tasks": [{"ids": [1, 2], "promise": true, "owner": "우리(상담 담당)", "weight": 3}],
             "missed": [
                 {"line": 2, "section": "decisions", "text": "예산 안쪽으로 맞추기", "owner": "", "due": ""},
+                {"line": 2, "section": "choices", "text": "주방 — 정함: 1번 (고객은 1번 선호)", "owner": "", "due": ""},
                 {"line": 40, "section": "decisions", "text": "없는 줄", "owner": "", "due": ""}
             ],
             "summary": "도면을 다시 보내기로 하고 예산은 9,999만 원으로 했다.",
@@ -783,8 +788,11 @@ mod tests {
         assert!(tasks[0].reasons.contains(&CheckReason::DueUnclear));
         // Found among the lines that may be missed; not from a line that
         // was not offered.
-        assert_eq!(made.get(), 1);
+        assert_eq!(made.get(), 2);
         assert!(texts.contains(&"예산 안쪽으로 맞추기"));
+        // A design choice it found is checked as the reads' are (#239):
+        // a liking is not written as decided.
+        assert!(texts.contains(&"주방 — 미정: 정하지 않음, 1번 (고객은 1번 선호)"));
         assert_eq!(done.dropped, 2);
         // A number no item has: no summary line.
         assert!(done.summary.is_empty());

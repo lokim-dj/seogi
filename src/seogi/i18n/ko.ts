@@ -148,6 +148,8 @@ const ko = {
     toCheck: "확인 필요",
     done: "끝남",
     moreTasks: "외 {{n}}건은 회의록에 있습니다.",
+    choices: "시안 결정",
+    moreChoices: "외 {{n}}곳은 회의록에 있습니다.",
     story: "이야기의 흐름",
     moreStory: "뒷이야기 {{n}}개는 회의록에 있습니다.",
     lines: "주요 대사",

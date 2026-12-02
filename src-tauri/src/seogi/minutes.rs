@@ -30,6 +30,12 @@
 //!    (another site, the speaker's own home) are marked for a look by
 //!    machine before that, in [`super::facts`].
 //!
+//! 5c. **Design choices.** Where options were compared for one area (시안
+//!    1번·2번, A안·B안), the template's `choices` section has one row per
+//!    area, written one way by machine; a liking is never written as
+//!    decided (`minutes/choices.rs`, #239). The rows come from the same
+//!    requests as everything else.
+//!
 //! 6. **Tasks.** The tasks are read together once more: what is no promise
 //!    (something done already, or said in passing) goes, the same promise
 //!    told twice becomes one with every time it was said, and each gets who
@@ -64,6 +70,7 @@ use super::transcript::{clock, Segment, Transcript};
 use super::{amounts, claims, facts, feedback};
 
 mod checks;
+mod choices;
 mod extract;
 mod finish;
 mod pace;
@@ -76,6 +83,7 @@ mod test_help;
 mod verify;
 
 use checks::*;
+use choices::*;
 use extract::*;
 pub use pace::Pace;
 use pace::*;
@@ -882,6 +890,7 @@ fn write_by_windows(
     }
     let mut composed = compose(items);
     mark_sums(&mut composed.entries);
+    check_choices(&mut composed.entries);
 
     // 5. Verify.
     if stop() {

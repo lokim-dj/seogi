@@ -949,6 +949,7 @@ fn machine_checked(
 ) -> Vec<(String, Entry)> {
     let mut entries = compose(items).entries;
     mark_sums(&mut entries);
+    check_choices(&mut entries);
     let disagreeing = mark_disagreements(template, &mut entries, named, end_ms);
     if disagreeing > 0 {
         info!("Numbers that disagree with each other: {disagreeing}");
@@ -1177,5 +1178,63 @@ mod tests {
             .unwrap();
         assert_eq!(section_in(meeting, &templates, "our_tasks"), task.key);
         assert_eq!(section_in(meeting, &templates, "no_such"), OPEN_SECTION);
+    }
+
+    /// #239 on the way of a model elsewhere: the reads name lines for the
+    /// design choices as for anything else, and the same machine check puts
+    /// them in order; a liking read as decided is not written so.
+    #[test]
+    fn the_reads_give_design_choices_by_line_number() {
+        let transcript = compared();
+        let index = Index::new(&transcript);
+        let numbered = Numbered::new(
+            windows(&transcript, &[], &[], None, &[], usize::MAX)
+                .into_iter()
+                .next()
+                .unwrap(),
+        );
+        let template = consult();
+        assert!(section_list(&template).contains("- choices (시안 결정): "));
+        let templates = vec![template.clone()];
+        let input = test_input(&transcript, &templates);
+        let all = 1..=numbered.speech.len();
+        let number = |words: &str| {
+            (1..=numbered.speech.len())
+                .find(|&n| numbered.line(n).unwrap().text.contains(words))
+                .unwrap()
+        };
+        let said = |text: &str, lines: Vec<usize>| Said {
+            section: CHOICES_SECTION.into(),
+            text: text.into(),
+            owner: String::new(),
+            due: String::new(),
+            lines,
+        };
+        let items: Vec<Item> = [
+            said("객실 — 정함: 3번", vec![number("객실은 3번으로")]),
+            said("1층 로비 — 정함: A안", vec![number("A안이 마음에")]),
+        ]
+        .into_iter()
+        .filter_map(|said| item_from_lines(said, &all, &template, &numbered, &index, &transcript))
+        .collect();
+        let entries = machine_checked(items, &template, &transcript, &input, None);
+        let minutes = minutes_of(&template, &entries);
+        let choices = minutes
+            .sections
+            .iter()
+            .find(|s| s.key == CHOICES_SECTION)
+            .unwrap();
+        assert_eq!(choices.entries[0].text, "객실 — 정함: 3번");
+        assert_eq!(
+            choices.entries[0].sources[0].quote,
+            "객실은 3번으로 할게요."
+        );
+        assert_eq!(
+            choices.entries[1].text,
+            "1층 로비 — 미정: 정하지 않음, 기운 쪽: A안"
+        );
+        assert!(choices.entries[1]
+            .reasons
+            .contains(&CheckReason::NotSettled));
     }
 }
