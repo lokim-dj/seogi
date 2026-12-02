@@ -28,6 +28,7 @@ import UpdateNotice from "../components/UpdateNotice";
 import PermissionNotice from "../components/PermissionNotice";
 import SpeechModelNotice from "../components/SpeechModelNotice";
 import { ConfirmDelete, busy } from "../components/DeleteMeeting";
+import { TitleField } from "../components/RenameMeeting";
 import { NS } from "../i18n";
 import { clock, daysAgo, fullDay, hm, keysLabel, longDay } from "../lib/format";
 import { arrange, goingNow, nextAfter } from "../lib/upcoming";
@@ -439,6 +440,8 @@ function MeetingList({
     y: number;
   } | null>(null);
   const [deleting, setDeleting] = useState<MeetingSummary | null>(null);
+  // The meeting whose title is a box to rename it (#238).
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   useEffect(() => {
     if (finding) field.current?.focus();
@@ -571,6 +574,8 @@ function MeetingList({
                     meeting={meeting}
                     on={meeting.id === selected}
                     menuOpen={menu?.meeting.id === meeting.id}
+                    renaming={renaming === meeting.id}
+                    onRenamed={() => setRenaming(null)}
                     onOpen={() =>
                       openMeeting(
                         meeting.id,
@@ -604,6 +609,10 @@ function MeetingList({
           onClose={() => setMenu(null)}
           onOpen={() => {
             openMeeting(menu.meeting.id);
+            setMenu(null);
+          }}
+          onRename={() => {
+            setRenaming(menu.meeting.id);
             setMenu(null);
           }}
           onDelete={() => {
@@ -721,6 +730,7 @@ function RowMenu({
   meeting,
   onClose,
   onOpen,
+  onRename,
   onDelete,
 }: {
   x: number;
@@ -728,6 +738,7 @@ function RowMenu({
   meeting: MeetingSummary;
   onClose: () => void;
   onOpen: () => void;
+  onRename: () => void;
   onDelete: () => void;
 }) {
   const { t } = useTranslation(NS);
@@ -769,6 +780,17 @@ function RowMenu({
       >
         {t("trash.open")}
       </button>
+      {/* One being recorded is named on the recording screen. */}
+      {meeting.status !== "recording" ? (
+        <button
+          type="button"
+          role="menuitem"
+          className={MENU_ITEM}
+          onClick={onRename}
+        >
+          {t("rename.menu")}
+        </button>
+      ) : null}
       {excluded !== null ? (
         <button
           type="button"
@@ -850,12 +872,17 @@ function Row({
   meeting,
   on,
   menuOpen,
+  renaming,
+  onRenamed,
   onOpen,
   onMenu,
 }: {
   meeting: MeetingSummary;
   on: boolean;
   menuOpen: boolean;
+  /** The title is a box to rename the meeting (#238). */
+  renaming: boolean;
+  onRenamed: () => void;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
 }) {
@@ -873,6 +900,26 @@ function Row({
     .filter(Boolean)
     .join(", ");
   const title = meeting.title || t("untitled");
+  if (renaming) {
+    // Not a key while it holds the box: a key cannot hold one.
+    return (
+      <div className="a-line">
+        <div className="a-row on">
+          <span className="tm">{hm(meeting.started_at_ms)}</span>
+          <span className="ti">
+            <TitleField
+              id={meeting.id}
+              initial={meeting.title}
+              className="text-[15px]"
+              onDone={onRenamed}
+            />
+            {sub ? <span>{sub}</span> : null}
+          </span>
+          <Status meeting={meeting} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="a-line">
       <button
