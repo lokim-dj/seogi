@@ -27,6 +27,8 @@ data class MeetingDoc(
     @SerialName("marks_ms") val marksMs: List<Long> = emptyList(),
     /** Changes made before this (ms since 1970) were for a transcript or minutes since replaced. */
     @SerialName("edits_since") val editsSince: Long = 0,
+    /** False for words brought in without times (#216): the lines' times only keep them in order. */
+    val timed: Boolean = true,
     val speakers: List<Speaker> = emptyList(),
     val lines: List<Line> = emptyList(),
 ) {

@@ -90,6 +90,23 @@ secret is in the app.
 - A sidecar JSON is made once: a retry first looks for the one an earlier try
   made (its answer lost, or the list forgot its id) and updates it.
 
+## Sending a meeting's summary
+
+"보내기" on a meeting with minutes (issue #240) opens Android's share sheet
+with one of two things:
+
+- **한 장 요약 그림**: the computer's 4:5 chat picture (1080×1350), drawn on
+  the phone (`data/Card.kt` takes what the computer's `src/seogi/lib/card.ts`
+  takes; `ui/CardPicture.kt` draws it). It is drawn from the minutes as they
+  stand with every change made on either side, so it is never older than
+  them; a picture drawn before a change is not sent, and while it is drawn
+  again (or when it cannot be) only the text can be chosen. The computer's
+  `한 장 요약.png` is not taken from Drive. The picture goes through the app's
+  FileProvider from `cache/share/`, never as a `file://` address.
+- **요약 글**: the title, the day, the one-line summary, the tasks by group,
+  the decisions and what is still open, without times or quotes
+  (`data/Summary.kt`). It needs no network.
+
 ## 말로 입력 (dictation)
 
 A round microphone key floats over other apps. Hold it and speak, or tap to
