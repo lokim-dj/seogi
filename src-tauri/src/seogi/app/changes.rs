@@ -77,62 +77,59 @@ impl Secretary {
         self.save_edit(&meeting, &folder)
     }
 
-    /// Renames a meeting after the fact (#238): the record and the minutes'
-    /// heading at once, and the folder with them unless the meeting is being
-    /// transcribed or written up; then the folder follows when the queue lets
-    /// go of it. One being recorded is named on the recording screen.
+    /// Renames a meeting after the fact (#238): the record, the minutes'
+    /// heading and the folder. A meeting the queue has in hand is not
+    /// written here, since the queue saves its own copy without this lock:
+    /// the name is shown at once and every save of the queue carries it,
+    /// and the folder follows when the queue lets go. One being recorded
+    /// is named on the recording screen.
     pub fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
+        let title = store::safe_name(title);
+        if title.is_empty() {
+            bail!("a meeting's name cannot be empty");
+        }
         let _editing = lock(&self.edit_lock);
-        let folder = self.folder(id)?;
-        let status = Library::read(&folder)?.status;
+        let mut slots = lock(&self.slots);
+        let slot = slots
+            .get_mut(id)
+            .ok_or_else(|| anyhow!("there is no meeting {id}"))?;
+        let status = slot.summary.status;
         if status == Status::Recording {
             bail!(Refusal::Busy);
         }
         let in_hand = lock(&self.in_hand).as_deref() == Some(id);
-        let may_move = store::folder_may_move(status, in_hand);
-        let (meeting, now) = Library::rename(&folder, title, may_move)?;
-        {
-            let mut titles = lock(&self.titles);
-            if may_move {
-                titles.remove(id);
-            } else {
-                titles.insert(id.to_string(), meeting.title.clone());
-            }
+        if !store::folder_may_move(status, in_hand) {
+            slot.summary.title = title.clone();
+            drop(slots);
+            lock(&self.titles).insert(id.to_string(), title);
+            self.changed(id);
+            return Ok(());
         }
+        // The queue cannot take the meeting up while the meetings' lock is
+        // held, so the folder moves under it, and the slot follows at once.
+        let folder = slot.folder.clone();
+        let (meeting, now) = Library::rename(&folder, &title, true)?;
+        slot.folder = now.clone();
+        drop(slots);
+        lock(&self.titles).remove(id);
         if now != folder {
             info!("Renamed the folder of {id} to {}", now.display());
         }
-        // Written in the folder it is in now; the slot follows, and a
-        // meeting in Drive goes up again with its folder's new name.
+        // The slot and the screen follow, and a meeting in Drive goes up
+        // again with its folder's new name.
         self.save_edit(&meeting, &now)
     }
 
-    /// Renames the folder of a meeting the user named while the queue held
-    /// it, once the queue has let go and the meeting is finished (#238). One
-    /// that waits to be tried again keeps the name for the queue, which
-    /// renames the folder when it is done.
+    /// Writes a name the user gave while the queue held the meeting, and
+    /// renames its folder, once the queue has let go of it (#238). Called by
+    /// the queue's own thread, so nothing takes the meeting up meanwhile.
     pub(super) fn settle_title(&self, id: &str) {
-        let _editing = lock(&self.edit_lock);
-        if !lock(&self.titles).contains_key(id) {
+        let Some(title) = lock(&self.titles).get(id).cloned() else {
             return;
-        }
-        let Ok(folder) = self.folder(id) else {
+        };
+        if let Err(e) = self.rename_meeting(id, &title) {
+            warn!("Could not rename {id} after its work: {e:#}");
             lock(&self.titles).remove(id);
-            return;
-        };
-        let Ok(meeting) = Library::read(&folder) else {
-            return;
-        };
-        if !store::folder_may_move(meeting.status, false) {
-            return;
-        }
-        lock(&self.titles).remove(id);
-        let now = Library::retitle_folder(&folder, meeting.started_at_ms, &meeting.title);
-        if now != folder {
-            info!("Renamed the folder of {id} to {}", now.display());
-            if let Err(e) = self.save_edit(&meeting, &now) {
-                warn!("Could not save {id} after renaming its folder: {e:#}");
-            }
         }
     }
 

@@ -109,8 +109,12 @@ impl Secretary {
             .ok_or_else(|| anyhow!("there is no meeting {id}"))
     }
 
+    /// The meeting as saved, with a name the user gave it while the queue
+    /// holds it (#238).
     pub fn meeting(&self, id: &str) -> Result<Meeting> {
-        Library::read(&self.folder(id)?)
+        let meeting = Library::read(&self.folder(id)?)?;
+        let given = lock(&self.titles).get(id).cloned();
+        Ok(store::with_title(&meeting, given.as_deref()).into_owned())
     }
 
     /// Writes the meeting to its folder and tells the screen.

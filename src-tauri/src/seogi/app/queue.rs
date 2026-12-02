@@ -81,7 +81,6 @@ impl Secretary {
                     if !self.quiet {
                         super::status::set_meeting_busy(&self.app, true);
                     }
-                    *lock(&self.in_hand) = Some(id.clone());
                     let result = self.process(&id);
                     *lock(&self.in_hand) = None;
                     // A name given meanwhile renames the folder now (#238).
@@ -130,11 +129,15 @@ impl Secretary {
         if self.restart_gate.held() {
             return None;
         }
-        slots
+        let id = slots
             .iter()
             .filter(|(_, slot)| slot.due(now))
             .min_by_key(|(_, slot)| (slot.summary.status != Status::Queued, slot.queued_at_ms))
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id.clone())?;
+        // Taken in hand under the meetings' lock, the one a rename moves a
+        // folder under (#238): no folder moves once the queue has its path.
+        *lock(&self.in_hand) = Some(id.clone());
+        Some(id)
     }
 
     /// Whether nothing is waiting or being worked on. Minutes waiting for a

@@ -1065,10 +1065,11 @@ impl Meeting {
 }
 
 /// Whether a meeting's folder may be renamed now (#238): not while it is
-/// recorded, waits its turn or is transcribed or written up (`in_hand`: the
-/// queue is still finishing it), since those hold the folder's path.
+/// recorded or the queue has it in hand (`in_hand`, from taking it up until
+/// it is finished with), since those hold the folder's path. One waiting
+/// its turn, a way to write its minutes or the user's "try again" may move.
 pub fn folder_may_move(status: Status, in_hand: bool) -> bool {
-    matches!(status, Status::Done | Status::Failed) && !in_hand
+    !in_hand && !matches!(status, Status::Recording | Status::Working)
 }
 
 /// The meeting as it is to be saved, with the name the user gave it while
@@ -1461,13 +1462,18 @@ mod tests {
             .timestamp_millis();
         let folder = saved_with_minutes(&library, at, "녹음");
         assert!(!folder_may_move(Status::Working, false));
-        assert!(!folder_may_move(Status::Queued, false));
-        assert!(!folder_may_move(Status::Transcribed, false));
         assert!(!folder_may_move(Status::Recording, false));
+        assert!(
+            !folder_may_move(Status::Queued, true),
+            "the queue took it up"
+        );
         assert!(
             !folder_may_move(Status::Done, true),
             "the queue still holds it"
         );
+        // Waiting its turn or for a way to write the minutes: it may move.
+        assert!(folder_may_move(Status::Queued, false));
+        assert!(folder_may_move(Status::Transcribed, false));
 
         let (_, kept) = Library::rename(&folder, "견적 회의", false).unwrap();
         assert_eq!(kept, folder);
