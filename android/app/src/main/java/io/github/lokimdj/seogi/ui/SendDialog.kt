@@ -29,6 +29,7 @@ import io.github.lokimdj.seogi.data.MeetingDoc
 import io.github.lokimdj.seogi.data.SharePicture
 import io.github.lokimdj.seogi.data.Summary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.ZoneId
@@ -63,6 +64,8 @@ fun SendDialog(title: String, startedAt: Long, durationMs: Long, doc: MeetingDoc
                 }
             }
         }
+        // A draw of a card since replaced was cancelled: it neither stands nor fails.
+        ensureActive()
         made.onSuccess { drawn = Drawn(card, dark, it) }.onFailure { failed = true }
     }
     // Only a picture of the card as it is now; an older one is never sent.

@@ -17,19 +17,24 @@ import java.io.File
  * a `file://` address.
  */
 object Share {
-    /** Where the picture to send is written: `cache/share/`, the only place the FileProvider shows. */
+    /** Where the pictures to send are written: `cache/share/`, the only place the FileProvider shows. */
     private fun folder(context: Context) = File(context.cacheDir, "share")
 
-    /** Writes `picture` as `한 장 요약.png` for sending, over the one sent before. */
+    /** How long a picture written for sending is kept, so an app still reading one it was handed can finish. */
+    private const val KEEP_MS = 60 * 60 * 1000L
+
+    /**
+     * Writes `picture` as `한 장 요약.png` in a folder of its own, so a draw
+     * of an older card still running can never write over the picture of
+     * the card as it is now (issue #240). Folders older than an hour go.
+     */
     fun save(context: Context, picture: Bitmap): File {
-        val dir = folder(context).apply { mkdirs() }
+        val root = folder(context)
+        val now = System.currentTimeMillis()
+        root.listFiles()?.filter { now - it.lastModified() > KEEP_MS }?.forEach { it.deleteRecursively() }
+        val dir = File(root, "${now}-${System.nanoTime()}").apply { mkdirs() }
         val file = File(dir, context.getString(R.string.card_file))
-        val part = File(dir, "${file.name}.part")
-        part.outputStream().use { out -> check(picture.compress(Bitmap.CompressFormat.PNG, 100, out)) { "png" } }
-        if (!part.renameTo(file)) {
-            file.delete()
-            check(part.renameTo(file)) { "rename" }
-        }
+        file.outputStream().use { out -> check(picture.compress(Bitmap.CompressFormat.PNG, 100, out)) { "png" } }
         return file
     }
 
