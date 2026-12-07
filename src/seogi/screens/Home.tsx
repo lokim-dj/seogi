@@ -16,6 +16,7 @@ import {
 } from "@/bindings";
 import { useLength, useNow } from "../components/common";
 import { Marked } from "../components/Found";
+import { Mark } from "../components/Mark";
 import { around, has } from "../lib/found";
 import {
   CloseIcon,
@@ -298,7 +299,9 @@ function RecordLine({ onNote }: { onNote: (note: string) => void }) {
         style={{ width: 46, height: 46 }}
         aria-label={goingLabel ?? t("band.record")}
         onClick={() => void record(going ?? undefined)}
-      />
+      >
+        <Mark size={40} tight color="currentColor" />
+      </button>
       <button
         type="button"
         className="lbl p-0 border-0 bg-transparent"
@@ -1017,7 +1020,7 @@ function Status({ meeting }: { meeting: MeetingSummary }) {
     case "recording":
       return (
         <span className="st rt inline-flex items-center gap-2 justify-end">
-          <span className="live" aria-hidden="true" />
+          <Mark state="rec" size={12} tight />
           {t("home.recording")}
         </span>
       );
