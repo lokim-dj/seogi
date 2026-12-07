@@ -17,10 +17,23 @@
 use super::read::Said;
 use super::*;
 
-/// The most items put to the finishing request.
+/// The most items put to the finishing request of a meeting up to two
+/// hours, and of any meeting.
 pub(super) const MOST_ITEMS: usize = 60;
-/// The most characters of items and their lines in it.
-pub(super) const FINISH_CHARS: usize = 18_000;
+const MOST_ITEMS_EVER: usize = 110;
+/// Characters of items and their lines in it, for each item it may hold.
+const CHARS_PER_ITEM: usize = 300;
+/// The most characters of items and their lines in it, up to two hours.
+pub(super) const FINISH_CHARS: usize = MOST_ITEMS * CHARS_PER_ITEM;
+
+/// The most items put to the finishing request of a meeting that talked
+/// `talk_ms`: 60 up to two hours, then 25 more for each further hour, to
+/// 110. A long meeting's story is written from these, and with 60 a
+/// four-hour one told no more than a two-hour one. Still one request.
+pub(super) fn most_items(talk_ms: u64) -> usize {
+    let past = talk_ms.saturating_sub(2 * 3_600_000) as usize;
+    (MOST_ITEMS + past * 25 / 3_600_000).min(MOST_ITEMS_EVER)
+}
 /// The most items it may add from the lines that may hold something
 /// missed.
 const MOST_FOUND: usize = 10;
@@ -86,7 +99,12 @@ fn block(
 /// Which entries are put to the request, by position: tasks and decisions
 /// and the site first, then by weight, as many as fit; in the order they
 /// were said.
-fn chosen(template: &Template, entries: &[(String, Entry)], sizes: &[usize]) -> Vec<usize> {
+fn chosen(
+    template: &Template,
+    entries: &[(String, Entry)],
+    sizes: &[usize],
+    most: usize,
+) -> Vec<usize> {
     let mut order: Vec<usize> = (0..entries.len()).collect();
     order.sort_by_key(|&at| {
         let (key, entry) = &entries[at];
@@ -100,10 +118,10 @@ fn chosen(template: &Template, entries: &[(String, Entry)], sizes: &[usize]) -> 
     let mut taken: Vec<usize> = Vec::new();
     let mut used = 0;
     for at in order {
-        if taken.len() >= MOST_ITEMS {
+        if taken.len() >= most {
             break;
         }
-        if used + sizes[at] > FINISH_CHARS && !taken.is_empty() {
+        if used + sizes[at] > most * CHARS_PER_ITEM && !taken.is_empty() {
             continue;
         }
         used += sizes[at];
@@ -133,7 +151,7 @@ pub(super) fn finish(
         .map(|(key, entry)| block(template, key, entry, around, input.gaps))
         .collect();
     let sizes: Vec<usize> = blocks.iter().map(|b| b.chars().count() + 8).collect();
-    let picked = chosen(template, entries, &sizes);
+    let picked = chosen(template, entries, &sizes, most_items(talk_ms(input)));
     // The items by their number in the request (from 1), as they were.
     let cited: Vec<(String, Entry)> = picked.iter().map(|&at| entries[at].clone()).collect();
     let listing: String = picked
@@ -221,7 +239,8 @@ pub(super) fn finish(
          4. missed: '빠졌을 수 있는 줄' 가운데 회의록에 꼭 있어야 할 할 일이나 정한 것이 있으면, 그 줄 번호(line)와 함께 적습니다. 위 항목에 이미 있는 것은 넣지 않습니다. 없으면 비웁니다. 많아야 {MOST_FOUND}개.\n\
          5. summary: 누구와 무엇을 이야기했고 결론이 무엇인지, 사람이 말하듯 자연스러운 한 문장(100자 안쪽). 항목에 있는 내용만 쓰고 '~했다', '~하기로 했다'처럼 끝냅니다.\n\
          6. title: 이 녹음을 한눈에 알아볼 제목, 20자 안쪽. 날짜는 넣지 않습니다.\n\
-         7. story: 회의가 어떻게 시작했고, 무엇을 이야기했고, 어디서 의견이 갈렸고, 어떻게 정리됐는지를 짧은 소제목을 붙인 부분 3~6개(부분마다 2~4문장)로 씁니다. 문장은 '~했다'처럼 평서문으로 끝냅니다. 문장마다 근거 항목 번호(items)를 적고, supported가 아닌 항목은 쓰지 않습니다. 숫자, 금액, 날짜, 이름은 항목에 적힌 그대로 씁니다.{}",
+         7. story: 회의가 어떻게 시작했고, 무엇을 이야기했고, 어디서 의견이 갈렸고, 어떻게 정리됐는지를 {}로 씁니다. 회의에서 다룬 주제마다 한 부분이고, 긴 회의는 부분이 많습니다. 문장은 '~했다'처럼 평서문으로 끝냅니다. 문장마다 근거 항목 번호(items)를 적고, supported가 아닌 항목은 쓰지 않습니다. 숫자, 금액, 날짜, 이름은 항목에 적힌 그대로 씁니다.{}",
+        story_size(talk_ms(input)),
         match &feedback_rules {
             Some((feedback, _, _)) => format!(
                 "\n8. feedback: 아래 안내대로 상담 피드백을 씁니다. 점마다 근거 항목 번호(items)를 적습니다.\n{feedback}"
@@ -802,6 +821,36 @@ mod tests {
         assert_eq!(done.story[0].text, "도면을 다시 보내기로 했다.");
     }
 
+    /// #256: a meeting past two hours puts more items to the request, so
+    /// its story has more to tell; one request still.
+    #[test]
+    fn a_longer_meeting_puts_more_items_to_the_one_request() {
+        let h = 3_600_000;
+        assert_eq!(most_items(h), MOST_ITEMS);
+        assert_eq!(most_items(2 * h), MOST_ITEMS);
+        assert_eq!(most_items(3 * h), 85);
+        assert_eq!(most_items(4 * h), 110);
+        assert_eq!(most_items(6 * h), 110);
+        let template = consult();
+        let entries: Vec<(String, Entry)> = (0..120)
+            .map(|n| {
+                (
+                    "requests".to_string(),
+                    entry(&format!("항목 {n}"), n * 1_000),
+                )
+            })
+            .collect();
+        let sizes = vec![250; entries.len()];
+        assert_eq!(
+            chosen(&template, &entries, &sizes, most_items(4 * h)).len(),
+            110
+        );
+        assert_eq!(
+            chosen(&template, &entries, &sizes, MOST_ITEMS).len(),
+            MOST_ITEMS
+        );
+    }
+
     #[test]
     fn tasks_and_decisions_come_first_when_not_all_fit() {
         let template = consult();
@@ -812,7 +861,7 @@ mod tests {
             })
             .collect();
         let sizes = vec![400; entries.len()];
-        let picked = chosen(&template, &entries, &sizes);
+        let picked = chosen(&template, &entries, &sizes, MOST_ITEMS);
         assert!(picked.len() <= MOST_ITEMS);
         assert!(picked.iter().map(|&at| sizes[at]).sum::<usize>() <= FINISH_CHARS);
         // Every task is in, and they are in the order they were said.

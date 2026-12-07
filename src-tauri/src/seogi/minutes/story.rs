@@ -91,9 +91,31 @@ pub(super) fn summarize(
 
 /// The most of the items the story's writer reads, in characters.
 pub(super) const STORY_CHARS: usize = 14_000;
-/// The most parts a story has, and the most times shown with one.
-pub(super) const STORY_PARTS: usize = 6;
+/// The most parts any story has, however long the meeting, and the most
+/// times shown with one part.
+pub(super) const STORY_PARTS: usize = 16;
 pub(super) const STORY_TIMES: usize = 3;
+
+/// How long the meeting talked, to its last line.
+pub(super) fn talk_ms(input: &Input<'_>) -> u64 {
+    input.transcript.segments.last().map_or(0, |s| s.end_ms)
+}
+
+/// How many parts the story of a meeting that talked `talk_ms` is asked
+/// for, fewest and most: 3 to 6 up to about an hour and a quarter, then one
+/// more for each further 12 minutes, so two hours are told in 5 to 10
+/// parts and four in 8 to 16. Before, every meeting got 3 to 6 and two
+/// hours read like four (the maintainer, beside Plaud's longer notes).
+pub(super) fn story_parts(talk_ms: u64) -> (usize, usize) {
+    let most = ((talk_ms / 60_000) as usize / 12).clamp(6, STORY_PARTS);
+    (most.div_ceil(2), most)
+}
+
+/// What the request says of the story's size.
+pub(super) fn story_size(talk_ms: u64) -> String {
+    let (fewest, most) = story_parts(talk_ms);
+    format!("짧은 소제목을 붙인 부분 {fewest}~{most}개(부분마다 2~5문장)")
+}
 
 /// The story of the meeting in a few parts, each a heading and a paragraph
 /// written from the checked entries. Every sentence names the entries it
@@ -147,12 +169,15 @@ pub(super) fn tell(
         })
         .collect();
 
-    let system = "당신은 회의록에 들어갈 '이야기 요약'을 쓰는 서기입니다. 녹음에서 뽑아 확인을 마친 항목들이 번호, 말한 시각, 갈래와 함께 주어집니다.\n\n\
+    let system = format!(
+        "당신은 회의록에 들어갈 '이야기 요약'을 쓰는 서기입니다. 녹음에서 뽑아 확인을 마친 항목들이 번호, 말한 시각, 갈래와 함께 주어집니다.\n\n\
          - 회의가 어떻게 시작했고, 무엇을 이야기했고, 어디서 의견이 갈렸고, 어떻게 정리됐는지가 흐르듯 읽히게 씁니다. 항목을 나열하지 않습니다.\n\
-         - 짧은 소제목을 붙인 부분 3~6개로 나눕니다. 부분마다 2~4문장입니다.\n\
+         - {}로 나눕니다. 회의에서 다룬 주제마다 한 부분이고, 긴 회의는 부분이 많습니다.\n\
          - 문장은 '~했다', '~하기로 했다'처럼 평서문으로 끝냅니다. '~함', '~음', '~됨'으로 끝내지 않습니다.\n\
          - 숫자, 금액, 날짜, 이름은 항목에 적힌 그대로 살립니다.\n\
-         - 문장마다 그 문장의 근거가 된 항목 번호(items)를 적습니다. 항목에 없는 내용은 쓰지 않습니다.";
+         - 문장마다 그 문장의 근거가 된 항목 번호(items)를 적습니다. 항목에 없는 내용은 쓰지 않습니다.",
+        story_size(talk_ms(input))
+    );
     let user = format!(
         "녹음 종류: {}\n제목: {}\n\n확인을 마친 항목:\n{listing}",
         template.name,
@@ -188,7 +213,7 @@ pub(super) fn tell(
         "required": ["parts"],
         "additionalProperties": false
     });
-    let answer = ask_again(input, system, &user, &schema)?;
+    let answer = ask_again(input, &system, &user, &schema)?;
     let cited: Vec<&Entry> = chosen.iter().map(|&at| &entries[at].1).collect();
     Ok(Story {
         parts: draft_story(&answer, &cited),
@@ -627,6 +652,19 @@ mod tests {
     use super::super::test_help::*;
     use super::*;
     use crate::seogi::templates::built_in;
+
+    /// #256: the story grows with the meeting, from 3 to 6 parts for an
+    /// hour to 8 to 16 for four, and never past STORY_PARTS.
+    #[test]
+    fn a_longer_meeting_is_told_in_more_parts() {
+        let h = 3_600_000;
+        assert_eq!(story_parts(0), (3, 6));
+        assert_eq!(story_parts(h), (3, 6));
+        assert_eq!(story_parts(2 * h), (5, 10));
+        assert_eq!(story_parts(4 * h), (8, 16));
+        assert_eq!(story_parts(9 * h), (8, STORY_PARTS));
+        assert!(story_size(4 * h).contains("8~16"));
+    }
 
     #[test]
     fn a_story_keeps_only_sentences_that_rest_on_items() {
