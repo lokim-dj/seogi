@@ -96,10 +96,22 @@ pub(super) const STORY_CHARS: usize = 14_000;
 pub(super) const STORY_PARTS: usize = 16;
 pub(super) const STORY_TIMES: usize = 3;
 
-/// How long the meeting talked, to its last line.
+/// How long the meeting talked: to its last line, or by how much was said
+/// when that is longer, since a plain text brought in has a second a line
+/// (about 450 characters of Korean speech a minute).
 pub(super) fn talk_ms(input: &Input<'_>) -> u64 {
-    input.transcript.segments.last().map_or(0, |s| s.end_ms)
+    talk_of(&input.transcript.segments)
 }
+
+pub(super) fn talk_of(segments: &[Segment]) -> u64 {
+    let last = segments.last().map_or(0, |s| s.end_ms);
+    let said: u64 = segments.iter().map(|s| s.text.chars().count() as u64).sum();
+    last.max(said * 60_000 / SAID_PER_MINUTE)
+}
+
+/// Characters of Korean speech a minute, measured on the maintainer's
+/// consultations (49,824 in 110 minutes).
+const SAID_PER_MINUTE: u64 = 450;
 
 /// How many parts the story of a meeting that talked `talk_ms` is asked
 /// for, fewest and most: 3 to 6 up to about an hour and a quarter, then one
@@ -664,6 +676,27 @@ mod tests {
         assert_eq!(story_parts(4 * h), (8, 16));
         assert_eq!(story_parts(9 * h), (8, STORY_PARTS));
         assert!(story_size(4 * h).contains("8~16"));
+    }
+
+    /// A plain text brought in has a second a line; its length is read from
+    /// how much was said, so a long one is told as long.
+    #[test]
+    fn a_meeting_brought_in_as_text_is_as_long_as_what_was_said() {
+        let line = |at: u64, text: &str| Segment {
+            start_ms: at * 1_000,
+            end_ms: at * 1_000 + 1_000,
+            speaker: 0,
+            text: text.to_string(),
+            ..Segment::default()
+        };
+        let said = "가".repeat(450);
+        let text: Vec<Segment> = (0..240).map(|n| line(n, &said)).collect();
+        assert_eq!(talk_of(&text), 240 * 60_000);
+        assert_eq!(story_parts(talk_of(&text)), (8, 16));
+        // A recording's own times stand when they are longer.
+        let quiet = vec![line(0, "네"), line(7_200, "네")];
+        assert_eq!(talk_of(&quiet), 7_201_000);
+        assert_eq!(talk_of(&[]), 0);
     }
 
     #[test]
