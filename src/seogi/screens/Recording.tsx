@@ -96,11 +96,17 @@ export default function Recording() {
 
       <main className="a-recbig">
         <span role="status" className="state">
-          {/* No beating mark while nothing is being heard. */}
-          {recording.reconnecting ? null : <Mark state="rec" size={12} tight />}
-          {recording.reconnecting
-            ? t("recording.reconnecting")
-            : t("recording.on")}
+          {/* Recording is told by the mark alone, beating red, no words;
+              the words are for screen readers. While nothing is heard the
+              mark goes and the words come back: that needs a look. */}
+          {recording.reconnecting ? (
+            t("recording.reconnecting")
+          ) : (
+            <>
+              <Mark state="rec" size={34} tight className="overflow-visible" />
+              <span className="sr-only">{t("recording.on")}</span>
+            </>
+          )}
         </span>
         <div className="a-timer">{clock(elapsed)}</div>
         {recording.reconnecting ? (
