@@ -194,6 +194,26 @@
     <string name="e_keep">고치기</string>
     <string name="e_unsent">고친 것을 아직 드라이브에 보내지 못했어요. 폰에 남아 있고, 연결되면 보내요.</string>
     <string name="e_hint">할 일을 눌러 끝냄 표시, 줄이나 이름을 눌러 고칠 수 있어요. 컴퓨터에도 보입니다.</string>
+    <!-- sending a meeting's summary (#240) -->
+    <string name="s_send">보내기</string>
+    <string name="s_title">회의 요약 보내기</string>
+    <string name="s_picture">한 장 요약 그림</string>
+    <string name="s_picture_why">컴퓨터의 카톡용 그림과 같은 4:5 한 장</string>
+    <string name="s_picture_making">그림을 만드는 중…</string>
+    <string name="s_picture_failed">그림을 만들지 못했어요. 요약 글은 보낼 수 있어요.</string>
+    <string name="s_text">요약 글</string>
+    <string name="s_text_why">대화창에 붙여 넣기 좋은 글. 이름, 날짜, 할 일, 결정, 아직 안 정한 것</string>
+    <string name="s_chooser">보낼 곳</string>
+    <string name="s_no_app">보낼 수 있는 앱이 없어요</string>
+    <string name="card_file">한 장 요약.png</string>
+    <string name="card_day">%1$d월 %2$d일 (%3$s)</string>
+    <string name="card_done">끝남</string>
+    <string name="card_more">외 %1$d개</string>
+    <string name="card_numbers">숫자</string>
+    <string name="card_flow">흐름</string>
+    <string name="card_share">말한 비율</string>
+    <string name="card_foot">회의록에 있는 것만 · 작은 숫자는 녹음 위치</string>
+    <string name="untitled">제목 없는 녹음</string>
     <string name="p_play">듣기</string>
     <string name="p_pause">멈춤</string>
     <string name="p_download">눌러서 녹음 내려받기 · %1$s</string>
