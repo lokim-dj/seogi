@@ -577,22 +577,25 @@ mod tests {
     /// the slowest of each.
     #[test]
     fn a_slow_request_does_not_hold_the_others() {
-        let things: Vec<u64> = vec![600, 100, 100, 100, 100, 100, 100, 100, 100];
-        let started = Instant::now();
+        let things: Vec<u64> = vec![1000, 100, 100, 100, 100, 100, 100, 100, 100];
+        let order = std::sync::Mutex::new(Vec::new());
         let (results, finished) = in_turns(
             &things,
             &|| 3,
-            &|_, &ms: &u64| {
+            &|at, &ms: &u64| {
                 std::thread::sleep(Duration::from_millis(ms));
+                order.lock().unwrap().push(at);
                 ms
             },
             &|_, _| true,
         );
         assert!(finished);
         assert_eq!(results, things);
-        // The slow one and the eight quick ones beside it (600 ms), not a
-        // round held by the slow one and then two more rounds (800 ms).
-        assert!(started.elapsed() < Duration::from_millis(750));
+        // The eight quick ones go on beside the slow one (done in about
+        // 400 ms of its 1000), so the slow one finishes last. Rounds of three
+        // held by the slow one would leave six quick ones after it. Order,
+        // not a stopwatch: a busy CI machine made a 750 ms limit fail.
+        assert_eq!(order.into_inner().unwrap().last(), Some(&0));
 
         // Fewer at once along the way: the extra workers stop taking more.
         let allowed = AtomicUsize::new(3);
