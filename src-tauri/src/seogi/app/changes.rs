@@ -77,6 +77,62 @@ impl Secretary {
         self.save_edit(&meeting, &folder)
     }
 
+    /// Renames a meeting after the fact (#238): the record, the minutes'
+    /// heading and the folder. A meeting the queue has in hand is not
+    /// written here, since the queue saves its own copy without this lock:
+    /// the name is shown at once and every save of the queue carries it,
+    /// and the folder follows when the queue lets go. One being recorded
+    /// is named on the recording screen.
+    pub fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
+        let title = store::safe_name(title);
+        if title.is_empty() {
+            bail!("a meeting's name cannot be empty");
+        }
+        let _editing = lock(&self.edit_lock);
+        let mut slots = lock(&self.slots);
+        let slot = slots
+            .get_mut(id)
+            .ok_or_else(|| anyhow!("there is no meeting {id}"))?;
+        let status = slot.summary.status;
+        if status == Status::Recording {
+            bail!(Refusal::Busy);
+        }
+        let in_hand = lock(&self.in_hand).as_deref() == Some(id);
+        if !store::folder_may_move(status, in_hand) {
+            slot.summary.title = title.clone();
+            drop(slots);
+            lock(&self.titles).insert(id.to_string(), title);
+            self.changed(id);
+            return Ok(());
+        }
+        // The queue cannot take the meeting up while the meetings' lock is
+        // held, so the folder moves under it, and the slot follows at once.
+        let folder = slot.folder.clone();
+        let (meeting, now) = Library::rename(&folder, &title, true)?;
+        slot.folder = now.clone();
+        drop(slots);
+        lock(&self.titles).remove(id);
+        if now != folder {
+            info!("Renamed the folder of {id} to {}", now.display());
+        }
+        // The slot and the screen follow, and a meeting in Drive goes up
+        // again with its folder's new name.
+        self.save_edit(&meeting, &now)
+    }
+
+    /// Writes a name the user gave while the queue held the meeting, and
+    /// renames its folder, once the queue has let go of it (#238). Called by
+    /// the queue's own thread, so nothing takes the meeting up meanwhile.
+    pub(super) fn settle_title(&self, id: &str) {
+        let Some(title) = lock(&self.titles).get(id).cloned() else {
+            return;
+        };
+        if let Err(e) = self.rename_meeting(id, &title) {
+            warn!("Could not rename {id} after its work: {e:#}");
+            lock(&self.titles).remove(id);
+        }
+    }
+
     /// Candidate words for a meeting from its documents, without those it
     /// has already or the vocabulary knows.
     pub fn terms_from_documents(

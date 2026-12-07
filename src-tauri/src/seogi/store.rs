@@ -18,9 +18,10 @@
 //! words as transcribed stay in `Segment::text` and in `전사.txt`; the
 //! minutes, `회의록.md` and searching read the user's words.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use log::warn;
 use serde::{Deserialize, Serialize};
@@ -950,6 +951,29 @@ impl Library {
         }
     }
 
+    /// Gives a meeting the name the user typed (#238): the record and the
+    /// first line of the minutes document say it at once, and the folder is
+    /// renamed by [`retitle_folder`](Self::retitle_folder) when `move_folder`
+    /// (the meeting is not being recorded or worked on). The recording and
+    /// the other files keep their names inside it. Returns the meeting and
+    /// where its folder is now; a name with nothing left in it is refused.
+    pub fn rename(folder: &Path, title: &str, move_folder: bool) -> Result<(Meeting, PathBuf)> {
+        let title = safe_name(title);
+        if title.is_empty() {
+            bail!("a meeting's name cannot be empty");
+        }
+        let mut meeting = Self::read(folder)?;
+        meeting.title = title;
+        meeting.title_is_auto = false;
+        Self::save(&meeting, folder)?;
+        let folder = if move_folder {
+            Self::retitle_folder(folder, meeting.started_at_ms, &meeting.title)
+        } else {
+            folder.to_path_buf()
+        };
+        Ok((meeting, folder))
+    }
+
     /// Every meeting in the library with its folder, newest first. A folder
     /// whose record cannot be read is skipped: one damaged file must not hide
     /// the rest.
@@ -1037,6 +1061,28 @@ impl Meeting {
             capture_note: self.capture_note.clone(),
             gaps: self.gaps.clone(),
         }
+    }
+}
+
+/// Whether a meeting's folder may be renamed now (#238): not while it is
+/// recorded or the queue has it in hand (`in_hand`, from taking it up until
+/// it is finished with), since those hold the folder's path. One waiting
+/// its turn, a way to write its minutes or the user's "try again" may move.
+pub fn folder_may_move(status: Status, in_hand: bool) -> bool {
+    !in_hand && !matches!(status, Status::Recording | Status::Working)
+}
+
+/// The meeting as it is to be saved, with the name the user gave it while
+/// the queue was working on a copy read before (#238).
+pub fn with_title<'a>(meeting: &'a Meeting, given: Option<&str>) -> Cow<'a, Meeting> {
+    match given {
+        Some(title) if title != meeting.title || meeting.title_is_auto => {
+            let mut meeting = meeting.clone();
+            meeting.title = title.to_string();
+            meeting.title_is_auto = false;
+            Cow::Owned(meeting)
+        }
+        _ => Cow::Borrowed(meeting),
     }
 }
 
@@ -1327,6 +1373,132 @@ mod tests {
         );
         assert!(renamed.is_dir() && !untitled.exists());
         assert_eq!(Library::retitle_folder(&second, at, "주간 회의"), second);
+    }
+
+    /// A meeting with minutes, saved in a new folder of `library`.
+    fn saved_with_minutes(library: &Library, at: i64, title: &str) -> PathBuf {
+        use crate::seogi::transcript::Transcript;
+        let folder = library.create_folder(at, title).unwrap();
+        let mut meeting = meeting("m1", at);
+        meeting.title = title.to_string();
+        meeting.audio_file = "녹음.wav".to_string();
+        meeting.transcript = Some(Transcript::default());
+        meeting.minutes = vec![minutes_with_tasks("요약", &[("도면 보내기", "", false)])];
+        meeting.status = Status::Done;
+        Library::save(&meeting, &folder).unwrap();
+        std::fs::write(folder.join("녹음.wav"), b"original").unwrap();
+        folder
+    }
+
+    fn first_line(folder: &Path) -> String {
+        std::fs::read_to_string(folder.join(MINUTES_NAME))
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// #238: a meeting renamed after the fact gets its folder renamed, and
+    /// the record and the minutes' heading say the new name; the recording
+    /// keeps its own name inside.
+    #[test]
+    fn a_renamed_meeting_moves_its_folder_and_heading() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().join("서기"));
+        let at = Local
+            .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
+            .unwrap()
+            .timestamp_millis();
+        let folder = saved_with_minutes(&library, at, "녹음");
+
+        let (meeting, moved) = Library::rename(&folder, "  견적/회의 ", true).unwrap();
+        assert_eq!(moved.file_name().unwrap(), "2026-11-24 1400 견적 회의");
+        assert!(moved.is_dir() && !folder.exists());
+        assert_eq!(meeting.title, "견적 회의");
+        assert!(!meeting.title_is_auto);
+        let read = Library::read(&moved).unwrap();
+        assert_eq!(read.title, "견적 회의");
+        assert_eq!(first_line(&moved), "# 견적 회의");
+        assert_eq!(std::fs::read(moved.join("녹음.wav")).unwrap(), b"original");
+        assert_eq!(library.scan().len(), 1, "still one meeting in the library");
+
+        // Nothing left of the name: refused, nothing changes.
+        assert!(Library::rename(&moved, " / ", true).is_err());
+        assert_eq!(Library::read(&moved).unwrap().title, "견적 회의");
+    }
+
+    /// #238: a name another folder already has keeps the folder where it is;
+    /// the meeting still takes the name.
+    #[test]
+    fn a_rename_to_a_taken_name_keeps_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().join("서기"));
+        let at = Local
+            .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
+            .unwrap()
+            .timestamp_millis();
+        let taken = library.create_folder(at, "주간 회의").unwrap();
+        let folder = saved_with_minutes(&library, at, "녹음");
+
+        let (meeting, kept) = Library::rename(&folder, "주간 회의", true).unwrap();
+        assert_eq!(kept, folder);
+        assert!(taken.is_dir() && folder.is_dir());
+        assert_eq!(meeting.title, "주간 회의");
+        assert_eq!(Library::read(&folder).unwrap().title, "주간 회의");
+        assert_eq!(first_line(&folder), "# 주간 회의");
+    }
+
+    /// #238: a meeting being transcribed or written up keeps its folder; the
+    /// name is saved at once and the folder follows when the work ends, as
+    /// the queue renames it then.
+    #[test]
+    fn a_meeting_in_progress_is_renamed_without_moving_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().join("서기"));
+        let at = Local
+            .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
+            .unwrap()
+            .timestamp_millis();
+        let folder = saved_with_minutes(&library, at, "녹음");
+        assert!(!folder_may_move(Status::Working, false));
+        assert!(!folder_may_move(Status::Recording, false));
+        assert!(
+            !folder_may_move(Status::Queued, true),
+            "the queue took it up"
+        );
+        assert!(
+            !folder_may_move(Status::Done, true),
+            "the queue still holds it"
+        );
+        // Waiting its turn or for a way to write the minutes: it may move.
+        assert!(folder_may_move(Status::Queued, false));
+        assert!(folder_may_move(Status::Transcribed, false));
+
+        let (_, kept) = Library::rename(&folder, "견적 회의", false).unwrap();
+        assert_eq!(kept, folder);
+        let read = Library::read(&folder).unwrap();
+        assert_eq!(read.title, "견적 회의");
+        assert_eq!(first_line(&folder), "# 견적 회의");
+
+        // The work ends: the folder takes the name the record has.
+        assert!(folder_may_move(Status::Done, false));
+        assert!(folder_may_move(Status::Failed, false));
+        let moved = Library::retitle_folder(&folder, read.started_at_ms, &read.title);
+        assert_eq!(moved.file_name().unwrap(), "2026-11-24 1400 견적 회의");
+    }
+
+    /// #238: the queue's own saves of a meeting it read before the user
+    /// renamed it keep the user's name.
+    #[test]
+    fn a_name_given_meanwhile_stands_over_the_queues_copy() {
+        let mut stale = meeting("m1", 0);
+        stale.title = "녹음".to_string();
+        stale.title_is_auto = true;
+        assert_eq!(with_title(&stale, None).title, "녹음");
+        let kept = with_title(&stale, Some("견적 회의"));
+        assert_eq!(kept.title, "견적 회의");
+        assert!(!kept.title_is_auto);
     }
 
     #[test]

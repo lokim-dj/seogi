@@ -1274,6 +1274,20 @@ mockIPC(
         meetings.push(...trashedRows.splice(0));
         meetings.sort((a, b) => b.started_at_ms - a.started_at_ms);
         return null;
+      case "seogi_rename_meeting": {
+        // As the backend does: the name, and the folder named after it.
+        const title = String(args.title).trim();
+        done.title = title;
+        const row = meetings.find((m) => m.id === args.id);
+        if (row) {
+          row.title = title;
+          row.folder = row.folder.replace(
+            /(\d{4}-\d{2}-\d{2} \d{4}).*$/,
+            `$1 ${title}`,
+          );
+        }
+        return null;
+      }
       case "seogi_set_meeting_info": {
         const info = args.info as Record<string, unknown>;
         const target = done as unknown as Record<string, unknown>;
