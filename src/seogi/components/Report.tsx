@@ -14,6 +14,7 @@ import { reportOf } from "../lib/report";
 import { reportLabels, reportPdf, type ReportFonts } from "../lib/reportPdf";
 import { readTtf } from "../lib/ttf";
 import { useLength } from "./common";
+import { SaveIcon } from "./icons";
 import {
   a4Picture,
   base64,
@@ -166,6 +167,7 @@ export function useReport(meeting: Meeting) {
       disabled={making}
       onClick={() => setState("making")}
     >
+      <SaveIcon />
       {t("report.save")}
     </button>
   );

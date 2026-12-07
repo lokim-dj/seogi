@@ -7,7 +7,7 @@ import { TimeKey, useHasAudio, useLength } from "../../components/common";
 import DocumentWords from "../../components/DocumentWords";
 import { Marked } from "../../components/Found";
 import Feedback from "../../components/Feedback";
-import { PlayGlyph } from "../../components/icons";
+import { PageIcon, PencilIcon, PlayGlyph } from "../../components/icons";
 import { useReport } from "../../components/Report";
 import { TitleField } from "../../components/RenameMeeting";
 import MeetingContext from "../../components/MeetingContext";
@@ -201,6 +201,7 @@ export function Sheet({
               ) : (
                 meeting.title || t("untitled")
               )}
+              <PencilIcon className="a-h1-pen" />
             </button>
           </h1>
         )}
@@ -212,6 +213,7 @@ export function Sheet({
               data-card-open=""
               onClick={onCard}
             >
+              <PageIcon />
               {t("card.open")}
             </button>
             {report.key}
