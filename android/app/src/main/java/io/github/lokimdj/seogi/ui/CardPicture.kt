@@ -184,7 +184,8 @@ object CardPicture {
         private fun mast(c: Canvas?, card: Card, top: Float): Float {
             var y = top
             val meta = listOfNotNull(
-                day(card.startedAtMs),
+                // An old 회의.json may have no start; no 1970 date then, like the text (Summary.text).
+                card.startedAtMs.takeIf { it > 0 }?.let { day(it) },
                 card.durationMs.takeIf { it > 0 }?.let { Format.length(it) },
                 card.kind,
             ).joinToString(" · ")
