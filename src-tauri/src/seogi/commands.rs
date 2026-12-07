@@ -23,7 +23,7 @@ use super::mac_calendar::{self, MacCalendar};
 use super::phone::PhoneStatus;
 use super::recorder::{self, Microphone};
 use super::sign_in::{self, SignIn, SignIns, Tool};
-use super::store::{Found, Meeting, MeetingSummary, Origin, MINUTES_NAME};
+use super::store::{Found, Meeting, MeetingSummary, Origin, Saved, MINUTES_NAME};
 use super::templates::{self, Template};
 use super::upload::{Backlog, DriveStatus};
 use super::vocab::Vocabulary;
@@ -1631,9 +1631,16 @@ pub fn seogi_reveal(
     let path = match what.as_str() {
         "minutes" => folder.join(MINUTES_NAME),
         "recording" => folder.join(secretary.meeting(&id).map_err(text)?.audio_file),
-        "card_png" => folder.join(card_file("png")?),
-        "card_pdf" => folder.join(card_file("pdf")?),
-        "report" => folder.join(card_file("report")?),
+        "card_png" | "card_pdf" | "report" => {
+            let kind = card_file(what.trim_start_matches("card_"))?;
+            let meeting = secretary.meeting(&id).map_err(text)?;
+            // Under the meeting's name, the folder's or the old fixed one (#241).
+            let in_folder = super::store::folder_title(&folder).unwrap_or_default();
+            kind.find(&folder, &[&meeting.title, &in_folder], &meeting.audio_file)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| folder.clone())
+        }
         _ => folder.clone(),
     };
     // Minutes not written yet: the folder they will be in.
@@ -1643,13 +1650,14 @@ pub fn seogi_reveal(
         .map_err(|e| e.to_string())
 }
 
-/// The name the one-page summary ("한 장 요약") is saved under in a
-/// meeting's folder, as a phone picture (`png`) or an A4 page (`pdf`); or
-/// the meeting report (`report`), whose first page is that A4 page.
-fn card_file(kind: &str) -> Result<String, String> {
+/// The kind of file the one-page summary ("한 장 요약") is saved as in a
+/// meeting's folder, a phone picture (`png`) or an A4 page (`pdf`); or the
+/// meeting report (`report`), whose first page is that A4 page.
+fn card_file(kind: &str) -> Result<Saved, String> {
     match kind {
-        "png" | "pdf" => Ok(format!("한 장 요약.{kind}")),
-        "report" => Ok("회의 보고서.pdf".to_string()),
+        "png" => Ok(Saved::CardPng),
+        "pdf" => Ok(Saved::CardPdf),
+        "report" => Ok(Saved::Report),
         _ => Err(format!("not a kind of summary: {kind}")),
     }
 }
@@ -1671,9 +1679,11 @@ fn card_bytes(data: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Saves the one-page summary the screen drew (`data`, base64) into the
-/// meeting's folder as 한 장 요약.png or 한 장 요약.pdf, or the meeting
-/// report as 회의 보고서.pdf (`kind` is `report`), replacing one saved
-/// before; nothing else in the folder is touched. Returns the file's path.
+/// meeting's folder as `<name> 한 장 요약.png` or `.pdf`, or the meeting
+/// report as `<name> 회의 보고서.pdf` (`kind` is `report`), with the
+/// meeting's name in front (#241). The one of that kind saved before, under
+/// this name, an older one or none, is replaced; nothing else in the
+/// folder is touched. Returns the file's path.
 #[tauri::command]
 #[specta::specta]
 pub async fn seogi_save_summary_card(
@@ -1684,10 +1694,9 @@ pub async fn seogi_save_summary_card(
 ) -> Result<String, String> {
     let secretary = secretary.inner().clone();
     off_screen(move || {
-        let name = card_file(&kind)?;
+        let kind = card_file(&kind)?;
         let bytes = card_bytes(&data)?;
-        let path = secretary.folder(&id).map_err(text)?.join(name);
-        super::store::write_atomically(&path, &bytes).map_err(text)?;
+        let path = secretary.save_file(&id, kind, &bytes).map_err(text)?;
         Ok(path.display().to_string())
     })
     .await
@@ -1830,9 +1839,9 @@ mod tests {
 
     #[test]
     fn the_summary_is_saved_only_as_png_or_pdf() {
-        assert_eq!(card_file("png").unwrap(), "한 장 요약.png");
-        assert_eq!(card_file("pdf").unwrap(), "한 장 요약.pdf");
-        assert_eq!(card_file("report").unwrap(), "회의 보고서.pdf");
+        assert_eq!(card_file("png").unwrap(), Saved::CardPng);
+        assert_eq!(card_file("pdf").unwrap(), Saved::CardPdf);
+        assert_eq!(card_file("report").unwrap(), Saved::Report);
         assert!(card_file("md").is_err());
         assert!(card_file("../x").is_err());
     }

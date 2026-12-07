@@ -19,7 +19,7 @@ import {
   type CardFormat,
   type CardLine,
 } from "../lib/card";
-import { clock, hm } from "../lib/format";
+import { baseName, clock, hm } from "../lib/format";
 import { A4_POINTS, jpegPdf } from "../lib/pdf";
 import { useLength, useSpeakerName } from "./common";
 import { Mark } from "./Mark";
@@ -34,9 +34,6 @@ const RATIO: Record<CardFormat, number> = { kakao: 5 / 4, a4: 297 / 210 };
 /** How much larger than the drawing the saved picture is: 1080 pixels wide
  *  for the phone picture, 200 dots an inch for the A4 page. */
 const SCALE: Record<CardFormat, number> = { kakao: 2, a4: 1654 / UNITS };
-
-/** The name the card is saved under in the meeting's folder. */
-export const CARD_FILE = "한 장 요약";
 
 /** "11월 20일 (금)", the day of the masthead. */
 function dayOf(ms: number, lang: string): string {
@@ -490,7 +487,7 @@ async function pdfOf(node: HTMLElement): Promise<Uint8Array> {
 }
 
 type Done =
-  | { what: "saved"; kind: "png" | "pdf" }
+  | { what: "saved"; kind: "png" | "pdf"; name: string }
   | { what: "copied" }
   | { what: "failed" };
 
@@ -563,7 +560,7 @@ export function SummaryCardDialog({
         base64(bytes),
       );
       if (result.status === "error") throw new Error(result.error);
-      return { what: "saved", kind };
+      return { what: "saved", kind, name: baseName(result.data) };
     });
 
   const copy = () =>
@@ -652,7 +649,7 @@ export function SummaryCardDialog({
           {busy
             ? t("card.making")
             : done?.what === "saved"
-              ? t("card.saved", { name: `${CARD_FILE}.${done.kind}` })
+              ? t("card.saved", { name: done.name })
               : done?.what === "copied"
                 ? t("card.copied")
                 : done?.what === "failed"

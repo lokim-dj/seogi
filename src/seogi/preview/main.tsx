@@ -1576,8 +1576,8 @@ mockIPC(
           data: args.data,
         };
         return args.kind === "report"
-          ? `/Users/me/Documents/서기/${done.id}/회의 보고서.pdf`
-          : `/Users/me/Documents/서기/${done.id}/한 장 요약.${String(args.kind)}`;
+          ? `/Users/me/Documents/서기/${done.id}/${done.title} 회의 보고서.pdf`
+          : `/Users/me/Documents/서기/${done.id}/${done.title} 한 장 요약.${String(args.kind)}`;
       case "seogi_copy_image":
         return null;
       case "seogi_meeting":

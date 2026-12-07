@@ -1804,9 +1804,11 @@ async seogiReveal(id: string, what: string) : Promise<Result<null, string>> {
 },
 /**
  * Saves the one-page summary the screen drew (`data`, base64) into the
- * meeting's folder as 한 장 요약.png or 한 장 요약.pdf, or the meeting
- * report as 회의 보고서.pdf (`kind` is `report`), replacing one saved
- * before; nothing else in the folder is touched. Returns the file's path.
+ * meeting's folder as `<name> 한 장 요약.png` or `.pdf`, or the meeting
+ * report as `<name> 회의 보고서.pdf` (`kind` is `report`), with the
+ * meeting's name in front (#241). The one of that kind saved before, under
+ * this name, an older one or none, is replaced; nothing else in the
+ * folder is touched. Returns the file's path.
  */
 async seogiSaveSummaryCard(id: string, kind: string, data: string) : Promise<Result<string, string>> {
     try {

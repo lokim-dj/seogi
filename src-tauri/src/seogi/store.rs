@@ -62,6 +62,173 @@ pub fn kept_name(name: &str) -> String {
     }
 }
 
+/// A file the user saves into a meeting's folder from the minutes (#241):
+/// the meeting report and the one-page summary as a picture or a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saved {
+    /// 회의 보고서.pdf
+    Report,
+    /// 한 장 요약.png
+    CardPng,
+    /// 한 장 요약.pdf
+    CardPdf,
+}
+
+impl Saved {
+    /// Every kind, in the order a rename goes through them.
+    pub const ALL: [Saved; 3] = [Saved::Report, Saved::CardPng, Saved::CardPdf];
+
+    /// The end of the file's name, and its whole name before #241.
+    pub fn tail(self) -> &'static str {
+        match self {
+            Saved::Report => "회의 보고서.pdf",
+            Saved::CardPng => "한 장 요약.png",
+            Saved::CardPdf => "한 장 요약.pdf",
+        }
+    }
+
+    /// The file's name for a meeting called `title`: the name in front,
+    /// cleaned as a folder's is (characters Mac or Windows refuse, a long
+    /// name cut), so the tail always stays whole. Without a name, the tail.
+    pub fn name(self, title: &str) -> String {
+        let title = safe_name(title);
+        if title.is_empty() {
+            self.tail().to_string()
+        } else {
+            format!("{title} {}", self.tail())
+        }
+    }
+
+    /// The files of this kind in `folder` that Seogi wrote, the newest
+    /// first: the old fixed name, or the name made from one of `titles`
+    /// (the meeting's names now and before). A file the user put there with
+    /// some other name is never one, nor `recording`, the meeting's
+    /// original. Compared as a Mac or Windows disk compares names.
+    pub fn find(self, folder: &Path, titles: &[&str], recording: &str) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut names = vec![name_key(self.tail())];
+        names.extend(titles.iter().map(|title| name_key(&self.name(title))));
+        let recording = name_key(recording);
+        let mut found: Vec<(std::time::SystemTime, PathBuf)> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter(|entry| {
+                let name = name_key(&entry.file_name().to_string_lossy());
+                name != recording && names.contains(&name)
+            })
+            .map(|entry| {
+                let at = entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                (at, entry.path())
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, path)| path).collect()
+    }
+
+    /// Writes this kind of file for the meeting `title` into `folder`, and
+    /// removes the one saved before under the old fixed name or the name
+    /// the folder still carries, so one of each kind is left. Returns where
+    /// it was written.
+    pub fn write(
+        self,
+        folder: &Path,
+        title: &str,
+        recording: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf> {
+        let path = folder.join(self.name(title));
+        write_atomically(&path, bytes)?;
+        let before = folder_title(folder).unwrap_or_default();
+        for old in self.find(folder, &[title, &before], recording) {
+            // The file just written, as the disk names it back, stays.
+            if !same_name(&old, &path) {
+                if let Err(e) = std::fs::remove_file(&old) {
+                    warn!("Could not remove {} ({e})", old.display());
+                }
+            }
+        }
+        Ok(path)
+    }
+
+    /// Gives the saved files in `folder` the meeting's new name `title`
+    /// when it changes (#238): the newest of each kind under the old fixed
+    /// name or one of `former` takes it, unless a file already has it. A
+    /// file that cannot be renamed keeps its name; it is still found.
+    pub fn rename_all(folder: &Path, former: &[&str], title: &str, recording: &str) {
+        for kind in Self::ALL {
+            let wanted = folder.join(kind.name(title));
+            let newest = kind.find(folder, former, recording).into_iter().next();
+            let Some(newest) = newest else {
+                continue;
+            };
+            if same_name(&newest, &wanted) || wanted.exists() {
+                continue;
+            }
+            if let Err(e) = std::fs::rename(&newest, &wanted) {
+                warn!("Could not rename {} ({e})", newest.display());
+            }
+        }
+    }
+}
+
+/// The meeting's name in its folder's name (`2026-11-24 1400 제목 (2)` →
+/// `제목`), what the saved files were named after when the folder was;
+/// none when the folder carries no name.
+pub fn folder_title(folder: &Path) -> Option<String> {
+    let name = folder.file_name()?.to_string_lossy().into_owned();
+    let rest = match name.strip_prefix("녹음 ") {
+        Some(rest) => rest.to_string(),
+        None => {
+            let mut parts = name.splitn(3, ' ');
+            let (day, time) = (parts.next()?, parts.next()?);
+            let stamped = day.len() == 10
+                && day.chars().all(|c| c.is_ascii_digit() || c == '-')
+                && time.len() == 4
+                && time.chars().all(|c| c.is_ascii_digit());
+            if !stamped {
+                return None;
+            }
+            parts.next()?.to_string()
+        }
+    };
+    // " (2)" after a name another folder had.
+    let spaced = format!(" {rest}");
+    let rest = match spaced.rsplit_once(" (") {
+        Some((head, number))
+            if number
+                .strip_suffix(')')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) =>
+        {
+            head.trim_start().to_string()
+        }
+        _ => rest,
+    };
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// A file's name as a Mac or Windows disk compares it: letter case and the
+/// way Korean letters are put together aside.
+fn name_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfc().collect::<String>().to_lowercase()
+}
+
+/// Whether two files in one folder have the same name, as a Mac or Windows
+/// disk compares them: letter case and the way Korean letters are put
+/// together aside.
+fn same_name(a: &Path, b: &Path) -> bool {
+    let key = |path: &Path| {
+        path.file_name()
+            .map(|name| name_key(&name.to_string_lossy()))
+    };
+    key(a) == key(b)
+}
+
 /// How a recording came to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -930,7 +1097,7 @@ impl Library {
     }
 
     /// Renames a meeting's folder once its title or its start time is known
-    /// better. The folder keeps its name if the new one is taken or the
+    /// better, and the saved report and summary with it (#241). The folder keeps its name if the new one is taken or the
     /// rename fails: a name is not worth losing track of a meeting for.
     /// The folder stays in the folder that holds it, not in whichever library is
     /// set now: the library may be changed while a meeting is being written.
@@ -943,7 +1110,15 @@ impl Library {
             return folder.to_path_buf();
         }
         match std::fs::rename(folder, &wanted) {
-            Ok(()) => wanted,
+            Ok(()) => {
+                // The saved report and summary follow the name (#241).
+                let before = folder_title(folder).unwrap_or_default();
+                let recording = Self::read(&wanted)
+                    .map(|meeting| meeting.audio_file)
+                    .unwrap_or_default();
+                Saved::rename_all(&wanted, &[&before], title, &recording);
+                wanted
+            }
             Err(e) => {
                 warn!("Could not rename {} ({e})", folder.display());
                 folder.to_path_buf()
@@ -954,7 +1129,8 @@ impl Library {
     /// Gives a meeting the name the user typed (#238): the record and the
     /// first line of the minutes document say it at once, and the folder is
     /// renamed by [`retitle_folder`](Self::retitle_folder) when `move_folder`
-    /// (the meeting is not being recorded or worked on). The recording and
+    /// (the meeting is not being recorded or worked on). The saved report
+    /// and one-page summary take the new name too (#241); the recording and
     /// the other files keep their names inside it. Returns the meeting and
     /// where its folder is now; a name with nothing left in it is refused.
     pub fn rename(folder: &Path, title: &str, move_folder: bool) -> Result<(Meeting, PathBuf)> {
@@ -963,6 +1139,8 @@ impl Library {
             bail!("a meeting's name cannot be empty");
         }
         let mut meeting = Self::read(folder)?;
+        let before = meeting.title.clone();
+        let in_folder = folder_title(folder).unwrap_or_default();
         meeting.title = title;
         meeting.title_is_auto = false;
         Self::save(&meeting, folder)?;
@@ -971,6 +1149,12 @@ impl Library {
         } else {
             folder.to_path_buf()
         };
+        Saved::rename_all(
+            &folder,
+            &[&before, &in_folder],
+            &meeting.title,
+            &meeting.audio_file,
+        );
         Ok((meeting, folder))
     }
 
@@ -1426,6 +1610,200 @@ mod tests {
         // Nothing left of the name: refused, nothing changes.
         assert!(Library::rename(&moved, " / ", true).is_err());
         assert_eq!(Library::read(&moved).unwrap().title, "견적 회의");
+    }
+
+    /// #241: a saved file carries the meeting's name, cleaned as a folder's
+    /// is; a long name is cut but the kind at its end stays whole.
+    #[test]
+    fn a_saved_file_is_named_after_its_meeting() {
+        assert_eq!(
+            Saved::Report.name("[본점]견적 미팅"),
+            "[본점]견적 미팅 회의 보고서.pdf"
+        );
+        assert_eq!(
+            Saved::CardPng.name("견적/회의: 1차?"),
+            "견적 회의 1차 한 장 요약.png"
+        );
+        assert_eq!(
+            Saved::CardPdf.name(" a\\b*c\"d<e>f|g\nh. "),
+            "a b c d e f g h 한 장 요약.pdf"
+        );
+        assert_eq!(Saved::Report.name(" / "), "회의 보고서.pdf");
+        let long = "가".repeat(200);
+        let name = Saved::CardPdf.name(&long);
+        assert!(name.ends_with(" 한 장 요약.pdf"), "{name}");
+        assert_eq!(name.chars().count(), 60 + " 한 장 요약.pdf".chars().count());
+        assert!(name.len() < 255, "fits a Mac or Windows name");
+    }
+
+    /// #241: the meeting's name is read back from its folder's name.
+    #[test]
+    fn a_folder_names_its_meeting() {
+        let title = |name: &str| folder_title(Path::new("/서기").join(name).as_path());
+        assert_eq!(title("2026-11-24 1400 주간 회의"), Some("주간 회의".into()));
+        assert_eq!(
+            title("2026-11-24 1400 주간 회의 (2)"),
+            Some("주간 회의".into())
+        );
+        assert_eq!(
+            title("2026-11-24 1400 1차 (견적)"),
+            Some("1차 (견적)".into())
+        );
+        assert_eq!(title("녹음 주간 회의"), Some("주간 회의".into()));
+        assert_eq!(title("2026-11-24 1400"), None);
+        assert_eq!(title("2026-11-24 1400 (2)"), None);
+        assert_eq!(title("내 폴더"), None);
+    }
+
+    /// #241: saving again leaves one file of each kind, the old fixed name
+    /// and the name the folder still carries replaced; other kinds, the
+    /// recording and the user's own files, even ones that end alike, stay.
+    #[test]
+    fn saving_again_replaces_the_older_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("2026-11-24 1400 옛 이름");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = folder.as_path();
+        for name in [
+            "회의 보고서.pdf",
+            "옛 이름 회의 보고서.pdf",
+            "옛 이름 한 장 요약.png",
+            "작년 회의 보고서.pdf",
+            "녹음.wav",
+            "메모.pdf",
+            "회의 보고서.pdf.txt",
+        ] {
+            std::fs::write(folder.join(name), b"old").unwrap();
+        }
+        let path = Saved::Report
+            .write(folder, "새 이름", "녹음.wav", b"new")
+            .unwrap();
+        assert_eq!(path, folder.join("새 이름 회의 보고서.pdf"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(
+            Saved::Report.find(folder, &["새 이름", "옛 이름"], "녹음.wav"),
+            vec![path.clone()]
+        );
+        assert!(!folder.join("회의 보고서.pdf").exists());
+        assert!(!folder.join("옛 이름 회의 보고서.pdf").exists());
+        for kept in [
+            "옛 이름 한 장 요약.png",
+            "작년 회의 보고서.pdf",
+            "녹음.wav",
+            "메모.pdf",
+            "회의 보고서.pdf.txt",
+        ] {
+            assert!(folder.join(kept).exists(), "{kept}");
+        }
+
+        // Saved again under the same name: still one, the new bytes.
+        Saved::Report
+            .write(folder, "새 이름", "녹음.wav", b"newer")
+            .unwrap();
+        assert_eq!(
+            Saved::Report.find(folder, &["새 이름"], "녹음.wav").len(),
+            1
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+    }
+
+    /// #241: the original is never taken for a saved file, whatever its name.
+    #[test]
+    fn the_recording_is_never_a_saved_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        std::fs::write(folder.join("한 장 요약.png"), b"original").unwrap();
+        assert!(Saved::CardPng
+            .find(folder, &[], "한 장 요약.png")
+            .is_empty());
+        Saved::CardPng
+            .write(folder, "회의", "한 장 요약.png", b"card")
+            .unwrap();
+        assert_eq!(
+            std::fs::read(folder.join("한 장 요약.png")).unwrap(),
+            b"original"
+        );
+    }
+
+    /// #241: a meeting renamed after the fact (#238) renames its saved
+    /// report and summary too; the recording and the user's files keep
+    /// their names.
+    #[test]
+    fn a_renamed_meeting_renames_its_saved_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().join("서기"));
+        let at = Local
+            .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
+            .unwrap()
+            .timestamp_millis();
+        let folder = saved_with_minutes(&library, at, "주간");
+        Saved::Report
+            .write(&folder, "주간", "녹음.wav", b"report")
+            .unwrap();
+        std::fs::write(folder.join("한 장 요약.png"), b"card").unwrap();
+        std::fs::write(folder.join("작년 회의 보고서.pdf"), b"mine").unwrap();
+
+        let (_, moved) = Library::rename(&folder, "견적/회의", true).unwrap();
+        assert_eq!(
+            std::fs::read(moved.join("견적 회의 회의 보고서.pdf")).unwrap(),
+            b"report"
+        );
+        assert_eq!(
+            std::fs::read(moved.join("견적 회의 한 장 요약.png")).unwrap(),
+            b"card"
+        );
+        assert!(!moved.join("주간 회의 보고서.pdf").exists());
+        assert!(!moved.join("한 장 요약.png").exists());
+        assert!(!moved.join("견적 회의 한 장 요약.pdf").exists());
+        assert_eq!(
+            std::fs::read(moved.join("작년 회의 보고서.pdf")).unwrap(),
+            b"mine"
+        );
+        assert_eq!(std::fs::read(moved.join("녹음.wav")).unwrap(), b"original");
+
+        // In place, as when the new folder name is taken: renamed all the same.
+        let (_, kept) = Library::rename(&moved, "주간 회의", false).unwrap();
+        assert_eq!(kept, moved);
+        assert!(moved.join("주간 회의 회의 보고서.pdf").exists());
+        assert!(moved.join("주간 회의 한 장 요약.png").exists());
+    }
+
+    /// #241: a name given while the queue held the meeting is on the record
+    /// before the folder moves; the files are found by the folder's old name.
+    /// A name the minutes give moves them along with the folder.
+    #[test]
+    fn saved_files_follow_the_folder_when_it_is_renamed_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::new(dir.path().join("서기"));
+        let at = Local
+            .with_ymd_and_hms(2026, 11, 24, 14, 0, 3)
+            .unwrap()
+            .timestamp_millis();
+        let folder = saved_with_minutes(&library, at, "주간");
+        Saved::CardPdf
+            .write(&folder, "주간", "녹음.wav", b"page")
+            .unwrap();
+        // The queue's save already carries the new name.
+        let mut meeting = Library::read(&folder).unwrap();
+        meeting.title = "견적 회의".to_string();
+        Library::save(&meeting, &folder).unwrap();
+
+        let (_, moved) = Library::rename(&folder, "견적 회의", true).unwrap();
+        assert_eq!(
+            std::fs::read(moved.join("견적 회의 한 장 요약.pdf")).unwrap(),
+            b"page"
+        );
+
+        let retitled = Library::retitle_folder(&moved, at, "자재 회의");
+        assert_eq!(retitled.file_name().unwrap(), "2026-11-24 1400 자재 회의");
+        assert_eq!(
+            std::fs::read(retitled.join("자재 회의 한 장 요약.pdf")).unwrap(),
+            b"page"
+        );
+        assert_eq!(
+            std::fs::read(retitled.join("녹음.wav")).unwrap(),
+            b"original"
+        );
     }
 
     /// #238: a name another folder already has keeps the folder where it is;

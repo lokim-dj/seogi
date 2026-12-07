@@ -1,5 +1,6 @@
 // The meeting report ("회의 보고서"): one key on the minutes saves
-// 회의 보고서.pdf in the meeting's folder, replacing the one saved before.
+// "<meeting name> 회의 보고서.pdf" in the meeting's folder (#241), replacing
+// the one saved before.
 // Page 1 is the one-page summary on A4 in light paper, drawn as the summary
 // card draws it; the rest is set as text in the bundled Pretendard. Made
 // from the meeting as it is now, with every edit and every speaker's name.
@@ -8,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type Meeting, type TalkStats } from "@/bindings";
 import { NS } from "../i18n";
-import { fullDay, hm } from "../lib/format";
+import { baseName, fullDay, hm } from "../lib/format";
 import { reportOf } from "../lib/report";
 import { reportLabels, reportPdf, type ReportFonts } from "../lib/reportPdf";
 import { readTtf } from "../lib/ttf";
@@ -22,9 +23,6 @@ import {
 } from "./SummaryCard";
 import mediumTtf from "pretendard/dist/public/static/alternative/Pretendard-Medium.ttf?url";
 import boldTtf from "pretendard/dist/public/static/alternative/Pretendard-Bold.ttf?url";
-
-/** The file's name in the meeting's folder. */
-export const REPORT_FILE = "회의 보고서.pdf";
 
 /** The two weights of the bundled Pretendard, read once. */
 let fonts: Promise<ReportFonts> | null = null;
@@ -54,7 +52,8 @@ function Maker({
   onDone,
 }: {
   meeting: Meeting;
-  onDone: (saved: boolean) => void;
+  /** The saved file's name, or null when it could not be made. */
+  onDone: (saved: string | null) => void;
 }) {
   const { t, i18n } = useTranslation(NS);
   const words = useCardWords();
@@ -104,12 +103,13 @@ function Maker({
         base64(bytes),
       );
       if (result.status === "error") throw new Error(result.error);
+      return baseName(result.data);
     };
     make().then(
-      () => onDone(true),
+      (name) => onDone(name),
       (error: unknown) => {
         console.error("report:", error);
-        onDone(false);
+        onDone(null);
       },
     );
   });
@@ -146,6 +146,7 @@ function Maker({
 export function useReport(meeting: Meeting) {
   const { t } = useTranslation(NS);
   const [state, setState] = useState<State>("idle");
+  const [name, setName] = useState("");
   const making = state === "making";
 
   // Another meeting: what was said about the last one goes, and a report
@@ -178,7 +179,7 @@ export function useReport(meeting: Meeting) {
         {state === "making"
           ? t("report.making")
           : state === "saved"
-            ? t("report.saved", { name: REPORT_FILE })
+            ? t("report.saved", { name })
             : t("report.failed")}
         {state === "saved" ? (
           <>
@@ -199,7 +200,9 @@ export function useReport(meeting: Meeting) {
     <Maker
       meeting={meeting}
       onDone={(saved) => {
-        if (shown.current === forId) setState(saved ? "saved" : "failed");
+        if (shown.current !== forId) return;
+        setName(saved ?? "");
+        setState(saved === null ? "failed" : "saved");
       }}
     />
   ) : null;
