@@ -95,6 +95,21 @@
                 android:resource="@xml/insert_service" />
         </service>
 
+        <!--
+            Hands the one-page summary picture to the app the user picks in
+            the share sheet (#240), as a content:// address that app may read
+            once; nothing else of Seogi's files is reachable through it.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
+
         <!-- Brings the floating key back after an update or a restart (dictation/KeyRestart.kt). -->
         <receiver
             android:name=".dictation.KeyRestart"

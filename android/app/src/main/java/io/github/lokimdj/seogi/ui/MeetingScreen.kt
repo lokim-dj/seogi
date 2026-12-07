@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
 import io.github.lokimdj.seogi.data.MeetingDoc
 import io.github.lokimdj.seogi.data.OtherEdit
+import io.github.lokimdj.seogi.data.Summary
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -89,9 +90,16 @@ fun MeetingScreen(
     var more by rememberSaveable { mutableStateOf(false) }
     // The line or speaker being changed: "line:<ms>" or "speaker:<id>".
     var changing by rememberSaveable { mutableStateOf<String?>(null) }
+    // "보내기" (#240): only for a meeting that has minutes.
+    var sending by rememberSaveable { mutableStateOf(false) }
+    val canSend = Summary.hasMinutes(doc)
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
-        BackBar(null, onBack, back = backTo ?: stringResource(R.string.home))
+        BackBar(
+            null, onBack, back = backTo ?: stringResource(R.string.home),
+            action = if (canSend) stringResource(R.string.s_send) else null,
+            onAction = { sending = true },
+        )
         LazyColumn(Modifier.weight(1f)) {
             item {
                 Column(Modifier.padding(top = 14.dp, bottom = 18.dp)) {
@@ -215,6 +223,9 @@ fun MeetingScreen(
             item { Spacer(Modifier.height(20.dp)) }
         }
         PlayLine(audio, play, onPlayAt, onPause, onStopDownload)
+    }
+    if (sending && doc != null && canSend) {
+        SendDialog(title, startedAt, durationMs, doc) { sending = false }
     }
     val what = changing
     if (doc != null && what != null) {
