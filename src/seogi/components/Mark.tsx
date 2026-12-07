@@ -1,7 +1,8 @@
-// Seogi's mark, the leaning oval (docs/icon), with the status dot in it:
-// none when idle, a clear red dot that blinks every 1.6 s while recording or
-// listening, a small faint dot that breathes every 2.6 s while working.
-// Reduced motion holds the dot still.
+// Seogi's mark, the leaning oval (docs/icon). The mark itself shows the
+// state: plain when idle; while recording or listening the whole mark turns
+// the seal red and beats calmly (two small beats, then a rest, every 1.4 s);
+// while working a small faint dot breathes in it every 2.6 s. Reduced motion
+// holds both still.
 
 export type MarkState = "idle" | "rec" | "busy";
 
@@ -17,7 +18,7 @@ export function Mark({
 }: {
   state?: MarkState;
   size?: number;
-  /** The stroke's colour; the dot is always the seal red. */
+  /** The mark's colour when not recording; recording is always the seal red. */
   color?: string;
   className?: string;
   /** Fill the box with the oval alone, no room around it (small sizes). */
@@ -31,36 +32,40 @@ export function Mark({
       aria-hidden="true"
       className={`seogi-mark ${className}`}
     >
-      <path d={OVAL} fill={color} />
-      {state === "idle" ? null : (
-        <circle
-          cx="50"
-          cy="50"
-          r="8.5"
-          fill="#e64537"
-          className={state === "rec" ? "mark-rec" : "mark-busy"}
-        />
-      )}
+      <path
+        d={OVAL}
+        fill={state === "rec" ? RED : color}
+        className={state === "rec" ? "mark-rec" : undefined}
+      />
+      {state === "busy" ? (
+        <circle cx="50" cy="50" r="8.5" fill={RED} className="mark-busy" />
+      ) : null}
       <style>{MARK_CSS}</style>
     </svg>
   );
 }
 
+/** The seal red: the app's token where there is one (a card saved as a
+ * picture has none). */
+const RED = "var(--red, #e64537)";
+
 const MARK_CSS = `
-.seogi-mark circle { transform-box: fill-box; transform-origin: center; }
-.mark-rec { animation: mark-blink 1.6s ease-in-out infinite; }
+.seogi-mark circle, .seogi-mark .mark-rec { transform-box: fill-box; transform-origin: center; }
+.mark-rec { animation: mark-beat 1.4s ease-in-out infinite; }
 .mark-busy { animation: mark-breathe 2.6s ease-in-out infinite; }
-@keyframes mark-blink {
-  0%, 55% { opacity: 1; }
-  72%, 88% { opacity: 0.18; }
-  100% { opacity: 1; }
+@keyframes mark-beat {
+  0% { transform: scale(1); }
+  12% { transform: scale(1.08); }
+  24% { transform: scale(1); }
+  36% { transform: scale(1.05); }
+  50%, 100% { transform: scale(1); }
 }
 @keyframes mark-breathe {
   0%, 100% { opacity: 0.35; transform: scale(0.72); }
   50% { opacity: 0.8; transform: scale(0.9); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mark-rec { animation: none; opacity: 1; }
+  .mark-rec { animation: none; }
   .mark-busy { animation: none; opacity: 0.6; transform: scale(0.8); }
 }
 `;

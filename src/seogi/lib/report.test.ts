@@ -485,4 +485,71 @@ assert.equal(
   assert.equal(keyLines(renamed, words)[0].speaker, "정다은");
 }
 
+// 시안 결정 (#239): one row per area, with how it stands and its words; no
+// part at all when nothing was compared.
+{
+  const base = meeting();
+  assert.equal(reportOf(base, words).choices, null);
+  const minutes = base.minutes![0];
+  const withChoices = meeting({
+    minutes: [
+      {
+        ...minutes,
+        sections: [
+          {
+            key: "choices",
+            title: "시안 결정",
+            kind: "items",
+            entries: [
+              {
+                text: "객실 — 정함: 3번",
+                owner: "",
+                due: "",
+                reasons: [],
+                sources: [{ ms: 20100, quote: "객실은 3번으로 할게요" }],
+              },
+              {
+                text: "1층 로비 — 미정: 정하지 않음, 기운 쪽: A안",
+                owner: "",
+                due: "",
+                reasons: ["not_settled"],
+                sources: [{ ms: 30500, quote: "A안이 마음에 드는데" }],
+              },
+            ],
+          },
+          ...minutes.sections,
+        ],
+      },
+    ],
+  });
+  const report = reportOf(withChoices, words);
+  assert.deepEqual(report.choices, {
+    rows: [
+      {
+        area: "객실",
+        status: "정함: 3번",
+        decided: true,
+        quote: "객실은 3번으로 할게요",
+        ms: 20100,
+        flagged: false,
+      },
+      {
+        area: "1층 로비",
+        status: "미정: 정하지 않음, 기운 쪽: A안",
+        decided: false,
+        quote: "A안이 마음에 드는데",
+        ms: 30500,
+        flagged: true,
+      },
+    ],
+    more: 0,
+  });
+  // Not counted among the decisions, open rows and all.
+  assert.ok(
+    keyLines(withChoices, words).every(
+      (line) => line.why !== "decision" || line.ms !== 30500,
+    ),
+  );
+}
+
 console.log("report: ok");
