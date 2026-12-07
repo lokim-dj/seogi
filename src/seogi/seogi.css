@@ -253,6 +253,33 @@
   .a-headline > .a-h1 {
     min-width: 0;
   }
+  /* The title on the minutes, pressed to rename the meeting (#238): it
+     reads as the title, with a faint line under it on hover. */
+  .a-h1-key {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: text;
+    text-decoration: underline transparent;
+    text-underline-offset: 5px;
+    text-decoration-thickness: 1px;
+  }
+  .a-h1-key:hover {
+    text-decoration-color: var(--line);
+    filter: none;
+  }
+  /* The box a title turns into: the same type as the words it replaces. */
+  .ul.a-rename {
+    border-radius: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    color: var(--t1);
+    min-height: 0;
+    padding: 0 0 2px;
+  }
   .a-meta {
     display: flex;
     flex-wrap: wrap;

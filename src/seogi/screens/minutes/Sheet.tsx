@@ -9,6 +9,7 @@ import { Marked } from "../../components/Found";
 import Feedback from "../../components/Feedback";
 import { PlayGlyph } from "../../components/icons";
 import { useReport } from "../../components/Report";
+import { TitleField } from "../../components/RenameMeeting";
 import MeetingContext from "../../components/MeetingContext";
 import { PeopleLine } from "../../components/People";
 import { useConfirmRedo } from "../../components/Edit";
@@ -91,6 +92,7 @@ export function Sheet({
   const redoSpeech = useConfirmRedo(meeting);
   // What pressing a key under "no minutes" did, shown only while the meeting
   // is still in the state it describes.
+  const [renaming, setRenaming] = useState(false);
   const [again, setAgain] = useState<AgainNote>({
     id: "",
     note: "",
@@ -173,13 +175,35 @@ export function Sheet({
     <article ref={sheet}>
       <div className="mb-1 text-[13px] t3">{t("minutes.thisIsMinutes")}</div>
       <div className="a-headline">
-        <h1 className="a-h1" data-found={spot?.at === "title" ? "" : undefined}>
-          {spot?.at === "title" ? (
-            <Marked text={meeting.title} words={words} />
-          ) : (
-            meeting.title || t("untitled")
-          )}
-        </h1>
+        {renaming ? (
+          <h1 className="a-h1 flex-1 min-w-0">
+            <TitleField
+              id={meeting.id}
+              initial={meeting.title}
+              onDone={() => setRenaming(false)}
+            />
+          </h1>
+        ) : (
+          <h1
+            className="a-h1"
+            data-found={spot?.at === "title" ? "" : undefined}
+          >
+            {/* Pressed, the title becomes a box to rename the meeting (#238). */}
+            <button
+              type="button"
+              className="a-h1-key"
+              title={t("rename.hint")}
+              aria-label={`${meeting.title || t("untitled")}, ${t("rename.hint")}`}
+              onClick={() => setRenaming(true)}
+            >
+              {spot?.at === "title" ? (
+                <Marked text={meeting.title} words={words} />
+              ) : (
+                meeting.title || t("untitled")
+              )}
+            </button>
+          </h1>
+        )}
         {onCard ? (
           <span className="flex shrink-0 gap-1">
             <button

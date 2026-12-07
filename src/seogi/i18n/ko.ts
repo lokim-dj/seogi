@@ -259,6 +259,11 @@ const ko = {
     exclude: "드라이브에서 빼기",
     include: "드라이브에 다시 올리기",
   },
+  rename: {
+    menu: "이름 바꾸기",
+    label: "회의 이름",
+    hint: "눌러서 이름 바꾸기",
+  },
   trash: {
     menu: "휴지통으로 옮기기",
     open: "열기",

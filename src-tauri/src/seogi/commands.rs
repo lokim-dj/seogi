@@ -188,6 +188,19 @@ pub async fn seogi_set_meeting_info(
     off_screen(move || secretary.set_meeting_info(&id, info).map_err(text)).await
 }
 
+/// Renames a meeting after the fact, and its folder with it (#238). A
+/// meeting being worked on gets its name at once and its folder later.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_rename_meeting(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    title: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || secretary.rename_meeting(&id, &title).map_err(text)).await
+}
+
 /// The things changed both here and on the phone that say different
 /// things: the other change, kept as a faint line under the one that stands.
 #[tauri::command]
