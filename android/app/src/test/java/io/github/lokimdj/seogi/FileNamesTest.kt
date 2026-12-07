@@ -26,6 +26,13 @@ class FileNamesTest {
 
     @Test fun noTrailingDot() = assertEquals("2026-11-26 1405 끝", FileNames.baseName(start, "끝..."))
 
+    @Test fun sharedFileCarriesTheMeetingName() {
+        assertEquals("주간 회의 한 장 요약.png", FileNames.sharedName(" 주간 회의 ", "한 장 요약.png"))
+        assertEquals("a b 계획 한 장 요약.png", FileNames.sharedName("a/b: <계획>", "한 장 요약.png"))
+        assertEquals("한 장 요약.png", FileNames.sharedName("  ", "한 장 요약.png"))
+        assert(FileNames.sharedName("가".repeat(200), "한 장 요약.png").endsWith(" 한 장 요약.png"))
+    }
+
     @Test fun displayKeepsTheTitleAsItIs() {
         assertEquals("a/b 회의", FileNames.displayTitle(start, " a/b 회의 "))
         assertEquals("14:05 녹음", FileNames.displayTitle(start, null))

@@ -77,6 +77,17 @@ impl Secretary {
         self.save_edit(&meeting, &folder)
     }
 
+    /// Saves a report or one-page summary the screen made (`bytes`) into
+    /// the meeting's folder under the meeting's name (#241), replacing the
+    /// one saved before. Under the edit lock, so a rename cannot come
+    /// between reading the name and writing the file.
+    pub fn save_file(&self, id: &str, kind: store::Saved, bytes: &[u8]) -> Result<PathBuf> {
+        let _editing = lock(&self.edit_lock);
+        let folder = self.folder(id)?;
+        let meeting = self.meeting(id)?;
+        kind.write(&folder, &meeting.title, &meeting.audio_file, bytes)
+    }
+
     /// Renames a meeting after the fact (#238): the record, the minutes'
     /// heading and the folder. A meeting the queue has in hand is not
     /// written here, since the queue saves its own copy without this lock:

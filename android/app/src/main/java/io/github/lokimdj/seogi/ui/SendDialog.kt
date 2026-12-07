@@ -58,7 +58,7 @@ fun SendDialog(title: String, startedAt: Long, durationMs: Long, doc: MeetingDoc
             runCatching {
                 val picture = CardPicture.draw(context, dark) { fit -> Card.of(title, doc, words, fit) }
                 try {
-                    Share.save(context, picture)
+                    Share.save(context, picture, title)
                 } finally {
                     picture.recycle()
                 }

@@ -21,6 +21,16 @@ object FileNames {
         eventTitle?.trim()?.takeIf { it.isNotEmpty() }
             ?: "%d:%02d 녹음".format(start.hour, start.minute)
 
+    /**
+     * A file the phone hands to another app, named after its meeting like the
+     * computer's saved files (issue #241): "주간 회의 한 장 요약.png". The tail
+     * stays whole however long the title is; no title, the tail alone.
+     */
+    fun sharedName(title: String, tail: String): String {
+        val name = safeTitle(title)
+        return if (name.isEmpty()) tail else "$name $tail"
+    }
+
     internal fun safeTitle(raw: String): String =
         raw.replace(forbidden, " ")
             .replace(Regex("""\s+"""), " ")
