@@ -255,6 +255,12 @@ pub struct Secretary {
     /// Held while a meeting is read, changed and written back by the user
     /// or by a change from the phone, so neither writes over the other.
     edit_lock: Mutex<()>,
+    /// The meeting the queue has in hand, from taking it up until it is
+    /// finished with, polishing and Drive included.
+    in_hand: Mutex<Option<String>>,
+    /// Names the user gave meetings while the queue held them (#238): its
+    /// saves keep them, and their folders are renamed when it lets go.
+    titles: Mutex<HashMap<String, String>>,
     /// Set when there may be work; the queue sleeps on it.
     wake: (Mutex<bool>, Condvar),
     recording: Mutex<Option<Active>>,
@@ -496,6 +502,8 @@ impl Secretary {
             uploads: Uploads::new(&data_dir, google),
             trashed: Mutex::new(None),
             edit_lock: Mutex::new(()),
+            in_hand: Mutex::new(None),
+            titles: Mutex::new(HashMap::new()),
             data_dir,
             config: Mutex::new(config),
             slots: Mutex::new(HashMap::new()),

@@ -266,6 +266,11 @@ const en: Strings = {
     exclude: "Take out of Drive",
     include: "Put back in Drive",
   },
+  rename: {
+    menu: "Rename",
+    label: "Meeting name",
+    hint: "Click to rename",
+  },
   trash: {
     menu: "Move to Trash",
     open: "Open",

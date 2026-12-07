@@ -1359,6 +1359,18 @@ async seogiSetMeetingInfo(id: string, info: MeetingInfo) : Promise<Result<null, 
 }
 },
 /**
+ * Renames a meeting after the fact, and its folder with it (#238). A
+ * meeting being worked on gets its name at once and its folder later.
+ */
+async seogiRenameMeeting(id: string, title: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_rename_meeting", { id, title }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The things changed both here and on the phone that say different
  * things: the other change, kept as a faint line under the one that stands.
  */
