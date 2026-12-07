@@ -101,8 +101,8 @@ fun RecordingScreen(
     val head: @Composable () -> Unit = {
         Column {
             Row(Modifier.padding(top = 30.dp), verticalAlignment = Alignment.CenterVertically) {
-                RecDot(9.dp)
-                Spacer(Modifier.width(9.dp))
+                RecMark(15.dp)
+                Spacer(Modifier.width(6.dp))
                 T(stringResource(R.string.recording_now), size = 12.5.sp, color = pal.rt)
                 if (r.fromCalendar) T(" · " + stringResource(R.string.from_calendar), size = 12.5.sp, color = pal.t3, quiet = true)
             }

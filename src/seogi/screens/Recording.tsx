@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { platform } from "@tauri-apps/plugin-os";
 import { commands, type Meeting, type MeetingInfo } from "@/bindings";
 import { FlagGlyph, RightIcon, StopGlyph } from "../components/icons";
+import { Mark } from "../components/Mark";
 import { setMeetingInfo } from "../components/MeetingContext";
 import { PeopleLine } from "../components/People";
 import { NS } from "../i18n";
@@ -95,10 +96,8 @@ export default function Recording() {
 
       <main className="a-recbig">
         <span role="status" className="state">
-          {/* No blinking dot while nothing is being heard. */}
-          {recording.reconnecting ? null : (
-            <span className="live" aria-hidden="true" />
-          )}
+          {/* No beating mark while nothing is being heard. */}
+          {recording.reconnecting ? null : <Mark state="rec" size={12} tight />}
           {recording.reconnecting
             ? t("recording.reconnecting")
             : t("recording.on")}

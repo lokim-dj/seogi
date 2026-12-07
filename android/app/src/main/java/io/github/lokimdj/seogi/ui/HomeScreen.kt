@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -231,17 +232,18 @@ fun HomeScreen(
     }
 }
 
-/** The big tilted oval; a red dot inside while recording. */
+/** The big tilted oval: white when idle; red and beating calmly while recording (still while saving). */
 @Composable
 private fun RecordKey(rec: RecState, onClick: () -> Unit, size: Dp, modifier: Modifier = Modifier) {
     Box(
         modifier.size(size).clip(CircleShape).clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
+        val scale = heartbeat(rec is RecState.Recording)
         Image(
             painterResource(R.drawable.ic_mark), stringResource(R.string.record_hint),
-            Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(pal.t1),
+            Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale },
+            colorFilter = ColorFilter.tint(if (rec is RecState.Idle) pal.t1 else pal.red),
         )
-        if (rec !is RecState.Idle) RecDot(size * 0.17f, blink = rec is RecState.Recording)
     }
 }

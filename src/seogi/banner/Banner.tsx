@@ -11,6 +11,7 @@ import { commands, events, type Banner as BannerData } from "@/bindings";
 import { NS } from "../i18n";
 import { hm } from "../lib/format";
 import { CloseIcon } from "../components/icons";
+import { Mark } from "../components/Mark";
 
 /** A reminder nobody answers goes away after this long. */
 const STARTING_STAYS_MS = 5 * 60 * 1000;
@@ -116,7 +117,9 @@ export default function Banner() {
             className="rec"
             style={{ width: 22, height: 22 }}
             aria-hidden="true"
-          />
+          >
+            <Mark size={20} tight color="currentColor" />
+          </span>
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-normal leading-[1.35] whitespace-nowrap overflow-hidden text-ellipsis">
               <span className="tab">{hm(banner.event.start_ms)}</span>{" "}

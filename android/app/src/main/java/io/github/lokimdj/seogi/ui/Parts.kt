@@ -5,7 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
@@ -42,8 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
@@ -190,31 +190,47 @@ fun ListLine(
     }
 }
 
-/** The red dot: 1.6 s blink while recording, still when motion is reduced. */
+/**
+ * The calm heartbeat of a recording mark: two small beats (1.08, then 1.05)
+ * and a rest, every 1.4 s. 1 when [beat] is off or motion is reduced.
+ */
 @Composable
-fun RecDot(size: Dp, modifier: Modifier = Modifier, blink: Boolean = true) {
-    val alpha = if (!blink || LocalReduceMotion.current) {
-        1f
-    } else {
-        val t = rememberInfiniteTransition(label = "rec")
-        val a by t.animateFloat(
-            initialValue = 1f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                keyframes {
-                    durationMillis = 1600
-                    1f at 880 using LinearEasing
-                    0.18f at 1152
-                    0.18f at 1408
-                    1f at 1600
-                },
-                RepeatMode.Restart,
-            ),
-            label = "rec-alpha",
-        )
-        a
-    }
-    Box(modifier.size(size).alpha(alpha).clip(CircleShape).background(pal.red))
+fun heartbeat(beat: Boolean = true): Float {
+    if (!beat || LocalReduceMotion.current) return 1f
+    val t = rememberInfiniteTransition(label = "beat")
+    val scale by t.animateFloat(
+        initialValue = 1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            keyframes {
+                durationMillis = 1400
+                1f at 0 using FastOutSlowInEasing
+                1.08f at 170 using FastOutSlowInEasing
+                1f at 340 using FastOutSlowInEasing
+                1.05f at 500 using FastOutSlowInEasing
+                1f at 700
+                1f at 1400
+            },
+            RepeatMode.Restart,
+        ),
+        label = "beat-scale",
+    )
+    return scale
+}
+
+/**
+ * Seogi's mark in red, shown while recording: it beats ([heartbeat]) while
+ * [beat], and stands still when motion is reduced. The oval fills about
+ * 60 % of [size].
+ */
+@Composable
+fun RecMark(size: Dp, modifier: Modifier = Modifier, beat: Boolean = true) {
+    val scale = heartbeat(beat)
+    Image(
+        painterResource(R.drawable.ic_mark), null,
+        modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale },
+        colorFilter = ColorFilter.tint(pal.red),
+    )
 }
 
 /** A step or setting: its name, an action or value on the right, and why (may be empty). */
