@@ -123,10 +123,15 @@ pub(super) fn story_parts(talk_ms: u64) -> (usize, usize) {
     (most.div_ceil(2), most)
 }
 
-/// What the request says of the story's size.
+/// What the request says of the story's size: a part for each matter the
+/// meeting took up, as many as there were (the maintainer, 12/08: the count
+/// is the meeting's, not ours), short so many parts do not read like a
+/// book; the most of `story_parts` only keeps a runaway answer short.
 pub(super) fn story_size(talk_ms: u64) -> String {
-    let (fewest, most) = story_parts(talk_ms);
-    format!("짧은 소제목을 붙인 부분 {fewest}~{most}개(부분마다 2~5문장)")
+    let (_, most) = story_parts(talk_ms);
+    format!(
+        "회의에서 다룬 주제마다 짧은 소제목을 붙인 한 부분(부분마다 1~3문장, 결론부터)으로 씁니다. 부분 수는 나온 주제 수만큼이고 많아야 {most}개입니다"
+    )
 }
 
 /// The story of the meeting in a few parts, each a heading and a paragraph
@@ -184,7 +189,7 @@ pub(super) fn tell(
     let system = format!(
         "당신은 회의록에 들어갈 '이야기 요약'을 쓰는 서기입니다. 녹음에서 뽑아 확인을 마친 항목들이 번호, 말한 시각, 갈래와 함께 주어집니다.\n\n\
          - 회의가 어떻게 시작했고, 무엇을 이야기했고, 어디서 의견이 갈렸고, 어떻게 정리됐는지가 흐르듯 읽히게 씁니다. 항목을 나열하지 않습니다.\n\
-         - {}로 나눕니다. 회의에서 다룬 주제마다 한 부분이고, 긴 회의는 부분이 많습니다.\n\
+         - {}.\n\
          - 문장은 '~했다', '~하기로 했다'처럼 평서문으로 끝냅니다. '~함', '~음', '~됨'으로 끝내지 않습니다.\n\
          - 숫자, 금액, 날짜, 이름은 항목에 적힌 그대로 살립니다.\n\
          - 문장마다 그 문장의 근거가 된 항목 번호(items)를 적습니다. 항목에 없는 내용은 쓰지 않습니다.",
@@ -675,7 +680,7 @@ mod tests {
         assert_eq!(story_parts(2 * h), (5, 10));
         assert_eq!(story_parts(4 * h), (8, 16));
         assert_eq!(story_parts(9 * h), (8, STORY_PARTS));
-        assert!(story_size(4 * h).contains("8~16"));
+        assert!(story_size(4 * h).contains("많아야 16개"));
     }
 
     /// A plain text brought in has a second a line; its length is read from

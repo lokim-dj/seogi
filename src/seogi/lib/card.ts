@@ -493,7 +493,7 @@ export function cardOf(
       (part, index, all) =>
         index === 0 || part.startMs > all[index - 1].startMs,
     )
-    // A long meeting's story has up to 16 parts (#256); the card's strip
+    // A long meeting's story has a part for each matter (#256); the card's strip
     // has room for about eight titles, so it shows eight spread over the
     // meeting, each running to the next one shown.
     .filter(
