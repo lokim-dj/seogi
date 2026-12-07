@@ -271,6 +271,18 @@
     text-decoration-color: var(--line);
     filter: none;
   }
+  /* The pencil after the title says it can be renamed, without words. */
+  .a-h1-pen {
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    margin-left: 8px;
+    vertical-align: -1px;
+    color: var(--t3);
+  }
+  .a-h1-key:hover .a-h1-pen {
+    color: var(--t1);
+  }
   /* The box a title turns into: the same type as the words it replaces. */
   .ul.a-rename {
     border-radius: 0;

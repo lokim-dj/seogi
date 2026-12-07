@@ -22,6 +22,36 @@ function Icon({
   );
 }
 
+/** Beside the minutes' title: it can be renamed. */
+export const PencilIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <g {...line}>
+      <path d="M3 13h2.6L12.8 5.8 10.2 3.2 3 10.4V13Z" />
+      <path d="M8.9 4.5 11.5 7.1" />
+    </g>
+  </Icon>
+);
+
+/** The one-page summary: a page with lines on it. */
+export const PageIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <g {...line}>
+      <rect x="3.5" y="2" width="9" height="12" rx="1.5" />
+      <path d="M6 5.5h4M6 8h4M6 10.5h2" />
+    </g>
+  </Icon>
+);
+
+/** Saving a file: an arrow down onto a line. */
+export const SaveIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <g {...line}>
+      <path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2" />
+      <path d="M3 13.5h10" />
+    </g>
+  </Icon>
+);
+
 export const SearchIcon = (p: IconProps) => (
   <Icon {...p}>
     <g {...line}>
