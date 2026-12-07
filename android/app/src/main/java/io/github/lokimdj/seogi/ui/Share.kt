@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.FileNames
 import java.io.File
 
 /**
@@ -24,16 +25,16 @@ object Share {
     private const val KEEP_MS = 60 * 60 * 1000L
 
     /**
-     * Writes `picture` as `한 장 요약.png` in a folder of its own, so a draw
+     * Writes `picture` as `<회의 이름> 한 장 요약.png` (issue #241) in a folder of its own, so a draw
      * of an older card still running can never write over the picture of
      * the card as it is now (issue #240). Folders older than an hour go.
      */
-    fun save(context: Context, picture: Bitmap): File {
+    fun save(context: Context, picture: Bitmap, title: String): File {
         val root = folder(context)
         val now = System.currentTimeMillis()
         root.listFiles()?.filter { now - it.lastModified() > KEEP_MS }?.forEach { it.deleteRecursively() }
         val dir = File(root, "${now}-${System.nanoTime()}").apply { mkdirs() }
-        val file = File(dir, context.getString(R.string.card_file))
+        val file = File(dir, FileNames.sharedName(title, context.getString(R.string.card_file)))
         file.outputStream().use { out -> check(picture.compress(Bitmap.CompressFormat.PNG, 100, out)) { "png" } }
         return file
     }
