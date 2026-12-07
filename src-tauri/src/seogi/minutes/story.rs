@@ -113,11 +113,10 @@ pub(super) fn talk_of(segments: &[Segment]) -> u64 {
 /// consultations (49,824 in 110 minutes).
 const SAID_PER_MINUTE: u64 = 450;
 
-/// How many parts the story of a meeting that talked `talk_ms` is asked
-/// for, fewest and most: 3 to 6 up to about an hour and a quarter, then one
-/// more for each further 12 minutes, so two hours are told in 5 to 10
-/// parts and four in 8 to 16. Before, every meeting got 3 to 6 and two
-/// hours read like four (the maintainer, beside Plaud's longer notes).
+/// The fewest and most parts for a meeting that talked `talk_ms`: 3 to 6
+/// up to about an hour and a quarter, then one more for each further 12
+/// minutes, to 16. The request names only the most, as a guard; the parts
+/// themselves follow the matters (#256, the maintainer, 12/08).
 pub(super) fn story_parts(talk_ms: u64) -> (usize, usize) {
     let most = ((talk_ms / 60_000) as usize / 12).clamp(6, STORY_PARTS);
     (most.div_ceil(2), most)
@@ -670,8 +669,8 @@ mod tests {
     use super::*;
     use crate::seogi::templates::built_in;
 
-    /// #256: the story grows with the meeting, from 3 to 6 parts for an
-    /// hour to 8 to 16 for four, and never past STORY_PARTS.
+    /// #256: the most parts a story may have grows with the meeting, from 6
+    /// for an hour to 16 for four, and never past STORY_PARTS.
     #[test]
     fn a_longer_meeting_is_told_in_more_parts() {
         let h = 3_600_000;
