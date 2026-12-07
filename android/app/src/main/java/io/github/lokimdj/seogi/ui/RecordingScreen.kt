@@ -40,6 +40,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -100,11 +102,15 @@ fun RecordingScreen(
     }
     val head: @Composable () -> Unit = {
         Column {
-            Row(Modifier.padding(top = 30.dp), verticalAlignment = Alignment.CenterVertically) {
-                RecMark(15.dp)
-                Spacer(Modifier.width(6.dp))
-                T(stringResource(R.string.recording_now), size = 12.5.sp, color = pal.rt)
-                if (r.fromCalendar) T(" · " + stringResource(R.string.from_calendar), size = 12.5.sp, color = pal.t3, quiet = true)
+            // Recording is told by the mark alone, larger and beating red, no
+            // words on screen; TalkBack still hears "녹음 중".
+            val recordingNow = stringResource(R.string.recording_now)
+            Row(Modifier.padding(top = 26.dp), verticalAlignment = Alignment.CenterVertically) {
+                RecMark(44.dp, Modifier.semantics { contentDescription = recordingNow })
+                if (r.fromCalendar) {
+                    Spacer(Modifier.width(8.dp))
+                    T(stringResource(R.string.from_calendar), size = 12.5.sp, color = pal.t3, quiet = true)
+                }
             }
             T(r.title, size = 18.sp, title = true, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
             T(
