@@ -11,6 +11,14 @@ import { sideOf, taskLine } from "./tasks";
 
 /** The two shapes the card is drawn in: a phone picture (4:5, 1080×1350)
  *  and a printed page (A4). */
+/** The most story parts the card's strip shows. */
+const FLOW_MOST = 8;
+
+/** `most` positions out of `count`, spread evenly, the first always in. */
+function spread(count: number, most: number): number[] {
+  return Array.from({ length: most }, (_, n) => Math.floor((n * count) / most));
+}
+
 export type CardFormat = "kakao" | "a4";
 
 /** One line of a part of the card. */
@@ -484,6 +492,14 @@ export function cardOf(
     .filter(
       (part, index, all) =>
         index === 0 || part.startMs > all[index - 1].startMs,
+    )
+    // A long meeting's story has a part for each matter (#256); the card's strip
+    // has room for about eight titles, so it shows eight spread over the
+    // meeting, each running to the next one shown.
+    .filter(
+      (_, index, all) =>
+        all.length <= FLOW_MOST ||
+        spread(all.length, FLOW_MOST).includes(index),
     );
   const flow: CardFlow | null =
     timed && starts.length >= 2

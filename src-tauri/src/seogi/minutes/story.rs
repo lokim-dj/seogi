@@ -91,9 +91,47 @@ pub(super) fn summarize(
 
 /// The most of the items the story's writer reads, in characters.
 pub(super) const STORY_CHARS: usize = 14_000;
-/// The most parts a story has, and the most times shown with one.
-pub(super) const STORY_PARTS: usize = 6;
+/// The most parts any story has, however long the meeting, and the most
+/// times shown with one part.
+pub(super) const STORY_PARTS: usize = 16;
 pub(super) const STORY_TIMES: usize = 3;
+
+/// How long the meeting talked: to its last line, or by how much was said
+/// when that is longer, since a plain text brought in has a second a line
+/// (about 450 characters of Korean speech a minute).
+pub(super) fn talk_ms(input: &Input<'_>) -> u64 {
+    talk_of(&input.transcript.segments)
+}
+
+pub(super) fn talk_of(segments: &[Segment]) -> u64 {
+    let last = segments.last().map_or(0, |s| s.end_ms);
+    let said: u64 = segments.iter().map(|s| s.text.chars().count() as u64).sum();
+    last.max(said * 60_000 / SAID_PER_MINUTE)
+}
+
+/// Characters of Korean speech a minute, measured on the maintainer's
+/// consultations (49,824 in 110 minutes).
+const SAID_PER_MINUTE: u64 = 450;
+
+/// The fewest and most parts for a meeting that talked `talk_ms`: 3 to 6
+/// up to about an hour and a quarter, then one more for each further 12
+/// minutes, to 16. The request names only the most, as a guard; the parts
+/// themselves follow the matters (#256, the maintainer, 12/08).
+pub(super) fn story_parts(talk_ms: u64) -> (usize, usize) {
+    let most = ((talk_ms / 60_000) as usize / 12).clamp(6, STORY_PARTS);
+    (most.div_ceil(2), most)
+}
+
+/// What the request says of the story's size: a part for each matter the
+/// meeting took up, as many as there were (the maintainer, 12/08: the count
+/// is the meeting's, not ours), short so many parts do not read like a
+/// book; the most of `story_parts` only keeps a runaway answer short.
+pub(super) fn story_size(talk_ms: u64) -> String {
+    let (_, most) = story_parts(talk_ms);
+    format!(
+        "회의에서 다룬 주제마다 짧은 소제목을 붙인 한 부분(부분마다 1~3문장, 결론부터)으로 씁니다. 부분 수는 나온 주제 수만큼이고 많아야 {most}개입니다"
+    )
+}
 
 /// The story of the meeting in a few parts, each a heading and a paragraph
 /// written from the checked entries. Every sentence names the entries it
@@ -147,12 +185,15 @@ pub(super) fn tell(
         })
         .collect();
 
-    let system = "당신은 회의록에 들어갈 '이야기 요약'을 쓰는 서기입니다. 녹음에서 뽑아 확인을 마친 항목들이 번호, 말한 시각, 갈래와 함께 주어집니다.\n\n\
+    let system = format!(
+        "당신은 회의록에 들어갈 '이야기 요약'을 쓰는 서기입니다. 녹음에서 뽑아 확인을 마친 항목들이 번호, 말한 시각, 갈래와 함께 주어집니다.\n\n\
          - 회의가 어떻게 시작했고, 무엇을 이야기했고, 어디서 의견이 갈렸고, 어떻게 정리됐는지가 흐르듯 읽히게 씁니다. 항목을 나열하지 않습니다.\n\
-         - 짧은 소제목을 붙인 부분 3~6개로 나눕니다. 부분마다 2~4문장입니다.\n\
+         - {}.\n\
          - 문장은 '~했다', '~하기로 했다'처럼 평서문으로 끝냅니다. '~함', '~음', '~됨'으로 끝내지 않습니다.\n\
          - 숫자, 금액, 날짜, 이름은 항목에 적힌 그대로 살립니다.\n\
-         - 문장마다 그 문장의 근거가 된 항목 번호(items)를 적습니다. 항목에 없는 내용은 쓰지 않습니다.";
+         - 문장마다 그 문장의 근거가 된 항목 번호(items)를 적습니다. 항목에 없는 내용은 쓰지 않습니다.",
+        story_size(talk_ms(input))
+    );
     let user = format!(
         "녹음 종류: {}\n제목: {}\n\n확인을 마친 항목:\n{listing}",
         template.name,
@@ -188,7 +229,7 @@ pub(super) fn tell(
         "required": ["parts"],
         "additionalProperties": false
     });
-    let answer = ask_again(input, system, &user, &schema)?;
+    let answer = ask_again(input, &system, &user, &schema)?;
     let cited: Vec<&Entry> = chosen.iter().map(|&at| &entries[at].1).collect();
     Ok(Story {
         parts: draft_story(&answer, &cited),
@@ -627,6 +668,40 @@ mod tests {
     use super::super::test_help::*;
     use super::*;
     use crate::seogi::templates::built_in;
+
+    /// #256: the most parts a story may have grows with the meeting, from 6
+    /// for an hour to 16 for four, and never past STORY_PARTS.
+    #[test]
+    fn a_longer_meeting_is_told_in_more_parts() {
+        let h = 3_600_000;
+        assert_eq!(story_parts(0), (3, 6));
+        assert_eq!(story_parts(h), (3, 6));
+        assert_eq!(story_parts(2 * h), (5, 10));
+        assert_eq!(story_parts(4 * h), (8, 16));
+        assert_eq!(story_parts(9 * h), (8, STORY_PARTS));
+        assert!(story_size(4 * h).contains("많아야 16개"));
+    }
+
+    /// A plain text brought in has a second a line; its length is read from
+    /// how much was said, so a long one is told as long.
+    #[test]
+    fn a_meeting_brought_in_as_text_is_as_long_as_what_was_said() {
+        let line = |at: u64, text: &str| Segment {
+            start_ms: at * 1_000,
+            end_ms: at * 1_000 + 1_000,
+            speaker: 0,
+            text: text.to_string(),
+            ..Segment::default()
+        };
+        let said = "가".repeat(450);
+        let text: Vec<Segment> = (0..240).map(|n| line(n, &said)).collect();
+        assert_eq!(talk_of(&text), 240 * 60_000);
+        assert_eq!(story_parts(talk_of(&text)), (8, 16));
+        // A recording's own times stand when they are longer.
+        let quiet = vec![line(0, "네"), line(7_200, "네")];
+        assert_eq!(talk_of(&quiet), 7_201_000);
+        assert_eq!(talk_of(&[]), 0);
+    }
 
     #[test]
     fn a_story_keeps_only_sentences_that_rest_on_items() {
