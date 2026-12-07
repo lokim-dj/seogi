@@ -1,6 +1,7 @@
 // The meeting report set on A4 pages: page 1 is the one-page summary as the
 // card draws it (the same picture 한 장 요약.pdf holds), then the tasks, the
-// story and the lines as said, set as text in Pretendard, which goes into
+// design choices (when options were compared), the story and the lines as
+// said, set as text in Pretendard, which goes into
 // the file (only the letters used), so it reads the same on any computer
 // and its words can be found and copied. Every page has the meeting's
 // header and its number.
@@ -34,6 +35,9 @@ export interface ReportLabels {
   toCheck: string;
   done: string;
   moreTasks: (n: number) => string;
+  /** "시안 결정", and the rows left out for room. */
+  choices: string;
+  moreChoices: (n: number) => string;
   story: string;
   moreStory: (n: number) => string;
   lines: string;
@@ -357,6 +361,80 @@ export async function reportPdf(
     }
   }
 
+  // One row per area: the area, then how it stands and the words it rests
+  // on, quoted as transcribed.
+  if (report.choices) {
+    const areaWidth = 110;
+    const statusX = LEFT + KEY + areaWidth + 10;
+    const statusWidth = RIGHT - statusX;
+    const rows = report.choices.rows.map((row) => {
+      const area = wrap(doc, strong, row.area, areaWidth);
+      const status = wrap(doc, body, row.status, statusWidth);
+      const quote = row.quote
+        ? wrap(doc, note, `「${row.quote}」`, statusWidth)
+        : [];
+      const left = area.length * strong.lead;
+      const right = status.length * body.lead + quote.length * note.lead;
+      const marks = row.flagged ? body.lead * 0.85 : 0;
+      return {
+        row,
+        area,
+        status,
+        quote,
+        height: Math.max(left, right, body.lead + marks) + 10,
+      };
+    });
+    part(labels.choices, rows[0].height);
+    for (const one of rows) {
+      const at = room(one.height);
+      const base = y + 5 + body.size;
+      if (one.row.ms !== null) {
+        say(
+          at,
+          small,
+          LEFT,
+          base,
+          clock(one.row.ms),
+          one.row.flagged ? RED : QUIET,
+        );
+      }
+      if (one.row.flagged) {
+        say(
+          at,
+          style(medium, 7, RED),
+          LEFT,
+          base + body.lead * 0.85,
+          labels.toCheck,
+        );
+      }
+      one.area.forEach((line, index) =>
+        say(at, strong, LEFT + KEY, base + index * strong.lead, line),
+      );
+      let line = base;
+      for (const text of one.status) {
+        say(at, body, statusX, line, text, one.row.decided ? INK : SOFT);
+        line += body.lead;
+      }
+      for (const text of one.quote) {
+        say(at, note, statusX, line, text, QUIET);
+        line += note.lead;
+      }
+      y += one.height;
+      at.line(LEFT, y, RIGHT, y, 0.3, RULE);
+    }
+    if (report.choices.more > 0) {
+      const at = room(20);
+      say(
+        at,
+        small,
+        LEFT + KEY,
+        y + 14,
+        labels.moreChoices(report.choices.more),
+      );
+      y += 20;
+    }
+  }
+
   if (report.story) {
     const textWidth = WIDTH - KEY;
     const blocks = report.story.parts.map((one) => ({
@@ -465,6 +543,8 @@ export function reportLabels(
     toCheck: say("toCheck"),
     done: say("done"),
     moreTasks: (n) => say("moreTasks", { n }),
+    choices: say("choices"),
+    moreChoices: (n) => say("moreChoices", { n }),
     story: say("story"),
     moreStory: (n) => say("moreStory", { n }),
     lines: say("lines"),

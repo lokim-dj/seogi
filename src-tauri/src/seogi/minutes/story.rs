@@ -7,13 +7,14 @@ use super::*;
 /// reads beside their lines like tasks and decisions.
 pub(super) const SITE_SECTION: &str = "site";
 
-/// Whether an entry in `section` states a commitment: a task, or something
-/// decided. Notes on what was discussed do not.
+/// Whether an entry in `section` states a commitment: a task, something
+/// decided, or a design choice settled or left to someone. Notes on what
+/// was discussed do not.
 pub(super) fn commits(template: &Template, section: &str) -> bool {
     section != OPEN_SECTION
-        && template
-            .section(section)
-            .is_some_and(|s| s.kind == SectionKind::Actions || section == "decisions")
+        && template.section(section).is_some_and(|s| {
+            s.kind == SectionKind::Actions || section == "decisions" || section == CHOICES_SECTION
+        })
 }
 
 /// The items as the summary's writer reads them. All of them when they fit;

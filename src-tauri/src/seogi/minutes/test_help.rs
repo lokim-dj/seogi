@@ -154,3 +154,48 @@ pub(super) fn test_input<'a>(transcript: &'a Transcript, templates: &'a [Templat
         pace: Pace::default(),
     }
 }
+
+/// A design consultation that compared options for two areas: the
+/// guest rooms settled on 3번, the lobby left to the designer.
+pub(super) fn compared() -> Transcript {
+    meeting_of(&[
+        (
+            1_000,
+            1,
+            "객실 시안은 1번, 2번, 3번 세 가지를 준비했습니다.",
+        ),
+        (6_000, 2, "객실은 3번으로 할게요."),
+        (11_000, 1, "1층 로비는 A안과 B안 두 가지입니다."),
+        (
+            16_000,
+            2,
+            "로비는 A안이 마음에 드는데 예산을 보고 실장님이 조합해서 골라 주세요.",
+        ),
+        (
+            21_000,
+            1,
+            "네, 로비는 제가 예산 보고 다음 주까지 정리해 드릴게요.",
+        ),
+        (26_000, 2, "현관 중문은 꼭 달고 싶어요."),
+    ])
+}
+
+/// The minutes of `entries`, as both ways of writing them end.
+pub(super) fn minutes_of(template: &Template, entries: &[(String, Entry)]) -> Minutes {
+    Minutes {
+        template_id: template.id.clone(),
+        template_name: template.name.clone(),
+        title: "상담".into(),
+        summary: String::new(),
+        story: Vec::new(),
+        feedback: None,
+        sections: sections_of(template, entries),
+        verified: 0,
+        to_check: 0,
+        dropped: 0,
+        not_rechecked: false,
+        written_by: "test".into(),
+        draft: false,
+        parts: Vec::new(),
+    }
+}

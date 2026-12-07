@@ -396,7 +396,7 @@ pub(super) fn weight(template: &Template, key: &str, entry: &Entry) -> u32 {
         .is_some_and(|section| section.kind == SectionKind::Actions)
     {
         weight += 4;
-    } else if key == "decisions" {
+    } else if key == "decisions" || key == CHOICES_SECTION {
         weight += 3;
     }
     if key == "budget" || key == "schedule" || !entry.due.is_empty() {
