@@ -455,6 +455,11 @@ const ko = {
     take: "이것으로 바꾸기",
   },
   minutes: {
+    findHere: "이 회의에서 찾기",
+    findAt: "{{at}}/{{n}}",
+    findNone: "0",
+    findPrev: "이전 찾은 곳",
+    findNext: "다음 찾은 곳",
     moreActions: "더 보기",
     cannotPlayShort: "시각을 누르면 그 대목만 들려요",
     checkFold: "확인 필요",

@@ -10,6 +10,7 @@ import { platform } from "@tauri-apps/plugin-os";
 import { NS } from "./i18n";
 import Home, { FIND_EVENT } from "./screens/Home";
 import Minutes from "./screens/Minutes";
+import { FIND_HERE_EVENT } from "./screens/minutes/FindHere";
 import Onboarding from "./screens/Onboarding";
 import Recording from "./screens/Recording";
 import Settings from "./screens/Settings";
@@ -67,6 +68,11 @@ function moveTo(where: string) {
       state.go({ name: "settings" });
       break;
     case "find":
+      // In a meeting, finding is in that meeting; anywhere else, in them all.
+      if (state.view.name === "minutes") {
+        window.dispatchEvent(new Event(FIND_HERE_EVENT));
+        break;
+      }
       state.go({ name: "home" });
       window.setTimeout(() => window.dispatchEvent(new Event(FIND_EVENT)), 50);
       break;
