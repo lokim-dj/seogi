@@ -189,3 +189,52 @@ test("a meeting's line renames it from its menu", async ({ page }) => {
   await expect(box).toHaveCount(0);
   await expect(page.locator(".a-line").first()).toContainText("현장 견적 회의");
 });
+
+test("⌘F on the minutes finds in that meeting, the transcript too", async ({
+  page,
+}) => {
+  await page.goto("/src/seogi/preview/index.html?screen=minutes", {
+    waitUntil: "networkidle",
+  });
+  await page.keyboard.press("ControlOrMeta+f");
+  const field = page.getByRole("searchbox", { name: "이 회의에서 찾기" });
+  await expect(field).toBeFocused();
+  // Still the meeting, not the home's search of every meeting.
+  await expect(
+    page.getByRole("heading", { name: "이서진 1차 상담" }),
+  ).toBeVisible();
+
+  await field.fill("천장고");
+  const count = page.locator("span[aria-live=polite]").first();
+  await expect(count).toHaveText("1/5");
+  await field.press("Shift+Enter");
+  await expect(count).toHaveText("5/5");
+  // The last place is in the transcript: its fold opens to show it.
+  await expect(page.locator("#transcript-fold")).toHaveJSProperty("open", true);
+  await field.press("Enter");
+  await expect(count).toHaveText("1/5");
+
+  await field.fill("어디에도없는말");
+  await expect(count).toHaveText("0");
+
+  await field.press("Escape");
+  await expect(field).toBeHidden();
+  expect(
+    await page.evaluate(() => CSS.highlights?.has("seogi-find") ?? false),
+  ).toBe(false);
+});
+
+test("⌘F leaves a dialog on the minutes alone", async ({ page }) => {
+  await page.goto("/src/seogi/preview/index.html?screen=minutes", {
+    waitUntil: "networkidle",
+  });
+  await page.getByRole("button", { name: "더 보기" }).click();
+  await page.getByRole("menuitem", { name: /휴지통/ }).click();
+  await expect(
+    page.getByRole("dialog").or(page.getByRole("alertdialog")),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(
+    page.getByRole("searchbox", { name: "이 회의에서 찾기" }),
+  ).toHaveCount(0);
+});

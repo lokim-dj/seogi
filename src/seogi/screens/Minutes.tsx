@@ -42,8 +42,12 @@ export default function Minutes({ id }: { id: string }) {
   const page = useRef<HTMLElement | null>(null);
   const [finding, setFinding] = useState(false);
   const [askFind, setAskFind] = useState(0);
+  // Not while a dialog is over the page: the field would be behind it.
+  const dialogOpen = useRef(false);
+  dialogOpen.current = card || deleting || redo.dialog !== null;
   useEffect(() => {
     const find = () => {
+      if (dialogOpen.current) return;
       setFinding(true);
       setAskFind((n) => n + 1);
     };

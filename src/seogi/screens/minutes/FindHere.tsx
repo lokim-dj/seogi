@@ -108,7 +108,23 @@ function paint(all: Range[], now: Range | null) {
   else marks.delete("seogi-find-now");
 }
 
-/** Shows the range: opens the folds it is in and brings it to the middle. */
+/** The boxes that scroll around `element`, the nearest first. */
+function scrollers(element: Element): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (let box = element.parentElement; box; box = box.parentElement) {
+    const { overflowY } = getComputedStyle(box);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      box.scrollHeight > box.clientHeight
+    )
+      out.push(box);
+  }
+  return out;
+}
+
+/** Shows the range: opens the folds it is in and brings the words
+ *  themselves to the middle of each box they scroll in (a paragraph can be
+ *  taller than the window). */
 function goTo(range: Range) {
   const element = range.startContainer.parentElement;
   if (!element) return;
@@ -119,11 +135,26 @@ function goTo(range: Range) {
   ) {
     if (!fold.open) fold.open = true;
   }
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
-  element.scrollIntoView({
-    block: "center",
-    behavior: still.matches ? "auto" : "smooth",
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const boxes = scrollers(element);
+  boxes.forEach((box, at) => {
+    const words = range.getBoundingClientRect();
+    const view = box.getBoundingClientRect();
+    const by = words.top + words.height / 2 - (view.top + view.height / 2);
+    // The inner boxes at once, so the outer one is measured where they end.
+    const last = at === boxes.length - 1;
+    box.scrollBy({ top: by, behavior: last && !still ? "smooth" : "auto" });
   });
+}
+
+/** Where the place `before` was, among `ranges` found again: the first at
+ *  or after it, else the last. */
+export function sameOrNext(ranges: Range[], before: Range | null): number {
+  if (!before || !ranges.length) return 0;
+  const at = ranges.findIndex(
+    (range) => range.compareBoundaryPoints(Range.START_TO_START, before) >= 0,
+  );
+  return at >= 0 ? at : ranges.length - 1;
 }
 
 export function FindHere({
@@ -142,6 +173,8 @@ export function FindHere({
   const [words, setWords] = useState("");
   const [found, setFound] = useState<Range[]>([]);
   const [index, setIndex] = useState(0);
+  // The place shown, kept as the meeting changes under it.
+  const shown = useRef<Range | null>(null);
 
   useEffect(() => {
     field.current?.focus();
@@ -155,18 +188,19 @@ export function FindHere({
     let frame = 0;
     // A change elsewhere in the meeting only marks again; the place shown
     // stays where the person is.
-    const look = () => {
+    const look = (before: Range | null) => {
       const ranges = findIn(sheet, words);
+      const at = sameOrNext(ranges, before);
+      shown.current = ranges[at] ?? null;
       setFound(ranges);
-      setIndex((at) => Math.min(at, Math.max(ranges.length - 1, 0)));
+      setIndex(at);
       return ranges;
     };
-    setIndex(0);
-    const first = look()[0];
+    const first = look(null)[0];
     if (first) goTo(first);
     const watch = new MutationObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(look);
+      frame = requestAnimationFrame(() => look(shown.current));
     });
     watch.observe(sheet, {
       subtree: true,
@@ -188,6 +222,7 @@ export function FindHere({
   const step = (by: number) => {
     if (!found.length) return;
     const next = (index + by + found.length) % found.length;
+    shown.current = found[next];
     setIndex(next);
     goTo(found[next]);
   };
