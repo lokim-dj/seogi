@@ -1687,6 +1687,11 @@
 .scard .sc-row.sc-two.sc-wide-right {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
 }
+.scard .sc-row.sc-stack > div + div {
+  border-left: 0;
+  padding-left: 0;
+  border-top: 1px solid var(--line);
+}
 .scard .sc-row.sc-last {
   border-bottom: 0;
 }

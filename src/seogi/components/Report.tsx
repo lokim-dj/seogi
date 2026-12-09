@@ -81,7 +81,7 @@ function Maker({
       const card = node.current?.firstElementChild;
       if (!(card instanceof HTMLElement)) throw new Error("no card");
       const [cover, loaded] = await Promise.all([
-        a4Pictures(card).then((pages) => pages[0]),
+        a4Pictures(card, 1).then((pages) => pages[0]),
         reportFonts(),
       ]);
       const labels = reportLabels(

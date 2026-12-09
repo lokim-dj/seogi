@@ -80,6 +80,9 @@ export interface CardFigures {
   open: number;
   ours: number;
   theirs: number;
+  /** Whether every task is known to be ours or theirs: the split is shown
+   *  only then (a template's one "할 일" part says no side). */
+  sided: boolean;
 }
 
 /** The story of the meeting along its length, from the minutes' own story
@@ -123,7 +126,7 @@ export interface Card {
   /** Lines that belong to no matter (no moment, or no story to put them
    *  under). */
   rest: CardItem[];
-  /** At most two groups of tasks: ours, then theirs. */
+  /** Every group of tasks: ours first, then theirs, then the others. */
   tasks: CardList[];
   checks: CardList | null;
   /** Who talked how much; empty when fewer than two talked. */
@@ -445,6 +448,11 @@ export function cardOf(
         items: parts.get(section) ?? [],
       }));
   }
+  // A matter with nothing to say is left out, and the rest numbered again,
+  // so the strip and the matters below agree.
+  topics = topics
+    .filter((topic) => topic.text || topic.items.length > 0)
+    .map((topic, index) => ({ ...topic, n: index + 1 }));
   for (const topic of topics) topic.items.sort(byOrder);
   rest.sort(byOrder);
 
@@ -474,7 +482,7 @@ export function cardOf(
         }
       : null;
 
-  // Tasks: ours first, then the other side's; at most two groups.
+  // Tasks: every group, ours first, then the other side's.
   const names = peopleOf(meeting);
   const order = { us: 0, customer: 1, them: 1 } as const;
   const groups = sections
@@ -485,8 +493,7 @@ export function cardOf(
       (a, b) =>
         (a.side ? order[a.side] : 2) - (b.side ? order[b.side] : 2) ||
         a.index - b.index,
-    )
-    .slice(0, 2);
+    );
   // A task the checks doubt is listed under 확인 필요, like any line; one
   // with a faint doubt or no moment behind it stays, marked.
   const tasks = groups
@@ -537,6 +544,7 @@ export function cardOf(
     theirs: tasks
       .filter((group) => group.side !== "us")
       .reduce((n, group) => n + group.list.lines.length, 0),
+    sided: tasks.every((group) => group.side !== null),
   };
 
   // The flow: the matters that cite a moment, from the first moment each
@@ -607,7 +615,7 @@ export function cardOf(
     checkCount: toCheck.length + flaggedTasks + pastElsewhere,
     figures,
     flow,
-    topics: topics.filter((topic) => topic.text || topic.items.length > 0),
+    topics,
     rest,
     tasks: tasks.map((group) => group.list),
     checks,

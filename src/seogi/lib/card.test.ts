@@ -468,6 +468,70 @@ const bare = (text: string) => text.replace(/[\s.,·!?~]/g, "");
   assert.equal(card.checkCount, 1);
 }
 
+// Tasks with no side (a template's one "할 일" part) are not split into
+// ours and theirs: the minutes do not say whose they are.
+{
+  const meeting = base();
+  const parts = meeting.minutes![0].sections;
+  meeting.minutes![0].sections = [
+    ...parts.filter((s) => s.kind !== "actions"),
+    {
+      ...section(meeting, "our_tasks"),
+      key: "actions",
+      title: "할 일",
+    },
+  ];
+  const card = cardOf(meeting, talk, words);
+  assert.equal(card.figures.sided, false);
+  assert.equal(card.figures.ours + card.figures.theirs, 6);
+  assert.equal(cardOf(base(), talk, words).figures.sided, true);
+}
+
+// Every group of tasks is there, not the first two only.
+{
+  const meeting = base();
+  meeting.minutes![0].sections.push({
+    ...section(meeting, "customer_tasks"),
+    key: "designer_tasks",
+    title: "디자이너 확인",
+  });
+  const card = cardOf(meeting, talk, words);
+  assert.deepEqual(
+    card.tasks.map((group) => group.title),
+    ["우리 숙제", "고객 숙제", "디자이너 확인"],
+  );
+}
+
+// A story part with nothing to say is left out, and the matters and the
+// flow strip are numbered alike.
+{
+  const meeting = base();
+  meeting.minutes![0].story!.splice(1, 0, {
+    title: "빈 대목",
+    text: "",
+    sources: [{ ms: 170000, quote: "" }],
+  });
+  // Nothing said nearest to it: its moment is moved past every line.
+  meeting.minutes![0].story![1].sources = [{ ms: 999999999, quote: "" }];
+  const card = cardOf(meeting, talk, words);
+  assert.deepEqual(
+    card.topics.map((topic) => [topic.n, topic.title]),
+    [
+      [1, "예산과 거실"],
+      [2, "현관과 중문"],
+      [3, "남은 것"],
+    ],
+  );
+  assert.deepEqual(
+    card.flow?.parts.map((part) => [part.n, part.title]),
+    [
+      [1, "예산과 거실"],
+      [2, "현관과 중문"],
+      [3, "남은 것"],
+    ],
+  );
+}
+
 // The PDF: one A4 page whose cross-reference points at each object.
 {
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);

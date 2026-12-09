@@ -100,12 +100,32 @@ function KindMark({ kind }: { kind: ItemKind }) {
   );
 }
 
-function Items({ items }: { items: CardItem[] }) {
+/** Marks a block the A4 pages may break before, and gives it the room
+ *  that moves it to the next page when it would run over this one's end. */
+type Blocks = (key: string) => {
+  "data-blk": string;
+  style: React.CSSProperties | undefined;
+};
+
+function Items({
+  items,
+  at,
+  blk,
+}: {
+  items: CardItem[];
+  /** Where the lines are, to name each one's block. */
+  at: string;
+  blk: Blocks;
+}) {
   const { t } = useTranslation(NS);
   return (
     <ul className="sc-items">
       {items.map((item, index) => (
-        <li key={index} className={`sc-it sc-it-${item.kind}`}>
+        <li
+          key={index}
+          className={`sc-it sc-it-${item.kind}`}
+          {...blk(`${at}-${index}`)}
+        >
           <KindMark kind={item.kind} />
           <span className="sc-tx">
             {item.kind === "worry" ? "「" : null}
@@ -122,12 +142,20 @@ function Items({ items }: { items: CardItem[] }) {
   );
 }
 
-function Lines({ lines }: { lines: CardLine[] }) {
+function Lines({
+  lines,
+  at,
+  blk,
+}: {
+  lines: CardLine[];
+  at: string;
+  blk: Blocks;
+}) {
   const { t } = useTranslation(NS);
   return (
     <ol>
       {lines.map((line, index) => (
-        <li key={index}>
+        <li key={index} {...blk(`${at}-${index}`)}>
           <span>
             <span className="sc-tx">
               <Figures text={line.text} />
@@ -171,11 +199,12 @@ function Glyph({ tone }: { tone: number | null }) {
   );
 }
 
-/** How the drawing is cut into A4 pages: the room put before each block so
- *  none runs over a page's end, and how many pages there are; in the
- *  drawing's units. The phone picture is one long page: none. */
+/** How the drawing is cut into A4 pages: the room put before a block so
+ *  it starts the next page rather than run over this one's end, by the
+ *  block's name, and how many pages there are; in the drawing's units. The
+ *  phone picture is one long page: none. */
 export interface CardLayout {
-  gaps: number[];
+  gaps: Record<string, number>;
   pages: number;
 }
 
@@ -186,27 +215,39 @@ const PAGE_TOP = 28;
 const PAGE_BOTTOM = 26;
 
 /** Where the pages of the drawing `node` (at `width`) break: each block
- *  that would run over a page's end starts the next page instead. */
+ *  (a heading, a line) that would run over a page's end starts the next
+ *  page instead. A heading marked to keep with the next block moves with
+ *  it, so it never ends a page alone. */
 function pagesOf(node: HTMLElement, width: number): CardLayout {
   const u = width / UNITS;
   const blocks = Array.from(node.querySelectorAll<HTMLElement>("[data-blk]"));
-  const gaps: number[] = [];
+  const gaps: Record<string, number> = {};
   let shift = 0;
-  for (const block of blocks) {
+  blocks.forEach((block, index) => {
     const top = block.offsetTop / u + shift;
-    const height = block.offsetHeight / u;
+    // A heading keeps with what follows it: through every block marked to
+    // keep, to the first one that is not.
+    let last = index;
+    while (
+      blocks[last].dataset.keep !== undefined &&
+      last + 1 < blocks.length
+    ) {
+      last += 1;
+    }
+    const tail = blocks[last];
+    const bottom =
+      (tail.offsetTop + tail.offsetHeight - block.offsetTop) / u + top;
+    const height = bottom - top;
     const page = Math.floor(top / PAGE);
     const end = (page + 1) * PAGE - PAGE_BOTTOM;
     const fits = height <= PAGE - PAGE_TOP - PAGE_BOTTOM;
     const atTop = top <= page * PAGE + PAGE_TOP + 1;
-    if (top + height > end && fits && !atTop) {
+    if (bottom > end && fits && !atTop) {
       const gap = (page + 1) * PAGE + PAGE_TOP - top;
-      gaps.push(gap);
+      gaps[block.dataset.blk ?? ""] = gap;
       shift += gap;
-    } else {
-      gaps.push(0);
     }
-  }
+  });
   const pages = Math.max(1, Math.ceil((node.scrollHeight / u + shift) / PAGE));
   return { gaps, pages };
 }
@@ -240,11 +281,12 @@ function CardDrawing({
     height: paged ? Math.round(layout.pages * PAGE * u) : undefined,
     minHeight: paged ? undefined : Math.round(width * RATIO.kakao),
   } as React.CSSProperties;
-  let block = 0;
-  /** The room before the next block, when it starts a new page. */
-  const gap = () => {
-    const room = layout?.gaps[block++] ?? 0;
-    return room > 0 ? { marginTop: `calc(var(--u) * ${room})` } : undefined;
+  const blk: Blocks = (key) => {
+    const room = layout?.gaps[key] ?? 0;
+    return {
+      "data-blk": key,
+      style: room > 0 ? { marginTop: `calc(var(--u) * ${room})` } : undefined,
+    };
   };
 
   const meta = [
@@ -274,7 +316,7 @@ function CardDrawing({
           ))
         : null}
 
-      <header className="sc-mast" data-blk style={gap()}>
+      <header className="sc-mast" {...blk("mast")}>
         <div className="sc-meta">{meta.join(" · ")}</div>
         <div className="min-w-0">
           <div className="sc-head">{card.title}</div>
@@ -297,12 +339,12 @@ function CardDrawing({
       </header>
 
       {card.summary ? (
-        <p className="sc-lead" data-blk style={gap()}>
+        <p className="sc-lead" {...blk("lead")}>
           {card.summary}
         </p>
       ) : null}
 
-      <div className="sc-figs" data-blk style={gap()}>
+      <div className="sc-figs" {...blk("figs")}>
         {figures.lead ? (
           <div>
             <div className="sc-lab">
@@ -328,7 +370,7 @@ function CardDrawing({
         <div>
           <div className="sc-lab">{t("card.tasks")}</div>
           <div className="sc-num">{tasksCount}</div>
-          {tasksCount > 0 ? (
+          {tasksCount > 0 && figures.sided ? (
             <div className="sc-split">
               {t("card.tasksSplit", {
                 ours: figures.ours,
@@ -340,7 +382,7 @@ function CardDrawing({
       </div>
 
       {flow ? (
-        <div className="sc-flow" data-blk style={gap()}>
+        <div className="sc-flow" {...blk("flow")}>
           <div className="sc-lab">
             {t("card.flow")}
             <em>{length(flow.totalMs)}</em>
@@ -391,7 +433,7 @@ function CardDrawing({
       ) : null}
 
       {topics.length > 0 ? (
-        <div className="sc-legend" data-blk style={gap()}>
+        <div className="sc-legend" {...blk("legend")}>
           {(["decided", "fact", "wish", "worry", "open"] as const).map(
             (kind) => (
               <span key={kind}>
@@ -409,8 +451,8 @@ function CardDrawing({
         ).length;
         const open = topic.items.filter((item) => item.kind === "open").length;
         return (
-          <section key={topic.n} className="sc-topic" data-blk style={gap()}>
-            <div className="sc-th">
+          <section key={topic.n} className="sc-topic">
+            <div className="sc-th" {...blk(`t${topic.n}`)} data-keep="">
               <span className="sc-n">{topic.n}</span>
               <span className="sc-tt">{topic.title}</span>
               <span className="sc-state">
@@ -421,56 +463,62 @@ function CardDrawing({
                 <span className="sc-k">{clock(topic.ms)}</span>
               ) : null}
             </div>
-            {topic.text ? <p className="sc-ans">{topic.text}</p> : null}
-            {topic.items.length > 0 ? <Items items={topic.items} /> : null}
+            {topic.text ? (
+              <p className="sc-ans" {...blk(`t${topic.n}a`)} data-keep="">
+                {topic.text}
+              </p>
+            ) : null}
+            {topic.items.length > 0 ? (
+              <Items items={topic.items} at={`t${topic.n}i`} blk={blk} />
+            ) : null}
           </section>
         );
       })}
 
       {rest.length > 0 ? (
-        <section className="sc-topic" data-blk style={gap()}>
-          <div className="sc-th">
+        <section className="sc-topic">
+          <div className="sc-th" {...blk("rest")} data-keep="">
             <span className="sc-n" />
             <span className="sc-tt">{t("card.rest")}</span>
           </div>
-          <Items items={rest} />
+          <Items items={rest} at="rest-i" blk={blk} />
         </section>
       ) : null}
 
       {tasks.length > 0 ? (
+        // Side by side on the phone picture; one under the other on A4,
+        // where a page may break between any two tasks.
         <div
-          className={`sc-row${tasks.length > 1 ? " sc-two sc-even" : ""}`}
-          data-blk
-          style={gap()}
+          className={`sc-row${tasks.length === 2 && format === "kakao" ? " sc-two sc-even" : " sc-stack"}`}
         >
-          {tasks.map((group) => (
+          {tasks.map((group, index) => (
             <div key={group.title}>
-              <div className="sc-lab">
+              <div className="sc-lab" {...blk(`k${index}`)} data-keep="">
                 {group.title}
                 <em>{group.lines.length}</em>
               </div>
-              <Lines lines={group.lines} />
+              <Lines lines={group.lines} at={`k${index}i`} blk={blk} />
             </div>
           ))}
         </div>
       ) : null}
 
       {checks ? (
-        <div className="sc-row" data-blk style={gap()}>
+        <div className="sc-row">
           <div>
-            <div className="sc-lab">
+            <div className="sc-lab" {...blk("c")} data-keep="">
               <span className="sc-red">{t("card.toCheck")}</span>
               <em>{checks.lines.length}</em>
             </div>
             <div className="sc-chk">
-              <Lines lines={checks.lines} />
+              <Lines lines={checks.lines} at="ci" blk={blk} />
             </div>
           </div>
         </div>
       ) : null}
 
       {share.length > 0 ? (
-        <div className="sc-row sc-last" data-blk style={gap()}>
+        <div className="sc-row sc-last" {...blk("share")}>
           <div>
             <div className="sc-lab">{t("card.share")}</div>
             <div className="sc-share">
@@ -496,7 +544,7 @@ function CardDrawing({
         </div>
       ) : null}
 
-      <footer className="sc-foot" data-blk style={gap()}>
+      <footer className="sc-foot" {...blk("foot")}>
         <span>{t("card.foot")}</span>
         <span className="sc-brand">
           <Mark color="currentColor" />
@@ -570,7 +618,7 @@ export function SummaryCardView({
     const node = drawing.current;
     if (!node) return;
     const found =
-      format === "a4" ? pagesOf(node, width) : { gaps: [], pages: 0 };
+      format === "a4" ? pagesOf(node, width) : { gaps: {}, pages: 0 };
     setMeasured({ meeting, talk, format, fontsReady, layout: found });
   });
 
@@ -631,10 +679,30 @@ async function draw(
     import("modern-screenshot"),
     fontsAsData(),
   ]);
-  return domToCanvas(node, {
-    scale: SCALE[format],
-    font: { cssText },
-  });
+  return domToCanvas(node, { scale: SCALE[format], font: { cssText } });
+}
+
+/** One A4 page of the drawing `node`, drawn on its own, so a long summary
+ *  is never one canvas taller than a web view allows (WebView2 stops at
+ *  32,767 pixels): a copy of the drawing, lifted by the pages before it,
+ *  in a frame one page tall beside it, for as long as the picture is
+ *  taken. The drawing itself is not touched. */
+async function drawPage(
+  node: HTMLElement,
+  index: number,
+  height: number,
+): Promise<HTMLCanvasElement> {
+  const frame = document.createElement("div");
+  frame.style.cssText = `width:${node.offsetWidth}px;height:${height}px;overflow:hidden;`;
+  const copy = node.cloneNode(true) as HTMLElement;
+  copy.style.marginTop = `${-index * height}px`;
+  frame.appendChild(copy);
+  node.parentNode?.appendChild(frame);
+  try {
+    return await draw(frame, "a4");
+  } finally {
+    frame.remove();
+  }
 }
 
 function blobOf(
@@ -667,22 +735,18 @@ async function pngOf(node: HTMLElement): Promise<Uint8Array> {
   );
 }
 
-/** The A4 pages as JPEG pictures, cut from the drawing at its page
- *  breaks (page 1 is also the meeting report's first page). */
+/** The A4 pages as JPEG pictures, each drawn on its own at the drawing's
+ *  page breaks; `most` of them from the first (the meeting report takes
+ *  page 1 only). */
 export async function a4Pictures(
   node: HTMLElement,
+  most = Infinity,
 ): Promise<{ jpeg: Uint8Array; width: number; height: number }[]> {
-  const whole = await draw(node, "a4");
   const pages = Math.max(1, Number(node.dataset.pages ?? 1));
-  const height = Math.round(whole.height / pages);
+  const height = node.offsetHeight / pages;
   const out: { jpeg: Uint8Array; width: number; height: number }[] = [];
-  for (let page = 0; page < pages; page++) {
-    const canvas = document.createElement("canvas");
-    canvas.width = whole.width;
-    canvas.height = height;
-    const pen = canvas.getContext("2d");
-    if (!pen) throw new Error("no canvas");
-    pen.drawImage(whole, 0, -page * height);
+  for (let index = 0; index < Math.min(pages, most); index++) {
+    const canvas = await drawPage(node, index, height);
     const jpeg = new Uint8Array(
       await (await blobOf(canvas, "image/jpeg", 0.92)).arrayBuffer(),
     );
