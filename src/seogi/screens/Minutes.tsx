@@ -2,7 +2,7 @@
 // went, and everything else folded under "자세히". Every line points at the
 // moment of the recording it rests on; a thin line at the bottom plays it.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type Meeting, type Template } from "@/bindings";
 import { BackIcon, CopyIcon, MoreIcon } from "../components/icons";
@@ -19,6 +19,7 @@ import { whatAgain } from "../lib/again";
 import { taskLine, titleNeeded } from "../lib/tasks";
 import { useSeogi } from "../store";
 import { headLine, peopleOf, PlayerLine } from "./minutes/Parts";
+import { FIND_HERE_EVENT, FindHere } from "./minutes/FindHere";
 import { Sheet } from "./minutes/Sheet";
 
 export default function Minutes({ id }: { id: string }) {
@@ -36,6 +37,33 @@ export default function Minutes({ id }: { id: string }) {
   // Asks before writing again would undo the user's changes; it outlives
   // the menu it is asked from.
   const redo = useConfirmRedo(meeting);
+  // Finding words in this meeting (⌘F, Ctrl+F, 편집 › 찾기); asked again
+  // while open, the field is chosen again.
+  const page = useRef<HTMLElement | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [askFind, setAskFind] = useState(0);
+  useEffect(() => {
+    const find = () => {
+      setFinding(true);
+      setAskFind((n) => n + 1);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        event.preventDefault();
+        find();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener(FIND_HERE_EVENT, find);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(FIND_HERE_EVENT, find);
+    };
+  }, []);
 
   // A meeting made from another app's text (#216) has nothing to play.
   const path =
@@ -87,6 +115,13 @@ export default function Minutes({ id }: { id: string }) {
           <BackIcon />
           {t("home.box")}
         </button>
+        {finding ? (
+          <FindHere
+            root={page}
+            ask={askFind}
+            onClose={() => setFinding(false)}
+          />
+        ) : null}
         <span className="tools relative">
           {tasks.length > 0 ? (
             <button
@@ -141,7 +176,7 @@ export default function Minutes({ id }: { id: string }) {
       </header>
 
       <SoundContext.Provider value={sound}>
-        <main className="flex-1 a-col-wide pt-[22px] pb-16">
+        <main ref={page} className="flex-1 a-col-wide pt-[22px] pb-16">
           {meeting ? (
             <Sheet
               meeting={meeting}

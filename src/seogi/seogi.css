@@ -535,6 +535,16 @@
     box-decoration-break: clone;
     animation: hl-in 320ms ease-out;
   }
+  /* Finding in a meeting: every place softly, the one gone to in
+     highlighter yellow. */
+  ::highlight(seogi-find) {
+    background-color: var(--hl-soft);
+    color: var(--t1);
+  }
+  ::highlight(seogi-find-now) {
+    background-color: var(--hl);
+    color: var(--hl-ink);
+  }
   @keyframes hl-in {
     from {
       background: transparent;

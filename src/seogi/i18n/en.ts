@@ -462,6 +462,11 @@ const en: Strings = {
     take: "Take this",
   },
   minutes: {
+    findHere: "Find in this meeting",
+    findAt: "{{at}}/{{n}}",
+    findNone: "0",
+    findPrev: "Previous match",
+    findNext: "Next match",
     moreActions: "More",
     cannotPlayShort: "Press a time to hear that part",
     checkFold: "To check",
