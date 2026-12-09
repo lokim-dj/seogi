@@ -1638,9 +1638,6 @@
   font-size: calc(var(--u) * 12);
   color: var(--t2);
   font-weight: var(--fw-quiet);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .scard .sc-ppl {
   display: flex;
@@ -1690,6 +1687,11 @@
 .scard .sc-row.sc-two.sc-wide-right {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
 }
+.scard .sc-row.sc-stack > div + div {
+  border-left: 0;
+  padding-left: 0;
+  border-top: 1px solid var(--line);
+}
 .scard .sc-row.sc-last {
   border-bottom: 0;
 }
@@ -1704,23 +1706,16 @@
   gap: calc(var(--u) * 6);
   align-items: baseline;
 }
+/* Lines are whole (#260): nothing is cut to make room. */
 .scard .sc-tx {
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+}
+.scard .sc-tx b {
+  font-weight: var(--fw-strong);
+  color: var(--t1);
 }
 .scard .sc-who {
   display: block;
-  font-size: calc(var(--u) * 10);
-  color: var(--t3);
-  font-weight: var(--fw-quiet);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.scard .sc-more {
   font-size: calc(var(--u) * 10);
   color: var(--t3);
   font-weight: var(--fw-quiet);
@@ -1831,6 +1826,180 @@
   border-radius: 50%;
   background: var(--red);
   transform: translateY(calc(var(--u) * -1.5));
+}
+/* The meeting in a sentence or two, right under the masthead. */
+.scard .sc-lead {
+  padding: calc(var(--u) * 13) 0 calc(var(--u) * 12);
+  font-size: calc(var(--u) * 14);
+  line-height: 1.55;
+  letter-spacing: -0.02em;
+  border-bottom: 1px solid var(--line);
+}
+/* The figures: the budget large, and counts as dots to see, not read. */
+.scard .sc-figs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+}
+.scard .sc-figs > div {
+  min-width: 0;
+  padding: calc(var(--u) * 11) calc(var(--u) * 10) calc(var(--u) * 12) 0;
+}
+.scard .sc-figs > div + div {
+  border-left: 1px solid var(--line);
+  padding-left: calc(var(--u) * 11);
+}
+.scard .sc-num {
+  font-weight: var(--fw-title);
+  font-size: calc(var(--u) * 24);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.scard .sc-split {
+  margin-top: calc(var(--u) * 6);
+  font-size: calc(var(--u) * 10);
+  color: var(--t3);
+  font-weight: var(--fw-quiet);
+}
+.scard .sc-dots {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 2.5);
+  margin-top: calc(var(--u) * 7);
+}
+.scard .sc-dots i {
+  display: block;
+  width: calc(var(--u) * 5.5);
+  height: calc(var(--u) * 5.5);
+  border-radius: 50%;
+  background: var(--t1);
+}
+.scard .sc-dots i.sc-ring {
+  background: transparent;
+  box-shadow: inset 0 0 0 calc(var(--u) * 1.2) var(--t2);
+}
+.scard .sc-dots em {
+  font-style: normal;
+  font-size: calc(var(--u) * 9);
+  color: var(--t3);
+}
+.scard .sc-dots:empty {
+  display: none;
+}
+.scard .sc-part b {
+  font-weight: var(--fw-title);
+  color: var(--t3);
+}
+/* What each mark before a line means, once. */
+.scard .sc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 4) calc(var(--u) * 12);
+  padding: calc(var(--u) * 10) 0 calc(var(--u) * 2);
+  font-size: calc(var(--u) * 9.5);
+  color: var(--t3);
+  font-weight: var(--fw-quiet);
+}
+.scard .sc-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 3);
+}
+.scard .sc-mk {
+  flex: none;
+  width: calc(var(--u) * 11);
+  height: calc(var(--u) * 11);
+  color: var(--t3);
+}
+.scard .sc-mk.sc-decided {
+  color: var(--t1);
+}
+.scard .sc-mk.sc-open {
+  color: var(--t2);
+}
+/* A matter of the meeting: its number and heading, the story's answer,
+   then every line said about it. */
+.scard .sc-topic {
+  padding: calc(var(--u) * 14) 0 calc(var(--u) * 12);
+  border-bottom: 1px solid var(--line);
+}
+.scard .sc-th {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 20) minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: calc(var(--u) * 8);
+}
+.scard .sc-n {
+  font-weight: var(--fw-title);
+  font-size: calc(var(--u) * 15);
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.scard .sc-tt {
+  font-weight: var(--fw-title);
+  font-size: calc(var(--u) * 15);
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.scard .sc-state {
+  display: inline-flex;
+  gap: calc(var(--u) * 5);
+}
+.scard .sc-state .sc-dots {
+  margin-top: 0;
+  gap: calc(var(--u) * 2);
+}
+.scard .sc-state .sc-dots i {
+  width: calc(var(--u) * 5);
+  height: calc(var(--u) * 5);
+}
+.scard .sc-ans {
+  margin: calc(var(--u) * 7) 0 0 calc(var(--u) * 28);
+  font-size: calc(var(--u) * 12.5);
+  line-height: 1.6;
+  color: var(--t1);
+}
+.scard .sc-items {
+  list-style: none;
+  display: grid;
+  gap: calc(var(--u) * 4.5);
+  margin: calc(var(--u) * 9) 0 0 calc(var(--u) * 28);
+  font-size: calc(var(--u) * 11);
+}
+.scard .sc-it {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: calc(var(--u) * 6);
+}
+.scard .sc-it .sc-mk {
+  margin-top: calc(var(--u) * 2.3);
+}
+.scard .sc-it .sc-tx {
+  color: var(--t2);
+  font-weight: var(--fw-quiet);
+}
+.scard .sc-it-decided .sc-tx {
+  color: var(--t1);
+  font-weight: var(--fw-text);
+}
+.scard .sc-it .sc-k {
+  line-height: 1.7;
+}
+.scard .sc-note {
+  font-size: calc(var(--u) * 9.5);
+}
+/* Where an A4 page ends, on the screen only. */
+.scard .sc-cut {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed var(--t3);
+  opacity: 0.6;
 }
 .scard .sc-foot {
   margin-top: auto;

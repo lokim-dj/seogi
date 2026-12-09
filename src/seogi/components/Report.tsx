@@ -1,8 +1,8 @@
 // The meeting report ("회의 보고서"): one key on the minutes saves
 // "<meeting name> 회의 보고서.pdf" in the meeting's folder (#241), replacing
 // the one saved before.
-// Page 1 is the one-page summary on A4 in light paper, drawn as the summary
-// card draws it; the rest is set as text in the bundled Pretendard. Made
+// Page 1 is the first page of the summary on A4 in light paper, drawn as
+// the summary draws it; the rest is set as text in the bundled Pretendard. Made
 // from the meeting as it is now, with every edit and every speaker's name.
 
 import { useEffect, useRef, useState } from "react";
@@ -16,7 +16,7 @@ import { readTtf } from "../lib/ttf";
 import { useLength } from "./common";
 import { SaveIcon } from "./icons";
 import {
-  a4Picture,
+  a4Pictures,
   base64,
   SummaryCardView,
   UNITS,
@@ -81,7 +81,7 @@ function Maker({
       const card = node.current?.firstElementChild;
       if (!(card instanceof HTMLElement)) throw new Error("no card");
       const [cover, loaded] = await Promise.all([
-        a4Picture(card),
+        a4Pictures(card, 1).then((pages) => pages[0]),
         reportFonts(),
       ]);
       const labels = reportLabels(
@@ -133,7 +133,7 @@ function Maker({
           format="a4"
           theme="light"
           width={UNITS}
-          onFit={() => setFitted(true)}
+          onLayout={() => setFitted(true)}
         />
       </div>
     </div>

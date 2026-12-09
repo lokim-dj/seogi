@@ -1,21 +1,21 @@
 // bun src/seogi/lib/card.test.ts
 //
-// The one-page summary shows only what the minutes have: a part with
-// nothing is left out, a doubted line is not set down as a fact, long
-// words are cut, and no line to check means no red list.
+// The summary shows what the minutes have, all of it and nothing more: a
+// part with nothing is left out, a doubted line is not set down as a fact
+// but put under 확인 필요, no line is cut or folded away, and every line
+// stands under the matter of the meeting it was said in (#260).
 
 import assert from "node:assert/strict";
-import type { Meeting, MinutesSection, TalkStats } from "@/bindings";
+import type { Entry, Meeting, MinutesSection, TalkStats } from "@/bindings";
 import fixture from "../preview/fixtures/consult.json";
 import {
   cardOf,
-  fitSteps,
-  LINE_MAX,
   MONEY_SPAN,
   moneyOf,
-  roomAt,
   shorten,
   TITLE_MAX,
+  type Card,
+  type CardItem,
   type CardWords,
 } from "./card";
 import { A4_POINTS, jpegPdf } from "./pdf";
@@ -69,127 +69,226 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
   return meeting;
 };
 
+/** Every line under a matter, or under none. */
+const itemsOf = (card: Card): CardItem[] => [
+  ...card.topics.flatMap((topic) => topic.items),
+  ...card.rest,
+];
+const textsOf = (card: Card, kind?: CardItem["kind"]) =>
+  itemsOf(card)
+    .filter((item) => !kind || item.kind === kind)
+    .map((item) => item.text);
+const section = (meeting: Meeting, key: string) =>
+  meeting.minutes![0].sections.find((s) => s.key === key)!;
+const bare = (text: string) => text.replace(/[\s.,·!?~]/g, "");
+
 // The whole made-up consultation: every part is there.
 {
-  const card = cardOf(base(), talk, "kakao", words);
+  const meeting = base();
+  const card = cardOf(meeting, talk, words);
   assert.equal(card.title, "이서진 고객");
   assert.equal(card.sub, "한빛아파트 1502호 상담");
   assert.equal(card.kind, "고객 상담");
-  // Decisions: the doubted one (붙박이장 여닫이) is not among them.
-  assert.ok(card.decisions);
-  assert.equal(card.decisions.title, "결정 사항");
-  assert.equal(card.decisions.lines.length, 4);
-  assert.equal(card.decisions.more, 2);
-  assert.ok(card.decisions.lines.every((line) => !/여닫이/.test(line.text)));
-  assert.equal(card.decisions.lines[0].ms, 40716);
-  // The budget drawn large, from the words as said.
-  assert.ok(card.numbers?.lead);
-  assert.equal(card.numbers.lead.value, "4,500");
-  assert.equal(card.numbers.lead.unit, "만 원");
-  assert.equal(card.numbers.lead.line.ms, 15340);
-  // Other amounts, not from the decisions and not from what was left open.
-  assert.ok(card.numbers.lines.length > 0);
-  assert.ok(card.numbers.lines.every((line) => /\d/.test(line.text)));
-  // Ours first, then the customer's.
+  assert.match(card.summary ?? "", /한빛아파트 32평/);
+  // The matters are the story's, in its order, each with its answer.
   assert.deepEqual(
-    card.tasks.map((group) => group.title),
-    ["우리 숙제", "고객 숙제"],
+    card.topics.map((topic) => [topic.n, topic.title, topic.ms]),
+    [
+      [1, "예산과 거실", 68020],
+      [2, "현관과 중문", 180716],
+      [3, "남은 것", 201644],
+    ],
   );
-  assert.equal(card.tasks[0].lines.length, 3);
-  assert.equal(card.tasks[0].more, 3);
-  assert.match(card.tasks[0].lines[0].note, /김서윤 · 금요일까지/);
-  // The one doubted line, with its reason and time.
+  assert.ok(card.topics.every((topic) => topic.text.length > 20));
+  // Every line of the minutes but the tasks and the doubted one is there,
+  // once; none is cut.
+  const said = new Set<string>();
+  for (const part of meeting.minutes![0].sections) {
+    if (part.kind === "actions") continue;
+    for (const entry of part.entries) {
+      if ((entry.reasons ?? []).length > 0 && !entry.faint) continue;
+      said.add(bare(entry.text));
+    }
+  }
+  const shown = textsOf(card).map(bare);
+  assert.equal(shown.length, said.size);
+  assert.deepEqual(new Set(shown), said);
+  // The doubted decision (붙박이장 여닫이) is not set down as decided.
+  assert.ok(
+    textsOf(card, "decided").every((text) => !/여닫이로 하기로/.test(text)),
+  );
   assert.equal(card.checkCount, 1);
   assert.equal(card.checks?.lines[0].ms, 148844);
   assert.equal(card.checks?.lines[0].note, "이유:unsure_speech");
-  // The flow from the story parts' first moments; ticks inside the length.
+  // What a line is, from its heading.
+  const kind = (words: RegExp) =>
+    itemsOf(card).find((item) => words.test(item.text))?.kind;
+  assert.equal(kind(/방은 방마루로/), "decided");
+  assert.equal(kind(/중문 설치 여부/), "open");
+  assert.equal(kind(/중문을 꼭 달고 싶다/), "wish");
+  assert.equal(kind(/너무 낮아 보이지/), "worry");
+  assert.equal(kind(/평수는 32평/), "fact");
+  assert.equal(kind(/주방 수납 — 미정/), "open");
+  // Settled first, open last, under each matter.
+  for (const topic of card.topics) {
+    const order = topic.items.map((item) =>
+      ["decided", "fact", "wish", "worry", "open"].indexOf(item.kind),
+    );
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b),
+      topic.title,
+    );
+  }
+  // A line stands under the matter whose moments it is nearest.
+  const at = (words: RegExp) =>
+    card.topics.find((topic) =>
+      topic.items.some((item) => words.test(item.text)),
+    )?.n;
+  assert.equal(at(/계약금은 총액의 10%/), 2);
+  assert.equal(at(/방은 방마루로/), 1);
+  // The figures: the budget large, and the counts.
+  assert.equal(card.figures.lead?.value, "4,500");
+  assert.equal(card.figures.lead?.unit, "만 원");
+  assert.equal(card.figures.lead?.line.ms, 15340);
+  assert.equal(card.figures.decided, textsOf(card, "decided").length);
+  assert.equal(card.figures.open, textsOf(card, "open").length);
+  assert.equal(card.figures.ours, 6);
+  assert.equal(card.figures.theirs, 2);
+  // Every task, ours first, then the customer's.
+  assert.deepEqual(
+    card.tasks.map((group) => [group.title, group.lines.length]),
+    [
+      ["우리 숙제", 6],
+      ["고객 숙제", 2],
+    ],
+  );
+  assert.match(card.tasks[0].lines[0].note, /김서윤 · 금요일까지/);
+  // The flow names the matters by their numbers.
   assert.ok(card.flow);
   assert.deepEqual(
-    card.flow.parts.map((part) => [part.title, part.startMs, part.endMs]),
+    card.flow.parts.map((part) => [
+      part.n,
+      part.title,
+      part.startMs,
+      part.endMs,
+    ]),
     [
-      ["예산과 거실", 68020, 180716],
-      ["현관과 중문", 180716, 201644],
-      ["남은 것", 201644, 215875],
+      [1, "예산과 거실", 68020, 180716],
+      [2, "현관과 중문", 180716, 201644],
+      [3, "남은 것", 201644, 215875],
     ],
   );
   assert.ok(card.flow.ticks.some((tick) => tick.red && tick.ms === 148844));
-  // Who talked, adding up to 100.
   assert.equal(card.share.length, 3);
   assert.equal(
     card.share.reduce((n, piece) => n + piece.percent, 0),
     100,
   );
-  // The A4 page takes more lines.
-  const a4 = cardOf(base(), talk, "a4", words);
-  assert.equal(a4.decisions?.lines.length, 6);
-  assert.equal(a4.tasks[0].lines.length, 6);
 }
 
-// No decisions and no numbers: those parts are gone, not drawn empty.
+// A long line is set down whole.
+{
+  const meeting = base();
+  const long = `${"거실 천장과 바닥을 다시 보기로 하고 ".repeat(8)}끝`;
+  section(meeting, "decisions").entries[0].text = long;
+  const card = cardOf(meeting, talk, words);
+  assert.ok(textsOf(card).includes(long));
+}
+
+// Minutes without a story keep their own parts as the matters.
+{
+  const meeting = base();
+  meeting.minutes![0].story = [];
+  const card = cardOf(meeting, talk, words);
+  assert.ok(card.topics.some((topic) => topic.title === "결정 사항"));
+  assert.ok(card.topics.every((topic) => topic.text === ""));
+  assert.ok(card.topics.every((topic) => topic.title !== "우리 숙제"));
+  assert.equal(card.flow, null);
+  assert.equal(card.rest.length, 0);
+}
+
+// A line with no moment behind it stands under no matter.
+{
+  const meeting = base();
+  section(meeting, "site").entries[0].sources = [];
+  const card = cardOf(meeting, talk, words);
+  assert.deepEqual(
+    card.rest.map((item) => item.text),
+    ["현장은 한빛아파트 103동 1502호이다"],
+  );
+}
+
+// No decisions and no numbers: nothing settled, nothing drawn large.
 {
   const meeting = without(
     base(),
     (s) => s.kind === "actions" || s.key === "open" || s.key === "concerns",
   );
-  const card = cardOf(meeting, talk, "kakao", words);
-  assert.equal(card.decisions, null);
-  assert.equal(card.numbers, null);
+  const card = cardOf(meeting, talk, words);
+  assert.equal(card.figures.decided, 0);
+  assert.equal(card.figures.lead, null);
   assert.equal(card.tasks.length, 2);
 }
 
-// A decisions part whose every line is doubted shows nothing as decided.
+// A decisions part whose every line is doubted shows nothing as decided;
+// all of them are under 확인 필요, none folded away.
 {
   const meeting = base();
-  for (const entry of meeting.minutes![0].sections.find(
-    (s) => s.key === "decisions",
-  )!.entries) {
+  for (const entry of section(meeting, "decisions").entries) {
     entry.reasons = ["unsure_speech"];
   }
-  const card = cardOf(meeting, talk, "kakao", words);
-  assert.equal(card.decisions, null);
+  const card = cardOf(meeting, talk, words);
+  assert.ok(
+    itemsOf(card).every(
+      (item) =>
+        !section(meeting, "decisions").entries.some((e) =>
+          e.text.startsWith(item.text),
+        ),
+    ),
+  );
   assert.equal(card.checkCount, 7);
-  assert.equal(card.checks?.lines.length, 3);
-  assert.equal(card.checks?.more, 4);
+  assert.equal(card.checks?.lines.length, 7);
 }
 
-// A line the minutes show faintly is not set down as decided or as a number.
+// A line the minutes show faintly stays, marked, and is not counted as
+// settled; a faint budget is not drawn large.
 {
   const meeting = base();
-  const sections = meeting.minutes![0].sections;
-  sections.find((s) => s.key === "decisions")!.entries[0].faint = true;
-  sections.find((s) => s.key === "budget")!.entries[0].faint = true;
-  const card = cardOf(meeting, talk, "a4", words);
-  assert.ok(card.decisions?.lines.every((line) => line.ms !== 40716));
-  // Nor is another amount drawn large in the budget's place.
-  assert.equal(card.numbers?.lead, null);
-  assert.ok(card.numbers?.lines.every((line) => !/4500/.test(line.text)));
-  assert.equal(card.checkCount, 1);
+  section(meeting, "decisions").entries[0].faint = true;
+  section(meeting, "decisions").entries[0].reasons = ["unsure_speech"];
+  section(meeting, "budget").entries[0].faint = true;
+  const card = cardOf(meeting, talk, words);
+  const faint = itemsOf(card).find((item) =>
+    /100밀리 내리는 안으로/.test(item.text),
+  );
+  assert.equal(faint?.flagged, true);
+  assert.equal(card.figures.decided, textsOf(card, "decided").length - 1);
+  assert.equal(card.figures.lead, null);
 }
 
 // Nothing to check: no red list, the count is 0.
 {
   const meeting = base();
-  for (const section of meeting.minutes![0].sections) {
-    for (const entry of section.entries) entry.reasons = [];
+  for (const part of meeting.minutes![0].sections) {
+    for (const entry of part.entries) entry.reasons = [];
   }
-  const card = cardOf(meeting, talk, "kakao", words);
+  const card = cardOf(meeting, talk, words);
   assert.equal(card.checkCount, 0);
   assert.equal(card.checks, null);
   assert.ok(card.flow?.ticks.every((tick) => !tick.red));
 }
 
-// A long title is cut with "…"; long lines too.
+// A long title is cut with "…".
 {
   const meeting = base();
   meeting.customer = "";
   meeting.title =
     "한빛아파트 103동 1502호 거실 천장과 바닥 그리고 주방 상부장과 붙박이장까지 두 번째로 길게 이야기한 상담";
-  const card = cardOf(meeting, talk, "kakao", words);
+  const card = cardOf(meeting, talk, words);
   assert.ok(Array.from(card.title).length <= TITLE_MAX);
   assert.ok(card.title.endsWith("…"));
   assert.equal(shorten("짧은 제목", TITLE_MAX), "짧은 제목");
-  const long = "가".repeat(200);
-  assert.equal(Array.from(shorten(long, LINE_MAX)).length, LINE_MAX);
 }
 
 // Without a title or a customer, the untitled name.
@@ -197,14 +296,14 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
   const meeting = base();
   meeting.customer = "";
   meeting.title = "";
-  assert.equal(cardOf(meeting, null, "kakao", words).title, "제목 없는 녹음");
+  assert.equal(cardOf(meeting, null, words).title, "제목 없는 녹음");
 }
 
-// No story parts, or only one: no flow. No talk measured: no share.
+// One story part: no flow. No talk measured: no share.
 {
   const meeting = base();
   meeting.minutes![0].story = meeting.minutes![0].story!.slice(0, 1);
-  const card = cardOf(meeting, null, "kakao", words);
+  const card = cardOf(meeting, null, words);
   assert.equal(card.flow, null);
   assert.deepEqual(card.share, []);
 }
@@ -213,12 +312,14 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
 {
   const meeting = base();
   meeting.minutes = [];
-  const card = cardOf(meeting, null, "kakao", words);
-  assert.equal(card.decisions, null);
-  assert.equal(card.numbers, null);
+  const card = cardOf(meeting, null, words);
+  assert.deepEqual(card.topics, []);
+  assert.deepEqual(card.rest, []);
   assert.deepEqual(card.tasks, []);
+  assert.equal(card.figures.lead, null);
   assert.equal(card.flow, null);
   assert.equal(card.checks, null);
+  assert.equal(card.summary, null);
   assert.equal(card.kind, null);
 }
 
@@ -243,98 +344,76 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
 
   const said = (text: string) => {
     const meeting = base();
-    const budget = meeting.minutes![0].sections.find(
-      (s) => s.key === "budget",
-    )!;
-    budget.entries[0].text = text;
-    return cardOf(meeting, talk, "a4", words).numbers;
+    section(meeting, "budget").entries[0].text = text;
+    return cardOf(meeting, talk, words);
   };
-  assert.equal(said("총 예산은 1억 2천만 원이다.")?.lead?.value, "1억 2천");
-  assert.equal(said("전체 공사비는 9800만 원으로 본다.")?.lead?.value, "9,800");
-  assert.equal(said("총액 6000만 원 선에서 맞춘다.")?.lead?.value, "6,000");
-  // An amount without a word that makes it the whole is one part of it:
-  // listed as said, never drawn large.
+  assert.equal(
+    said("총 예산은 1억 2천만 원이다.").figures.lead?.value,
+    "1억 2천",
+  );
+  assert.equal(
+    said("전체 공사비는 9800만 원으로 본다.").figures.lead?.value,
+    "9,800",
+  );
+  assert.equal(
+    said("총액 6000만 원 선에서 맞춘다.").figures.lead?.value,
+    "6,000",
+  );
+  assert.equal(
+    said("예산 3억 5000만원으로 확정했다.").figures.lead?.value,
+    "3억 5,000",
+  );
+  // An amount without a word that makes it the whole, two amounts, a range
+  // or a price per 평 are not drawn large; the line is still there as said.
   for (const text of [
     "욕실 공사는 1200만 원으로 잡았다.",
     "공사비 중 주방이 2000만 원이다.",
-  ]) {
-    const numbers = said(text);
-    assert.equal(numbers?.lead, null, text);
-    assert.ok(
-      numbers?.lines.some((line) => text.startsWith(line.text)),
-      text,
-    );
-  }
-  assert.equal(
-    said("예산 3억 5000만원으로 확정했다.")?.lead?.value,
-    "3억 5,000",
-  );
-  for (const text of [
     "예산은 4500~5000만원 사이로 생각한다.",
     "예산을 5000만 원에서 4500만 원으로 줄였다.",
+    "예산은 평당 250만 원으로 잡았다.",
   ]) {
-    const numbers = said(text);
-    assert.equal(numbers?.lead, null, text);
-    // The line itself is still there, as said.
+    const card = said(text);
+    assert.equal(card.figures.lead, null, text);
     assert.ok(
-      numbers?.lines.some((line) => text.startsWith(line.text)),
+      textsOf(card).some((line) => text.startsWith(line)),
       text,
     );
   }
+  // Only the first MONEY_SPAN letters of a line are read for its amount.
+  assert.equal(moneyOf(`${"가".repeat(MONEY_SPAN)} 예산 4500만 원`), null);
+  assert.equal(moneyOf(`${"9 ".repeat(50000)}원`)?.unit ?? null, null);
 }
 
-// Headings that say "not settled" are not decisions, even with 결정 or 합의.
+// Headings that say "not settled" are open, even with 결정 or 합의; those
+// that say settled are settled.
 {
-  for (const title of ["결정 보류", "결정할 것", "합의 안 된 것", "결정 전"]) {
+  const titled = (title: string) => {
     const meeting = base();
-    meeting.minutes![0].sections.find((s) => s.key === "decisions")!.key =
-      "mine";
-    meeting.minutes![0].sections.find((s) => s.key === "mine")!.title = title;
-    const card = cardOf(meeting, talk, "kakao", words);
-    assert.equal(card.decisions, null, title);
+    const part = section(meeting, "decisions");
+    part.key = "mine";
+    part.title = title;
+    return itemsOf(cardOf(meeting, talk, words)).find((item) =>
+      /방은 방마루로/.test(item.text),
+    )?.kind;
+  };
+  for (const title of [
+    "결정 보류",
+    "결정할 것",
+    "합의 안 된 것",
+    "결정 전",
+    "결정 안 한 것",
+  ]) {
+    assert.equal(titled(title), "open", title);
   }
-  for (const title of ["합의한 것", "약속한 것", "결정 사항"]) {
-    const meeting = base();
-    meeting.minutes![0].sections.find((s) => s.key === "decisions")!.key =
-      "mine";
-    meeting.minutes![0].sections.find((s) => s.key === "mine")!.title = title;
-    assert.ok(cardOf(meeting, talk, "kakao", words).decisions, title);
+  for (const title of [
+    "합의한 것",
+    "약속한 것",
+    "결정 사항",
+    "합의 제안한 것",
+    "결정 안내한 것",
+  ]) {
+    assert.equal(titled(title), "decided", title);
   }
-}
-
-// Numbers come only from the parts that hold figures, not worries,
-// wishes, risks or talk.
-{
-  const meeting = base();
-  const sections = meeting.minutes![0].sections;
-  sections.find((s) => s.key === "concerns")!.entries[0].text =
-    "공사비가 5000만 원을 넘을까 걱정했다.";
-  sections.find((s) => s.key === "requests")!.entries[0].text =
-    "거실 폭 4200mm 를 넓히고 싶다고 했다.";
-  sections.push({
-    key: "risks",
-    title: "리스크",
-    kind: "items",
-    entries: [
-      {
-        text: "자재비가 10% 오를 수 있다.",
-        owner: "",
-        due: "",
-        sources: [{ ms: 1000, quote: "" }],
-        reasons: [],
-      },
-    ],
-  });
-  const card = cardOf(meeting, talk, "a4", words);
-  const all = [
-    ...(card.numbers?.lines ?? []),
-    ...(card.numbers?.lead ? [card.numbers.lead.line] : []),
-  ].map((line) => line.text);
-  assert.ok(all.length > 0);
-  assert.ok(
-    all.every((text) => !/걱정했다|넓히고|오를 수/.test(text)),
-    all.join(),
-  );
 }
 
 // A doubted task goes under 확인 필요; a faint one (a doubt past the few
@@ -342,14 +421,14 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
 // and each is counted once at the top.
 {
   const meeting = base();
-  const ours = meeting.minutes![0].sections.find((s) => s.key === "our_tasks")!;
+  const ours = section(meeting, "our_tasks");
   ours.entries[0].reasons = ["owner_unclear"];
   ours.entries[1].faint = true;
   ours.entries[1].reasons = ["unsure_speech"];
   ours.entries[2].sources = [];
-  const card = cardOf(meeting, talk, "a4", words);
+  const card = cardOf(meeting, talk, words);
   const group = card.tasks[0];
-  assert.equal(group.lines.length + group.more, 5);
+  assert.equal(group.lines.length, 5);
   assert.ok(group.lines.every((line) => !/신발장/.test(line.text)));
   assert.ok(card.checks?.lines.some((line) => /신발장/.test(line.text)));
   assert.equal(group.lines[0].flagged, true);
@@ -361,83 +440,95 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
   assert.equal(card.checkCount, 4);
 }
 
-// A doubt past the limit in a part the card does not list is still
-// counted, so the card's number agrees with the home's.
+// A faint doubt in another part is shown, marked, and counted, so the
+// number agrees with the home's.
 {
   const meeting = base();
-  const materials = meeting.minutes![0].sections.find(
-    (s) => s.key === "materials",
-  )!;
-  materials.entries[0].faint = true;
-  materials.entries[0].reasons = ["unsure_speech"];
-  const card = cardOf(meeting, talk, "a4", words);
+  const first: Entry = section(meeting, "materials").entries[0];
+  first.faint = true;
+  first.reasons = ["unsure_speech"];
+  const card = cardOf(meeting, talk, words);
   assert.equal(card.checks?.lines.length, 1);
   assert.equal(card.checkCount, 2);
+  assert.equal(
+    itemsOf(card).find((item) => first.text.startsWith(item.text))?.flagged,
+    true,
+  );
 }
 
-// Review follow-ups.
+// A task with no moment behind it is counted at the top too.
 {
-  // A task with no moment behind it is counted at the top too.
   const meeting = base();
-  for (const section of meeting.minutes![0].sections) {
-    for (const entry of section.entries) entry.reasons = [];
+  for (const part of meeting.minutes![0].sections) {
+    for (const entry of part.entries) entry.reasons = [];
   }
-  meeting.minutes![0].sections.find(
-    (s) => s.key === "our_tasks",
-  )!.entries[0].sources = [];
-  const card = cardOf(meeting, talk, "kakao", words);
+  section(meeting, "our_tasks").entries[0].sources = [];
+  const card = cardOf(meeting, talk, words);
   assert.equal(card.checks, null);
   assert.equal(card.checkCount, 1);
-
-  // Only the first MONEY_SPAN letters of a line are read for its amount.
-  assert.equal(moneyOf(`${"가".repeat(MONEY_SPAN)} 예산 4500만 원`), null);
-  assert.equal(moneyOf(`${"9 ".repeat(50000)}원`)?.unit ?? null, null);
-
-  // "제안한 것", "안내한 것" are not headings of what is open.
-  for (const title of ["합의 제안한 것", "결정 안내한 것"]) {
-    const mine = base();
-    const section = mine.minutes![0].sections.find(
-      (s) => s.key === "decisions",
-    )!;
-    section.key = "mine";
-    section.title = title;
-    assert.ok(cardOf(mine, talk, "kakao", words).decisions, title);
-  }
-  const notDone = base();
-  const open = notDone.minutes![0].sections.find((s) => s.key === "decisions")!;
-  open.key = "mine";
-  open.title = "결정 안 한 것";
-  assert.equal(cardOf(notDone, talk, "kakao", words).decisions, null);
-
-  // A price per 평 is not drawn large as the budget.
-  const per = base();
-  per.minutes![0].sections.find((s) => s.key === "budget")!.entries[0].text =
-    "예산은 평당 250만 원으로 잡았다.";
-  const numbers = cardOf(per, talk, "a4", words).numbers;
-  assert.equal(numbers?.lead, null);
-  assert.ok(numbers?.lines.some((line) => /평당 250만 원/.test(line.text)));
 }
 
-// Stepping down takes a line from the fullest part, never below one.
+// Tasks with no side (a template's one "할 일" part) are not split into
+// ours and theirs: the minutes do not say whose they are.
 {
-  assert.deepEqual(roomAt("kakao", 0), {
-    decisions: 4,
-    numbers: 3,
-    tasks: 3,
-    checks: 3,
+  const meeting = base();
+  const parts = meeting.minutes![0].sections;
+  meeting.minutes![0].sections = [
+    ...parts.filter((s) => s.kind !== "actions"),
+    {
+      ...section(meeting, "our_tasks"),
+      key: "actions",
+      title: "할 일",
+    },
+  ];
+  const card = cardOf(meeting, talk, words);
+  assert.equal(card.figures.sided, false);
+  assert.equal(card.figures.ours + card.figures.theirs, 6);
+  assert.equal(cardOf(base(), talk, words).figures.sided, true);
+}
+
+// Every group of tasks is there, not the first two only.
+{
+  const meeting = base();
+  meeting.minutes![0].sections.push({
+    ...section(meeting, "customer_tasks"),
+    key: "designer_tasks",
+    title: "디자이너 확인",
   });
-  assert.deepEqual(roomAt("kakao", 1), {
-    decisions: 3,
-    numbers: 3,
-    tasks: 3,
-    checks: 3,
+  const card = cardOf(meeting, talk, words);
+  assert.deepEqual(
+    card.tasks.map((group) => group.title),
+    ["우리 숙제", "고객 숙제", "디자이너 확인"],
+  );
+}
+
+// A story part with nothing to say is left out, and the matters and the
+// flow strip are numbered alike.
+{
+  const meeting = base();
+  meeting.minutes![0].story!.splice(1, 0, {
+    title: "빈 대목",
+    text: "",
+    sources: [{ ms: 170000, quote: "" }],
   });
-  assert.deepEqual(roomAt("kakao", 2).tasks, 2);
-  const least = roomAt("kakao", fitSteps("kakao") + 5);
-  assert.deepEqual(least, { decisions: 1, numbers: 1, tasks: 1, checks: 1 });
-  assert.equal(
-    cardOf(base(), talk, "kakao", words, 99).decisions?.lines.length,
-    1,
+  // Nothing said nearest to it: its moment is moved past every line.
+  meeting.minutes![0].story![1].sources = [{ ms: 999999999, quote: "" }];
+  const card = cardOf(meeting, talk, words);
+  assert.deepEqual(
+    card.topics.map((topic) => [topic.n, topic.title]),
+    [
+      [1, "예산과 거실"],
+      [2, "현관과 중문"],
+      [3, "남은 것"],
+    ],
+  );
+  assert.deepEqual(
+    card.flow?.parts.map((part) => [part.n, part.title]),
+    [
+      [1, "예산과 거실"],
+      [2, "현관과 중문"],
+      [3, "남은 것"],
+    ],
   );
 }
 
@@ -464,20 +555,22 @@ const without = (meeting: Meeting, keep: (s: MinutesSection) => boolean) => {
 }
 
 // Text brought in without times (#216): its lines' times only keep them in
-// order, so the card shows no time anywhere.
+// order, so the summary shows no time anywhere.
 {
   const meeting = base();
   if (meeting.transcript) meeting.transcript.model = "text:plain";
-  const card = cardOf(meeting, talk, "kakao", words);
-  const lists = [card.checks, card.decisions, ...card.tasks].filter(
-    (list) => list !== null,
-  );
-  assert.ok(lists.some((list) => list.lines.length > 0));
-  for (const list of lists)
-    for (const line of list.lines) assert.equal(line.ms, null);
+  const card = cardOf(meeting, talk, words);
+  const lines = [
+    ...itemsOf(card),
+    ...(card.checks?.lines ?? []),
+    ...card.tasks.flatMap((group) => group.lines),
+  ];
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.equal(line.ms, null);
+  assert.ok(card.topics.every((topic) => topic.ms === null));
   assert.equal(card.flow, null);
   // With times, they are there.
-  const timed = cardOf(base(), talk, "kakao", words);
+  const timed = cardOf(base(), talk, words);
   assert.ok(timed.tasks.some((list) => list.lines.some((l) => l.ms !== null)));
 }
 

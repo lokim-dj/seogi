@@ -1,7 +1,8 @@
-// The one-page summary ("한 장 요약"): the minutes on one picture to send
-// in a chat (4:5, 1080×1350) or to print (A4), drawn as the chosen design A
-// "신문 1면". Saved into the meeting's own folder without asking where; the
-// original recording is never touched.
+// The summary ("한 장 요약"): the minutes as a picture to send in a chat
+// (1080 wide, as long as it needs) or to print (A4, as many pages as it
+// needs), drawn as the chosen design A "신문 1면" up top, then every matter
+// of the meeting with what came of it (#260). Saved into the meeting's own
+// folder without asking where; the original recording is never touched.
 
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,13 +15,14 @@ import {
 import { NS } from "../i18n";
 import {
   cardOf,
-  fitSteps,
   type Card,
   type CardFormat,
+  type CardItem,
   type CardLine,
+  type ItemKind,
 } from "../lib/card";
 import { baseName, clock, hm } from "../lib/format";
-import { A4_POINTS, jpegPdf } from "../lib/pdf";
+import { A4_POINTS, PdfDocument } from "../lib/pdf";
 import { useLength, useSpeakerName } from "./common";
 import { Mark } from "./Mark";
 import pretendardVariable from "pretendard/dist/web/variable/woff2/PretendardVariable.woff2?url";
@@ -29,7 +31,8 @@ export type CardTheme = "dark" | "light";
 
 /** The width the card is drawn on; every size is in its units. */
 export const UNITS = 540;
-/** Height over width of each shape. */
+/** Height over width: of the A4 page, and the least of the phone picture
+ *  (a short meeting's is still the 4:5 card). */
 const RATIO: Record<CardFormat, number> = { kakao: 5 / 4, a4: 297 / 210 };
 /** How much larger than the drawing the saved picture is: 1080 pixels wide
  *  for the phone picture, 200 dots an inch for the A4 page. */
@@ -55,14 +58,108 @@ function Time({ line }: { line: CardLine }) {
   );
 }
 
-function Lines({ lines, more }: { lines: CardLine[]; more: number }) {
+/** A number with what it counts, set in the line's ink; the rest quieter. */
+const FIGURE =
+  /\d[\d,]*(?:\.\d+)?\s*(?:억|천만|만\s*원|만원|만|천\s*원|천|원|mm|밀리|cm|센티|미터|m²|㎡|평|%|퍼센트|개월|주|일|시|분|월|년|연동|짝|개|장|cm)?/g;
+function Figures({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const found of text.matchAll(FIGURE)) {
+    const at = found.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    parts.push(<b key={at}>{found[0]}</b>);
+    last = at + found[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return <>{parts}</>;
+}
+
+/** The mark before a line, saying what it is without a word. */
+function KindMark({ kind }: { kind: ItemKind }) {
+  const line = {
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.6,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+  };
+  return (
+    <svg viewBox="0 0 12 12" aria-hidden="true" className={`sc-mk sc-${kind}`}>
+      {kind === "decided" ? (
+        <path d="M2.2 6.4 4.8 9 9.8 3.2" {...line} />
+      ) : kind === "open" ? (
+        <circle cx="6" cy="6" r="3.6" {...line} strokeWidth={1.3} />
+      ) : kind === "wish" ? (
+        <path d="M8.5 2.8 5 6l3.5 3.2M5 6h-.5" {...line} strokeWidth={1.4} />
+      ) : kind === "worry" ? (
+        <path d="M6 2.6v4.2M6 9.2v.1" {...line} strokeWidth={1.6} />
+      ) : (
+        <path d="M3 6h6" {...line} strokeWidth={1.3} />
+      )}
+    </svg>
+  );
+}
+
+/** Marks a block the A4 pages may break before, and gives it the room
+ *  that moves it to the next page when it would run over this one's end. */
+type Blocks = (key: string) => {
+  "data-blk": string;
+  style: React.CSSProperties | undefined;
+};
+
+function Items({
+  items,
+  at,
+  blk,
+}: {
+  items: CardItem[];
+  /** Where the lines are, to name each one's block. */
+  at: string;
+  blk: Blocks;
+}) {
+  const { t } = useTranslation(NS);
+  return (
+    <ul className="sc-items">
+      {items.map((item, index) => (
+        <li
+          key={index}
+          className={`sc-it sc-it-${item.kind}`}
+          {...blk(`${at}-${index}`)}
+        >
+          <KindMark kind={item.kind} />
+          <span className="sc-tx">
+            {item.kind === "worry" ? "「" : null}
+            <Figures text={item.text} />
+            {item.kind === "worry" ? "」" : null}
+            {item.flagged ? (
+              <span className="sc-red sc-note"> {t("card.toCheck")}</span>
+            ) : null}
+          </span>
+          <Time line={item} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Lines({
+  lines,
+  at,
+  blk,
+}: {
+  lines: CardLine[];
+  at: string;
+  blk: Blocks;
+}) {
   const { t } = useTranslation(NS);
   return (
     <ol>
       {lines.map((line, index) => (
-        <li key={index}>
+        <li key={index} {...blk(`${at}-${index}`)}>
           <span>
-            <span className="sc-tx">{line.text}</span>
+            <span className="sc-tx">
+              <Figures text={line.text} />
+            </span>
             {line.flagged ? (
               <span className="sc-who">
                 <span className="sc-red">{t("card.toCheck")}</span>
@@ -75,12 +172,20 @@ function Lines({ lines, more }: { lines: CardLine[]; more: number }) {
           <Time line={line} />
         </li>
       ))}
-      {more > 0 ? (
-        <li>
-          <span className="sc-more">{t("card.more", { n: more })}</span>
-        </li>
-      ) : null}
     </ol>
+  );
+}
+
+/** As many dots as there are, filled or ringed: a count seen, not read. */
+function Dots({ n, ring = false }: { n: number; ring?: boolean }) {
+  const shown = Math.min(n, 24);
+  return (
+    <span className="sc-dots" aria-hidden="true">
+      {Array.from({ length: shown }, (_, index) => (
+        <i key={index} className={ring ? "sc-ring" : undefined} />
+      ))}
+      {n > shown ? <em>+{n - shown}</em> : null}
+    </span>
   );
 }
 
@@ -94,28 +199,95 @@ function Glyph({ tone }: { tone: number | null }) {
   );
 }
 
+/** How the drawing is cut into A4 pages: the room put before a block so
+ *  it starts the next page rather than run over this one's end, by the
+ *  block's name, and how many pages there are; in the drawing's units. The
+ *  phone picture is one long page: none. */
+export interface CardLayout {
+  gaps: Record<string, number>;
+  pages: number;
+}
+
+/** A4's page in the drawing's units, and the margins kept at its top and
+ *  bottom when a block moves to the next page. */
+const PAGE = UNITS * RATIO.a4;
+const PAGE_TOP = 28;
+const PAGE_BOTTOM = 26;
+
+/** Where the pages of the drawing `node` (at `width`) break: each block
+ *  (a heading, a line) that would run over a page's end starts the next
+ *  page instead. A heading marked to keep with the next block moves with
+ *  it, so it never ends a page alone. */
+function pagesOf(node: HTMLElement, width: number): CardLayout {
+  const u = width / UNITS;
+  const blocks = Array.from(node.querySelectorAll<HTMLElement>("[data-blk]"));
+  const gaps: Record<string, number> = {};
+  let shift = 0;
+  blocks.forEach((block, index) => {
+    const top = block.offsetTop / u + shift;
+    // A heading keeps with what follows it: through every block marked to
+    // keep, to the first one that is not.
+    let last = index;
+    while (
+      blocks[last].dataset.keep !== undefined &&
+      last + 1 < blocks.length
+    ) {
+      last += 1;
+    }
+    const tail = blocks[last];
+    const bottom =
+      (tail.offsetTop + tail.offsetHeight - block.offsetTop) / u + top;
+    const height = bottom - top;
+    const page = Math.floor(top / PAGE);
+    const end = (page + 1) * PAGE - PAGE_BOTTOM;
+    const fits = height <= PAGE - PAGE_TOP - PAGE_BOTTOM;
+    const atTop = top <= page * PAGE + PAGE_TOP + 1;
+    if (bottom > end && fits && !atTop) {
+      const gap = (page + 1) * PAGE + PAGE_TOP - top;
+      gaps[block.dataset.blk ?? ""] = gap;
+      shift += gap;
+    }
+  });
+  const pages = Math.max(1, Math.ceil((node.scrollHeight / u + shift) / PAGE));
+  return { gaps, pages };
+}
+
 /** The card drawn from `card`, `width` pixels wide. */
 function CardDrawing({
   card,
   format,
   theme,
   width,
+  layout,
+  cuts = false,
   drawing,
 }: {
   card: Card;
   format: CardFormat;
   theme: CardTheme;
   width: number;
+  layout: CardLayout | null;
+  /** Shows where the A4 pages break (on the screen, not in the file). */
+  cuts?: boolean;
   drawing?: React.Ref<HTMLElement>;
 }) {
   const { t, i18n } = useTranslation(NS);
   const length = useLength();
-  const height = Math.round(width * RATIO[format]);
+  const u = width / UNITS;
+  const paged = format === "a4" && layout !== null;
   const style = {
     width,
-    height,
-    "--u": `${width / UNITS}px`,
+    "--u": `${u}px`,
+    height: paged ? Math.round(layout.pages * PAGE * u) : undefined,
+    minHeight: paged ? undefined : Math.round(width * RATIO.kakao),
   } as React.CSSProperties;
+  const blk: Blocks = (key) => {
+    const room = layout?.gaps[key] ?? 0;
+    return {
+      "data-blk": key,
+      style: room > 0 ? { marginTop: `calc(var(--u) * ${room})` } : undefined,
+    };
+  };
 
   const meta = [
     `${dayOf(card.startedAtMs, i18n.language)} ${hm(card.startedAtMs)}`,
@@ -123,9 +295,8 @@ function CardDrawing({
     card.kind ?? "",
   ].filter(Boolean);
 
-  const { decisions, numbers, checks, flow } = card;
-  const first = decisions || numbers;
-  const last = card.share.length > 0 || checks;
+  const { figures, flow, topics, rest, tasks, checks, share } = card;
+  const tasksCount = figures.ours + figures.theirs;
 
   return (
     <article
@@ -133,8 +304,19 @@ function CardDrawing({
       className={`scard${theme === "light" ? " sc-light" : ""}`}
       style={style}
       data-card={format}
+      data-pages={paged ? layout.pages : undefined}
     >
-      <header className="sc-mast">
+      {cuts && paged
+        ? Array.from({ length: layout.pages - 1 }, (_, index) => (
+            <i
+              key={index}
+              className="sc-cut"
+              style={{ top: Math.round((index + 1) * PAGE * u) }}
+            />
+          ))
+        : null}
+
+      <header className="sc-mast" {...blk("mast")}>
         <div className="sc-meta">{meta.join(" · ")}</div>
         <div className="min-w-0">
           <div className="sc-head">{card.title}</div>
@@ -156,60 +338,51 @@ function CardDrawing({
         </div>
       </header>
 
-      {first ? (
-        <div className={`sc-row${decisions && numbers ? " sc-two" : ""}`}>
-          {decisions ? (
-            <div>
-              <div className="sc-lab">
-                {decisions.title}
-                <em>{decisions.lines.length + decisions.more}</em>
-              </div>
-              <Lines lines={decisions.lines} more={decisions.more} />
-            </div>
-          ) : null}
-          {numbers ? (
-            <div>
-              <div className="sc-lab">
-                {t("card.numbers")}
-                {numbers.lead ? <Time line={numbers.lead.line} /> : null}
-              </div>
-              {numbers.lead ? (
-                <>
-                  <div className="sc-big">
-                    {numbers.lead.value}
-                    <small>{numbers.lead.unit}</small>
-                  </div>
-                  <div className="sc-delta">{numbers.lead.line.text}</div>
-                </>
-              ) : null}
-              {numbers.lines.length > 0 || numbers.more > 0 ? (
-                <div className="sc-dims">
-                  <Lines lines={numbers.lines} more={numbers.more} />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+      {card.summary ? (
+        <p className="sc-lead" {...blk("lead")}>
+          {card.summary}
+        </p>
       ) : null}
 
-      {card.tasks.length > 0 ? (
-        <div
-          className={`sc-row${card.tasks.length > 1 ? " sc-two sc-even" : ""}`}
-        >
-          {card.tasks.map((group) => (
-            <div key={group.title}>
-              <div className="sc-lab">
-                {group.title}
-                <em>{group.lines.length + group.more}</em>
-              </div>
-              <Lines lines={group.lines} more={group.more} />
+      <div className="sc-figs" {...blk("figs")}>
+        {figures.lead ? (
+          <div>
+            <div className="sc-lab">
+              {t("card.budget")}
+              <Time line={figures.lead.line} />
             </div>
-          ))}
+            <div className="sc-big">
+              {figures.lead.value}
+              <small>{figures.lead.unit}</small>
+            </div>
+          </div>
+        ) : null}
+        <div>
+          <div className="sc-lab">{t("card.decided")}</div>
+          <div className="sc-num">{figures.decided}</div>
+          <Dots n={figures.decided} />
         </div>
-      ) : null}
+        <div>
+          <div className="sc-lab">{t("card.undecided")}</div>
+          <div className="sc-num">{figures.open}</div>
+          <Dots n={figures.open} ring />
+        </div>
+        <div>
+          <div className="sc-lab">{t("card.tasks")}</div>
+          <div className="sc-num">{tasksCount}</div>
+          {tasksCount > 0 && figures.sided ? (
+            <div className="sc-split">
+              {t("card.tasksSplit", {
+                ours: figures.ours,
+                theirs: figures.theirs,
+              })}
+            </div>
+          ) : null}
+        </div>
+      </div>
 
       {flow ? (
-        <div className={`sc-flow${last ? "" : " sc-last"}`}>
+        <div className="sc-flow" {...blk("flow")}>
           <div className="sc-lab">
             {t("card.flow")}
             <em>{length(flow.totalMs)}</em>
@@ -249,7 +422,7 @@ function CardDrawing({
                     className="sc-part"
                     style={{ left: `${left}%`, width: `${span}%` }}
                   >
-                    {part.title}
+                    <b>{part.n}</b> {part.title}
                     <small>{clock(part.startMs)}</small>
                   </i>
                 </Fragment>
@@ -259,49 +432,119 @@ function CardDrawing({
         </div>
       ) : null}
 
-      {last ? (
-        <div
-          className={`sc-row sc-last${card.share.length > 0 && checks ? " sc-two sc-wide-right" : ""}`}
-        >
-          {card.share.length > 0 ? (
-            <div>
-              <div className="sc-lab">{t("card.share")}</div>
-              <div className="sc-share">
-                {card.share.map((piece, index) => (
-                  <i
-                    key={index}
-                    style={{
-                      flex: Math.max(1, piece.percent),
-                      background: `var(--sp${piece.tone})`,
-                    }}
-                  />
-                ))}
-              </div>
-              <div className="sc-who4">
-                {card.share.map((piece, index) => (
-                  <div key={index}>
-                    <Glyph tone={piece.tone} />
-                    <span>{piece.name}</span> {piece.percent}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {checks ? (
-            <div>
-              <div className="sc-lab">
-                <span className="sc-red">{t("card.toCheck")}</span>
-                <em>{checks.lines.length + checks.more}</em>
-              </div>
-              <div className="sc-chk">
-                <Lines lines={checks.lines} more={checks.more} />
-              </div>
-            </div>
-          ) : null}
+      {topics.length > 0 ? (
+        <div className="sc-legend" {...blk("legend")}>
+          {(["decided", "fact", "wish", "worry", "open"] as const).map(
+            (kind) => (
+              <span key={kind}>
+                <KindMark kind={kind} />
+                {t(`card.kind.${kind}`)}
+              </span>
+            ),
+          )}
         </div>
       ) : null}
 
-      <footer className="sc-foot">
+      {topics.map((topic) => {
+        const decided = topic.items.filter(
+          (item) => item.kind === "decided" && !item.flagged,
+        ).length;
+        const open = topic.items.filter((item) => item.kind === "open").length;
+        return (
+          <section key={topic.n} className="sc-topic">
+            <div className="sc-th" {...blk(`t${topic.n}`)} data-keep="">
+              <span className="sc-n">{topic.n}</span>
+              <span className="sc-tt">{topic.title}</span>
+              <span className="sc-state">
+                <Dots n={decided} />
+                <Dots n={open} ring />
+              </span>
+              {topic.ms !== null ? (
+                <span className="sc-k">{clock(topic.ms)}</span>
+              ) : null}
+            </div>
+            {topic.text ? (
+              <p className="sc-ans" {...blk(`t${topic.n}a`)} data-keep="">
+                {topic.text}
+              </p>
+            ) : null}
+            {topic.items.length > 0 ? (
+              <Items items={topic.items} at={`t${topic.n}i`} blk={blk} />
+            ) : null}
+          </section>
+        );
+      })}
+
+      {rest.length > 0 ? (
+        <section className="sc-topic">
+          <div className="sc-th" {...blk("rest")} data-keep="">
+            <span className="sc-n" />
+            <span className="sc-tt">{t("card.rest")}</span>
+          </div>
+          <Items items={rest} at="rest-i" blk={blk} />
+        </section>
+      ) : null}
+
+      {tasks.length > 0 ? (
+        // Side by side on the phone picture; one under the other on A4,
+        // where a page may break between any two tasks.
+        <div
+          className={`sc-row${tasks.length === 2 && format === "kakao" ? " sc-two sc-even" : " sc-stack"}`}
+        >
+          {tasks.map((group, index) => (
+            <div key={group.title}>
+              <div className="sc-lab" {...blk(`k${index}`)} data-keep="">
+                {group.title}
+                <em>{group.lines.length}</em>
+              </div>
+              <Lines lines={group.lines} at={`k${index}i`} blk={blk} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {checks ? (
+        <div className="sc-row">
+          <div>
+            <div className="sc-lab" {...blk("c")} data-keep="">
+              <span className="sc-red">{t("card.toCheck")}</span>
+              <em>{checks.lines.length}</em>
+            </div>
+            <div className="sc-chk">
+              <Lines lines={checks.lines} at="ci" blk={blk} />
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {share.length > 0 ? (
+        <div className="sc-row sc-last" {...blk("share")}>
+          <div>
+            <div className="sc-lab">{t("card.share")}</div>
+            <div className="sc-share">
+              {share.map((piece, index) => (
+                <i
+                  key={index}
+                  style={{
+                    flex: Math.max(1, piece.percent),
+                    background: `var(--sp${piece.tone})`,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="sc-who4">
+              {share.map((piece, index) => (
+                <div key={index}>
+                  <Glyph tone={piece.tone} />
+                  <span>{piece.name}</span> {piece.percent}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <footer className="sc-foot" {...blk("foot")}>
         <span>{t("card.foot")}</span>
         <span className="sc-brand">
           <Mark color="currentColor" />
@@ -313,10 +556,10 @@ function CardDrawing({
 }
 
 /**
- * The card of `meeting`, `width` pixels wide. Long lines may not fit the
- * page: then each part takes fewer lines, a step at a time, until the
- * drawing fits; `onFit` hears the step it settled on. With `fit` given, it
- * is drawn at that step (the preview copies the saved drawing's).
+ * The summary of `meeting`, `width` pixels wide. On A4 it is first drawn
+ * whole, then the blocks that would run over a page's end are moved to the
+ * next page; `onLayout` hears the pages it settled on. With `layout` given,
+ * it is drawn so (the preview copies the saved drawing's).
  */
 export function SummaryCardView({
   meeting,
@@ -324,36 +567,39 @@ export function SummaryCardView({
   format,
   theme,
   width,
-  fit: fixed,
-  onFit,
+  layout: fixed,
+  cuts = false,
+  onLayout,
 }: {
   meeting: Meeting;
   talk: TalkStats | null;
   format: CardFormat;
   theme: CardTheme;
   width: number;
-  fit?: number;
-  onFit?: (fit: number) => void;
+  layout?: CardLayout | null;
+  cuts?: boolean;
+  onLayout?: (layout: CardLayout) => void;
 }) {
   const words = useCardWords();
   const drawing = useRef<HTMLElement | null>(null);
   const [fontsReady, setFontsReady] = useState(
     () => document.fonts?.status === "loaded",
   );
-  // The step for these inputs; new inputs start again from the most lines.
-  const [tried, setTried] = useState({
-    meeting,
-    talk,
-    format,
-    fontsReady,
-    fit: 0,
-  });
+  // The layout for these inputs; new inputs are measured again.
+  const [measured, setMeasured] = useState<{
+    meeting: Meeting;
+    talk: TalkStats | null;
+    format: CardFormat;
+    fontsReady: boolean;
+    layout: CardLayout;
+  } | null>(null);
   const same =
-    tried.meeting === meeting &&
-    tried.talk === talk &&
-    tried.format === format &&
-    tried.fontsReady === fontsReady;
-  const fit = fixed ?? (same ? tried.fit : 0);
+    measured !== null &&
+    measured.meeting === meeting &&
+    measured.talk === talk &&
+    measured.format === format &&
+    measured.fontsReady === fontsReady;
+  const layout = fixed !== undefined ? fixed : same ? measured.layout : null;
 
   useEffect(() => {
     let on = true;
@@ -365,24 +611,25 @@ export function SummaryCardView({
 
   useLayoutEffect(() => {
     if (fixed !== undefined) return;
+    if (same) {
+      onLayout?.(measured.layout);
+      return;
+    }
     const node = drawing.current;
     if (!node) return;
-    if (
-      node.scrollHeight > node.clientHeight + 1 &&
-      fit < fitSteps(format) - 1
-    ) {
-      setTried({ meeting, talk, format, fontsReady, fit: fit + 1 });
-    } else {
-      onFit?.(fit);
-    }
+    const found =
+      format === "a4" ? pagesOf(node, width) : { gaps: {}, pages: 0 };
+    setMeasured({ meeting, talk, format, fontsReady, layout: found });
   });
 
   return (
     <CardDrawing
-      card={cardOf(meeting, talk, format, words, fit)}
+      card={cardOf(meeting, talk, words)}
       format={format}
       theme={theme}
       width={width}
+      layout={layout}
+      cuts={cuts}
       drawing={drawing}
     />
   );
@@ -432,10 +679,30 @@ async function draw(
     import("modern-screenshot"),
     fontsAsData(),
   ]);
-  return domToCanvas(node, {
-    scale: SCALE[format],
-    font: { cssText },
-  });
+  return domToCanvas(node, { scale: SCALE[format], font: { cssText } });
+}
+
+/** One A4 page of the drawing `node`, drawn on its own, so a long summary
+ *  is never one canvas taller than a web view allows (WebView2 stops at
+ *  32,767 pixels): a copy of the drawing, lifted by the pages before it,
+ *  in a frame one page tall beside it, for as long as the picture is
+ *  taken. The drawing itself is not touched. */
+async function drawPage(
+  node: HTMLElement,
+  index: number,
+  height: number,
+): Promise<HTMLCanvasElement> {
+  const frame = document.createElement("div");
+  frame.style.cssText = `width:${node.offsetWidth}px;height:${height}px;overflow:hidden;`;
+  const copy = node.cloneNode(true) as HTMLElement;
+  copy.style.marginTop = `${-index * height}px`;
+  frame.appendChild(copy);
+  node.parentNode?.appendChild(frame);
+  try {
+    return await draw(frame, "a4");
+  } finally {
+    frame.remove();
+  }
 }
 
 function blobOf(
@@ -468,22 +735,38 @@ async function pngOf(node: HTMLElement): Promise<Uint8Array> {
   );
 }
 
-/** The A4 page as a JPEG picture, as the PDF holds it (and page 1 of the
- *  meeting report). */
-export async function a4Picture(
+/** The A4 pages as JPEG pictures, each drawn on its own at the drawing's
+ *  page breaks; `most` of them from the first (the meeting report takes
+ *  page 1 only). */
+export async function a4Pictures(
   node: HTMLElement,
-): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
-  const canvas = await draw(node, "a4");
-  const jpeg = new Uint8Array(
-    await (await blobOf(canvas, "image/jpeg", 0.92)).arrayBuffer(),
-  );
-  return { jpeg, width: canvas.width, height: canvas.height };
+  most = Infinity,
+): Promise<{ jpeg: Uint8Array; width: number; height: number }[]> {
+  const pages = Math.max(1, Number(node.dataset.pages ?? 1));
+  const height = node.offsetHeight / pages;
+  const out: { jpeg: Uint8Array; width: number; height: number }[] = [];
+  for (let index = 0; index < Math.min(pages, most); index++) {
+    const canvas = await drawPage(node, index, height);
+    const jpeg = new Uint8Array(
+      await (await blobOf(canvas, "image/jpeg", 0.92)).arrayBuffer(),
+    );
+    out.push({ jpeg, width: canvas.width, height: canvas.height });
+  }
+  return out;
 }
 
-/** The A4 page as a PDF holding the picture. */
+/** The A4 pages as a PDF, one picture filling each page. */
 async function pdfOf(node: HTMLElement): Promise<Uint8Array> {
-  const { jpeg, width, height } = await a4Picture(node);
-  return jpegPdf(jpeg, width, height, A4_POINTS);
+  const doc = new PdfDocument(A4_POINTS);
+  for (const picture of await a4Pictures(node)) {
+    doc.page().jpeg(picture.jpeg, picture.width, picture.height, {
+      x: 0,
+      y: 0,
+      width: A4_POINTS.width,
+      height: A4_POINTS.height,
+    });
+  }
+  return doc.bytes();
 }
 
 type Done =
@@ -527,12 +810,13 @@ export function SummaryCardDialog({
     return () => window.removeEventListener("keydown", away);
   }, [onClose]);
 
-  const [fits, setFits] = useState<Record<CardFormat, number>>({
-    kakao: 0,
-    a4: 0,
-  });
-  const fitOf = (shape: CardFormat) => (fit: number) =>
-    setFits((now) => (now[shape] === fit ? now : { ...now, [shape]: fit }));
+  const [layouts, setLayouts] = useState<Record<CardFormat, CardLayout | null>>(
+    { kakao: null, a4: null },
+  );
+  const layoutOf = (shape: CardFormat) => (layout: CardLayout) =>
+    setLayouts((now) =>
+      now[shape] === layout ? now : { ...now, [shape]: layout },
+    );
 
   const run = async (work: () => Promise<Done>) => {
     setBusy(true);
@@ -625,18 +909,22 @@ export function SummaryCardDialog({
           </div>
         </div>
 
+        {/* As long as the meeting needs: read by scrolling. */}
         <div
-          className="mx-auto max-w-full overflow-hidden shadow-[0_0_0_1px_var(--line)]"
+          className="mx-auto max-w-full max-h-[min(64vh,620px)] overflow-y-auto overflow-x-hidden shadow-[0_0_0_1px_var(--line)]"
           style={{ width: previewWidth }}
         >
-          <SummaryCardView
-            meeting={meeting}
-            talk={talk}
-            format={format}
-            theme={theme}
-            width={previewWidth}
-            fit={fits[format]}
-          />
+          {layouts[format] ? (
+            <SummaryCardView
+              meeting={meeting}
+              talk={talk}
+              format={format}
+              theme={theme}
+              width={previewWidth}
+              layout={layouts[format]}
+              cuts
+            />
+          ) : null}
         </div>
 
         <p className="mt-3 mb-0 max-w-[400px] text-[13px] t3">
@@ -721,7 +1009,7 @@ export function SummaryCardDialog({
             format="kakao"
             theme={theme}
             width={UNITS}
-            onFit={fitOf("kakao")}
+            onLayout={layoutOf("kakao")}
           />
         </div>
         <div ref={a4Node}>
@@ -731,7 +1019,7 @@ export function SummaryCardDialog({
             format="a4"
             theme={theme}
             width={UNITS}
-            onFit={fitOf("a4")}
+            onLayout={layoutOf("a4")}
           />
         </div>
       </div>
