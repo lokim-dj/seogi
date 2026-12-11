@@ -761,6 +761,43 @@ pub fn write(
     write_by_windows(input, progress, cancelled)
 }
 
+/// The template settled before any model reads the meeting: the one the
+/// user or a calendar rule gave, or the memo for a recording the speaker
+/// model heard as one voice with no one else known. `None` lets the model
+/// choose from what was said.
+///
+/// No speakers at all is not one voice: the speaker model was missing,
+/// failed or was off, and a meeting of three is then all "화자 1" too. It
+/// went to the memo, which has no part for what was decided (#263).
+pub(super) fn fixed_template<'a>(input: &Input<'a>) -> Option<&'a str> {
+    match input.template_id {
+        Some(id) => Some(id),
+        None if input.transcript.speakers.len() == 1 && known_people(input) <= 1 => {
+            Some(SOLO_TEMPLATE)
+        }
+        None => None,
+    }
+}
+
+/// Whether the template a model chose may stand: a meeting with two or
+/// more people known is not a memo to oneself.
+pub(super) fn may_choose(input: &Input<'_>, template_id: &str) -> bool {
+    template_id != SOLO_TEMPLATE || known_people(input) <= 1
+}
+
+/// How many different people were known before the meeting was read.
+fn known_people(input: &Input<'_>) -> usize {
+    let mut names: Vec<&str> = input
+        .people
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names.len()
+}
+
 /// The lines of `transcript` the minutes rest on: those the speech model
 /// made up (a broken character, a line it is known to invent, foreign
 /// scraps in a Korean meeting) are not something anyone said. The
@@ -1338,5 +1375,67 @@ mod tests {
         }
         new.carry_done(&items);
         assert!(new.sections[0].entries.iter().all(|e| !e.done));
+    }
+
+    /// #263: a meeting of three recorded while the speaker model was
+    /// missing has no speakers at all, and became a memo with no part for
+    /// what was decided.
+    #[test]
+    fn a_meeting_heard_without_speakers_and_three_people_is_not_a_memo() {
+        use super::test_help::{line, test_input, transcript};
+        use crate::seogi::templates::{built_in, CHOICES_SECTION};
+        let templates = built_in();
+        let mut heard = transcript();
+        heard.segments = vec![
+            line(1_000, 0, "거실은 베란다 쪽으로 넓히기로 하죠."),
+            line(6_000, 0, "공용 욕실 샤워는 반대쪽 벽으로 옮기겠습니다."),
+            line(11_000, 0, "주방은 1안으로 가겠습니다."),
+        ];
+        heard.speakers = Vec::new();
+        let people = ["고객".to_string(), "설계 담당".into(), "시공 담당".into()];
+        let mut input = test_input(&heard, &templates);
+        input.people = &people;
+
+        assert_eq!(fixed_template(&input), None, "the model chooses");
+        assert!(!may_choose(&input, SOLO_TEMPLATE));
+        for template in templates.iter().filter(|t| may_choose(&input, &t.id)) {
+            assert!(
+                template.section(CHOICES_SECTION).is_some(),
+                "{} has no part for what was decided",
+                template.id
+            );
+        }
+
+        // Without speakers and without names it may still be a memo, but
+        // that is for the model to say from what was said.
+        input.people = &[];
+        assert_eq!(fixed_template(&input), None);
+        assert!(may_choose(&input, SOLO_TEMPLATE));
+    }
+
+    #[test]
+    fn a_recording_the_speaker_model_heard_as_one_voice_stays_a_memo() {
+        use super::test_help::{test_input, transcript};
+        use crate::seogi::templates::built_in;
+        let templates = built_in();
+        let mut heard = transcript();
+        heard.speakers.truncate(1);
+        let mut input = test_input(&heard, &templates);
+        assert_eq!(fixed_template(&input), Some(SOLO_TEMPLATE));
+        let me = ["나".to_string(), " 나 ".into()];
+        input.people = &me;
+        assert_eq!(fixed_template(&input), Some(SOLO_TEMPLATE));
+
+        // One voice, but others were there: the content decides.
+        let others = ["고객".to_string(), "설계 담당".into()];
+        input.people = &others;
+        assert_eq!(fixed_template(&input), None);
+
+        // What the user or a calendar rule gave always stands.
+        input.template_id = Some(SOLO_TEMPLATE);
+        assert_eq!(fixed_template(&input), Some(SOLO_TEMPLATE));
+        input.template_id = Some("consult");
+        input.people = &[];
+        assert_eq!(fixed_template(&input), Some("consult"));
     }
 }

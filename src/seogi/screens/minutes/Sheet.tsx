@@ -572,6 +572,15 @@ export function Sheet({
                   .map((c) => `${c.from} → ${c.to}`)
                   .join(", ")}`
               : null}
+            {meeting.stats?.diarize_skipped
+              ? ` · ${t(
+                  // `DIARIZER_MISSING` in src-tauri/src/seogi/pipeline.rs
+                  meeting.stats.diarize_skipped ===
+                    "the speaker model is not installed"
+                    ? "minutes.notSplitNoModel"
+                    : "minutes.notSplit",
+                )}`
+              : null}
             {redoWith ? (
               <>
                 {" "}

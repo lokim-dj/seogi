@@ -355,6 +355,7 @@ fn read_opening(
         .get("template")
         .and_then(Value::as_str)
         .filter(|id| input.templates.iter().any(|t| t.id == *id))
+        .filter(|id| may_choose(input, id))
         .map(str::to_string);
     let title: String = answer
         .get("title")
@@ -642,12 +643,7 @@ pub(super) fn write(
 ) -> Result<Option<Output>> {
     let stop = || cancelled.load(Ordering::Acquire);
     let started = std::time::Instant::now();
-    let solo = input.transcript.speakers.len() <= 1;
-    let given = match input.template_id {
-        Some(id) => Some(id),
-        None if solo => Some(SOLO_TEMPLATE),
-        None => None,
-    };
+    let given = fixed_template(input);
     let fallback = || {
         input
             .templates
@@ -659,7 +655,14 @@ pub(super) fn write(
         .and_then(|id| input.templates.iter().find(|t| t.id == id))
         .or_else(fallback)
         .ok_or_else(|| anyhow!("there are no minutes templates"))?;
-    let choose = given.is_none().then_some(input.templates);
+    // The kinds the model may pick from: not a memo when others were there.
+    let choosable: Vec<Template> = input
+        .templates
+        .iter()
+        .filter(|t| may_choose(input, &t.id))
+        .cloned()
+        .collect();
+    let choose = given.is_none().then_some(choosable.as_slice());
 
     let mut named = heard(input.transcript);
     let gaps_ms: Vec<u64> = input.gaps.iter().map(|gap| gap.at_ms).collect();
@@ -1163,6 +1166,23 @@ mod tests {
         let opening = read_opening(&answer, &input, &numbered, &(1..=2));
         assert_eq!(opening.speakers, vec![(1, "김서윤 실장".to_string())]);
         assert_eq!(opening.title, "상담");
+    }
+
+    /// #263: a model that calls a meeting of several people a memo is not
+    /// followed.
+    #[test]
+    fn a_memo_is_not_taken_from_the_model_when_others_were_there() {
+        let transcript = transcript();
+        let numbered = Numbered::new(vec![line(1_000, 0, "주방은 1안으로 가겠습니다.")]);
+        let templates = crate::seogi::templates::built_in();
+        let mut input = test_input(&transcript, &templates);
+        let answer = json!({ "template": "memo", "title": "상담", "speakers": [] });
+        let alone = read_opening(&answer, &input, &numbered, &(1..=1));
+        assert_eq!(alone.template_id.as_deref(), Some("memo"));
+        let people = ["고객".to_string(), "설계 담당".into(), "시공 담당".into()];
+        input.people = &people;
+        let together = read_opening(&answer, &input, &numbered, &(1..=1));
+        assert_eq!(together.template_id, None);
     }
 
     #[test]

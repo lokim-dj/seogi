@@ -116,12 +116,8 @@ pub(super) struct Overview {
 /// than none.
 pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
     let transcript = input.transcript;
-    let solo = transcript.speakers.len() <= 1;
-    let fallback_template = match input.template_id {
-        Some(id) => id.to_string(),
-        None if solo => SOLO_TEMPLATE.to_string(),
-        None => DEFAULT_TEMPLATE.to_string(),
-    };
+    let fixed = fixed_template(input);
+    let fallback_template = fixed.unwrap_or(DEFAULT_TEMPLATE).to_string();
 
     // The opening and the close say the most about what this is and who is
     // speaking.
@@ -157,8 +153,13 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
         }
     }
 
-    let kinds: String = input
+    // Not a memo when others were there (#263).
+    let choosable: Vec<&Template> = input
         .templates
+        .iter()
+        .filter(|t| may_choose(input, &t.id))
+        .collect();
+    let kinds: String = choosable
         .iter()
         .map(|t| format!("- {}: {} — {}\n", t.id, t.name, t.description))
         .collect();
@@ -174,7 +175,7 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
         format!("미리 알려진 참석자: {}\n\n", input.people.join(", "))
     };
     let user = format!("{people}받아쓴 글:\n{sample}");
-    let ids: Vec<&str> = input.templates.iter().map(|t| t.id.as_str()).collect();
+    let ids: Vec<&str> = choosable.iter().map(|t| t.id.as_str()).collect();
     let schema = json!({
         "type": "object",
         "properties": {
@@ -210,13 +211,13 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
         }
     };
 
-    let template_id = match input.template_id {
+    let template_id = match fixed {
         Some(id) => id.to_string(),
-        None if solo => SOLO_TEMPLATE.to_string(),
         None => answer
             .get("template")
             .and_then(Value::as_str)
             .filter(|id| input.templates.iter().any(|t| t.id == *id))
+            .filter(|id| may_choose(input, id))
             .map_or(fallback_template, str::to_string),
     };
     let title: String = answer
