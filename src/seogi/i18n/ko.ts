@@ -627,7 +627,7 @@ const ko = {
     redoWith: "{{model}} 모델로 다시 받아쓰기",
     notSplitNoModel:
       "말한 사람 나누기 모델이 없어 말한 사람을 나누지 못함 (설정에서 받을 수 있어요)",
-    notSplit: "말한 사람을 나누지 못함",
+    notSplit: "말한 사람 나누기가 실패해 나누지 못함",
   },
   polish: {
     title: "받아쓴 글 다듬기",

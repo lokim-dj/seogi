@@ -153,8 +153,13 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
         }
     }
 
-    let kinds: String = input
+    // Not a memo when others were there (#263).
+    let choosable: Vec<&Template> = input
         .templates
+        .iter()
+        .filter(|t| may_choose(input, &t.id))
+        .collect();
+    let kinds: String = choosable
         .iter()
         .map(|t| format!("- {}: {} — {}\n", t.id, t.name, t.description))
         .collect();
@@ -170,7 +175,7 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
         format!("미리 알려진 참석자: {}\n\n", input.people.join(", "))
     };
     let user = format!("{people}받아쓴 글:\n{sample}");
-    let ids: Vec<&str> = input.templates.iter().map(|t| t.id.as_str()).collect();
+    let ids: Vec<&str> = choosable.iter().map(|t| t.id.as_str()).collect();
     let schema = json!({
         "type": "object",
         "properties": {

@@ -574,7 +574,9 @@ export function Sheet({
               : null}
             {meeting.stats?.diarize_skipped
               ? ` · ${t(
-                  meeting.stats.diarize_skipped.includes("not installed")
+                  // `DIARIZER_MISSING` in src-tauri/src/seogi/pipeline.rs
+                  meeting.stats.diarize_skipped ===
+                    "the speaker model is not installed"
                     ? "minutes.notSplitNoModel"
                     : "minutes.notSplit",
                 )}`

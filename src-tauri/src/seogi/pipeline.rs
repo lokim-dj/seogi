@@ -38,6 +38,11 @@ use crate::managers::transcription::{JobModel, TranscriptionManager};
 
 /// The most hint terms given to the speech model. It fits what it can in its
 /// prompt and drops the rest from the end.
+/// Why speakers were not told apart when the speaker model is not on this
+/// computer. The minutes screen compares `Stats::diarize_skipped` with
+/// these exact words to say so (`src/seogi/screens/minutes/Sheet.tsx`).
+pub const DIARIZER_MISSING: &str = "the speaker model is not installed";
+
 const MAX_HINTS: usize = 80;
 /// Tries per chunk when a dictation's cancel interrupts it.
 const MAX_CHUNK_ATTEMPTS: usize = 3;
@@ -179,7 +184,7 @@ pub fn transcribe(
                 }
             }
             None => {
-                stats.diarize_skipped = Some("the speaker model is not installed".to_string());
+                stats.diarize_skipped = Some(DIARIZER_MISSING.to_string());
             }
         }
         monitor.progress(Stage::Diarizing, 1.0);
