@@ -116,12 +116,8 @@ pub(super) struct Overview {
 /// than none.
 pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
     let transcript = input.transcript;
-    let solo = transcript.speakers.len() <= 1;
-    let fallback_template = match input.template_id {
-        Some(id) => id.to_string(),
-        None if solo => SOLO_TEMPLATE.to_string(),
-        None => DEFAULT_TEMPLATE.to_string(),
-    };
+    let fixed = fixed_template(input);
+    let fallback_template = fixed.unwrap_or(DEFAULT_TEMPLATE).to_string();
 
     // The opening and the close say the most about what this is and who is
     // speaking.
@@ -210,13 +206,13 @@ pub(super) fn overview(input: &Input<'_>) -> Result<Overview> {
         }
     };
 
-    let template_id = match input.template_id {
+    let template_id = match fixed {
         Some(id) => id.to_string(),
-        None if solo => SOLO_TEMPLATE.to_string(),
         None => answer
             .get("template")
             .and_then(Value::as_str)
             .filter(|id| input.templates.iter().any(|t| t.id == *id))
+            .filter(|id| may_choose(input, id))
             .map_or(fallback_template, str::to_string),
     };
     let title: String = answer

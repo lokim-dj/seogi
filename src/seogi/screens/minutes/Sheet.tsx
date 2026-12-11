@@ -572,6 +572,13 @@ export function Sheet({
                   .map((c) => `${c.from} → ${c.to}`)
                   .join(", ")}`
               : null}
+            {meeting.stats?.diarize_skipped
+              ? ` · ${t(
+                  meeting.stats.diarize_skipped.includes("not installed")
+                    ? "minutes.notSplitNoModel"
+                    : "minutes.notSplit",
+                )}`
+              : null}
             {redoWith ? (
               <>
                 {" "}

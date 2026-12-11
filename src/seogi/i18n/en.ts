@@ -635,6 +635,9 @@ const en: Strings = {
     stoodIn: " (in place of {{wanted}}, not downloaded yet)",
     transcribedBy: "Transcribed by {{speech}}",
     redoWith: "Transcribe again with {{model}}",
+    notSplitNoModel:
+      "Speakers not told apart: the model for it is missing (get it in Settings)",
+    notSplit: "Speakers could not be told apart",
   },
   polish: {
     title: "Tidy the transcript",

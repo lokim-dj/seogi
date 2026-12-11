@@ -355,6 +355,7 @@ fn read_opening(
         .get("template")
         .and_then(Value::as_str)
         .filter(|id| input.templates.iter().any(|t| t.id == *id))
+        .filter(|id| may_choose(input, id))
         .map(str::to_string);
     let title: String = answer
         .get("title")
@@ -642,12 +643,7 @@ pub(super) fn write(
 ) -> Result<Option<Output>> {
     let stop = || cancelled.load(Ordering::Acquire);
     let started = std::time::Instant::now();
-    let solo = input.transcript.speakers.len() <= 1;
-    let given = match input.template_id {
-        Some(id) => Some(id),
-        None if solo => Some(SOLO_TEMPLATE),
-        None => None,
-    };
+    let given = fixed_template(input);
     let fallback = || {
         input
             .templates
