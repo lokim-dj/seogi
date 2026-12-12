@@ -18,7 +18,7 @@ const PAGE: &str = "src/seogi/banner/index.html";
 /// What is drawn is sized like a system notification; the ready window
 /// keeps room for its middle line to wrap once, and a little more for a
 /// larger system font.
-const STARTING_SIZE: (f64, f64) = (584.0, 76.0);
+const STARTING_SIZE: (f64, f64) = (584.0, 82.0);
 const READY_SIZE: (f64, f64) = (312.0, 124.0);
 /// Space kept from the screen's edges.
 const EDGE: f64 = 4.0;

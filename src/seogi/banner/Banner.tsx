@@ -111,14 +111,14 @@ export default function Banner() {
       <div className="p-3 overflow-hidden">
         <section
           aria-label={t("banner.startLabel")}
-          className={`banner-box flex items-center gap-2.5 py-2 pr-1.5 pl-3${leaving ? " leaving" : ""}`}
+          className={`banner-box flex items-center gap-3 py-2.5 pr-2 pl-3.5 ${leaving ? "leaving" : ""}`}
         >
           <span
             className="rec"
-            style={{ width: 22, height: 22 }}
+            style={{ width: 24, height: 24 }}
             aria-hidden="true"
           >
-            <Mark size={20} tight color="currentColor" />
+            <Mark size={22} tight color="currentColor" />
           </span>
           <div className="flex-1 min-w-0">
             <div className="text-[13px] font-normal leading-[1.35] whitespace-nowrap overflow-hidden text-ellipsis">
@@ -156,7 +156,7 @@ export default function Banner() {
       <section
         aria-label={t("banner.readyLabel")}
         role="status"
-        className={`banner-box py-[7px] pr-1.5 pl-3${leaving ? " leaving" : ""}`}
+        className={`banner-box py-2.5 pr-2 pl-3.5 ${leaving ? "leaving" : ""}`}
       >
         <div className="flex items-start gap-1">
           <div className="flex-1 min-w-0 pt-px text-[13px] font-normal leading-[1.35] whitespace-nowrap overflow-hidden text-ellipsis">
