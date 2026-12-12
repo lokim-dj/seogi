@@ -105,83 +105,75 @@ export default function Banner() {
     </button>
   );
 
-  if (banner.kind === "starting") {
-    const minutes = Math.round((banner.event.start_ms - Date.now()) / 60000);
-    return (
-      <div className="p-3 overflow-hidden">
-        <section
-          aria-label={t("banner.startLabel")}
-          className={`banner-box flex items-center gap-3 py-2.5 pr-2 pl-3.5 ${leaving ? "leaving" : ""}`}
-        >
-          <span
-            className="rec"
-            style={{ width: 24, height: 24 }}
-            aria-hidden="true"
-          >
-            <Mark size={22} tight color="currentColor" />
-          </span>
-          <div className="flex-1 min-w-0">
-            <div className="text-[13px] font-normal leading-[1.35] whitespace-nowrap overflow-hidden text-ellipsis">
-              <span className="tab">{hm(banner.event.start_ms)}</span>{" "}
-              {banner.event.title}
-            </div>
-            <div className="text-[12px] leading-[1.35] t3">
-              {minutes >= 1
-                ? t("banner.startingSoon", { n: minutes })
-                : t("banner.startingNow")}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => act("record")}
-            className="btn solid banner-btn flex-none"
-          >
-            {t("banner.record")}
-          </button>
-          <button
-            type="button"
-            onClick={() => act("mute")}
-            className="lnk banner-lnk flex-none px-1 t3"
-          >
-            {t("banner.mute")}
-          </button>
-          {close}
-        </section>
-      </div>
-    );
-  }
+  const starting = banner.kind === "starting";
+  const minutes = starting
+    ? Math.round((banner.event.start_ms - Date.now()) / 60000)
+    : 0;
 
+  // One slip for both: the mark, a title, a line under it, and the buttons
+  // below the words, the way a system notification reads.
   return (
     <div className="p-3 overflow-hidden">
       <section
-        aria-label={t("banner.readyLabel")}
-        role="status"
-        className={`banner-box py-2.5 pr-2 pl-3.5 ${leaving ? "leaving" : ""}`}
+        aria-label={t(starting ? "banner.startLabel" : "banner.readyLabel")}
+        role={starting ? undefined : "status"}
+        className={`banner-box grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2.5 py-3 pr-2 pl-3.5 ${leaving ? "leaving" : ""}`}
       >
-        <div className="flex items-start gap-1">
-          <div className="flex-1 min-w-0 pt-px text-[13px] font-normal leading-[1.35] whitespace-nowrap overflow-hidden text-ellipsis">
-            {banner.title}
+        <span className="banner-mark mt-px" aria-hidden="true">
+          <Mark size={18} tight color="currentColor" />
+        </span>
+        <div className="min-w-0">
+          <div className="banner-title">
+            {starting ? (
+              <>
+                <span className="tab">{hm(banner.event.start_ms)}</span>{" "}
+                {banner.event.title}
+              </>
+            ) : (
+              banner.title
+            )}
           </div>
-          <div className="-my-[3px]">{close}</div>
+          <div className="banner-sub mt-0.5">
+            {starting ? (
+              minutes >= 1 ? (
+                t("banner.startingSoon", { n: minutes })
+              ) : (
+                t("banner.startingNow")
+              )
+            ) : (
+              <>
+                {t("banner.ready", { n: banner.actions })}
+                {banner.to_check > 0 ? (
+                  <>
+                    {", "}
+                    <span className="rt whitespace-nowrap">
+                      {t("banner.readyCheck", { n: banner.to_check })}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-2.5">
+            <button
+              type="button"
+              onClick={() => act(starting ? "record" : "open")}
+              className="btn solid banner-btn"
+            >
+              {t(starting ? "banner.record" : "banner.open")}
+            </button>
+            {starting ? (
+              <button
+                type="button"
+                onClick={() => act("mute")}
+                className="btn banner-btn"
+              >
+                {t("banner.mute")}
+              </button>
+            ) : null}
+          </div>
         </div>
-        <div className="pr-1.5 text-[12px] leading-[1.4] t2">
-          {t("banner.ready", { n: banner.actions })}
-          {banner.to_check > 0 ? (
-            <>
-              {", "}
-              <span className="rt whitespace-nowrap">
-                {t("banner.readyCheck", { n: banner.to_check })}
-              </span>
-            </>
-          ) : null}
-        </div>
-        <button
-          type="button"
-          onClick={() => act("open")}
-          className="lnk banner-lnk mt-1 block leading-[1.35]"
-        >
-          {t("banner.open")}
-        </button>
+        <div className="-mt-1">{close}</div>
       </section>
     </div>
   );

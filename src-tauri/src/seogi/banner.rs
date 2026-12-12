@@ -14,12 +14,9 @@ pub const LABEL: &str = "seogi_banner";
 const PAGE: &str = "src/seogi/banner/index.html";
 
 /// The window is larger than what is drawn in it, to leave room for the
-/// shadow: (width, height) of a meeting starting, and of minutes ready.
-/// What is drawn is sized like a system notification; the ready window
-/// keeps room for its middle line to wrap once, and a little more for a
-/// larger system font.
-const STARTING_SIZE: (f64, f64) = (584.0, 82.0);
-const READY_SIZE: (f64, f64) = (312.0, 124.0);
+/// shadow. Both banners are the same slip, 360 wide; the height keeps room
+/// for its middle line to wrap once.
+const SIZE: (f64, f64) = (384.0, 144.0);
 /// Space kept from the screen's edges.
 const EDGE: f64 = 4.0;
 
@@ -45,7 +42,7 @@ fn place(app: &AppHandle, starting: bool) -> Option<((f64, f64), (f64, f64))> {
     let left = area.position.x as f64 / scale;
     let top = area.position.y as f64 / scale;
     let width = area.size.width as f64 / scale;
-    let size = if starting { STARTING_SIZE } else { READY_SIZE };
+    let size = SIZE;
     let x = if starting {
         left + (width - size.0) / 2.0
     } else {
