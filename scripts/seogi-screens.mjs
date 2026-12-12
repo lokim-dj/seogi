@@ -26,7 +26,7 @@ const screens = [
   ["onboarding&step=3", 1280, 800, true, "onboarding-3"],
   ["onboarding&step=3&os=windows", 1280, 800, true, "onboarding-3-windows"],
   ["settings", 1280, 800, true],
-  ["banner-starting", 584, 76, false],
+  ["banner-starting", 584, 82, false],
   ["banner-ready", 312, 124, false],
   ["home", 920, 700, true, "home-narrow"],
   ["card", 1280, 980, false],
