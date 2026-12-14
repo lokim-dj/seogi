@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "seogi-android"
 include(":app")
+include(":wear")

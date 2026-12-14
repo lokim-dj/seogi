@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@array/android_wear_capabilities">
+    <!-- The watch app looks for a phone with this capability to send its recordings to (issue #270). -->
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>seogi_phone</item>
+    </string-array>
+</resources>

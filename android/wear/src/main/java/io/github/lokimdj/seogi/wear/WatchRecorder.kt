@@ -1,0 +1,192 @@
+package io.github.lokimdj.seogi.wear
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.MediaRecorder
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.tiles.TileService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+
+/** What the watch's recorder is doing, for the screen and the tile. */
+sealed interface WatchState {
+    data object Idle : WatchState
+    data class Recording(val startedAt: Long, val startedElapsed: Long) : WatchState
+}
+
+/**
+ * Records the watch's microphone in a foreground service, so it keeps going
+ * with the screen off. Started only from the app's screen or its tile (both
+ * open the screen first): Android lets a microphone service start only while
+ * the app is in front.
+ */
+class WatchRecorder : Service() {
+    private var recorder: MediaRecorder? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> if (_state.value == WatchState.Idle) begin()
+            ACTION_STOP -> finish()
+        }
+        if (_state.value == WatchState.Idle) stopSelf()
+        return START_NOT_STICKY
+    }
+
+    private fun begin() {
+        val startedAt = System.currentTimeMillis()
+        // Claimed before the file exists, so the sender never takes it for a crash's leftover.
+        claimed = startedAt
+        val outbox = outbox(this)
+        outbox.dir.mkdirs()
+        try {
+            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } catch (e: Exception) {
+            fail()
+            return
+        }
+        val free = try { StatFs(outbox.dir.path).availableBytes } catch (_: Exception) { Long.MAX_VALUE }
+        if (free < MIN_FREE) {
+            fail()
+            return
+        }
+        try {
+            recorder = MediaRecorder(this).apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioChannels(1)
+                setAudioSamplingRate(SAMPLE_RATE)
+                setAudioEncodingBitRate(BIT_RATE)
+                setOutputFile(outbox.recording(startedAt))
+                setOnErrorListener { _, _, _ -> finish() }
+                prepare()
+                start()
+            }
+        } catch (e: Exception) {
+            recorder?.release()
+            recorder = null
+            outbox.recording(startedAt).delete()
+            fail()
+            return
+        }
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "seogi:watch-recording")
+            .apply { acquire(MAX_WAKE_MS) }
+        _state.value = WatchState.Recording(startedAt, SystemClock.elapsedRealtime())
+        refreshTile(this)
+    }
+
+    private fun finish() {
+        val s = _state.value as? WatchState.Recording ?: return
+        try { recorder?.stop() } catch (_: Exception) { /* too short: the stream may be empty */ }
+        recorder?.release()
+        recorder = null
+        wakeLock?.takeIf { it.isHeld }?.release()
+        outbox(this).finish(s.startedAt)
+        claimed = null
+        _state.value = WatchState.Idle
+        refreshTile(this)
+        SendWorker.after(this)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun fail() {
+        claimed = null
+        _state.value = WatchState.Idle
+        _failed.value = true
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        // Ended by the system while recording: keep what there is and send it.
+        if (recorder != null) finish()
+        wakeLock?.takeIf { it.isHeld }?.release()
+        super.onDestroy()
+    }
+
+    private fun notification(): android.app.Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.channel_recording), NotificationManager.IMPORTANCE_LOW),
+        )
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_mark)
+            .setColor(getColor(R.color.seal_red))
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.recording))
+            .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+            .setContentIntent(open)
+        // The mark on the watch face that leads back to the recording.
+        OngoingActivity.Builder(this, NOTIFICATION_ID, builder)
+            .setStaticIcon(R.drawable.ic_mark)
+            .setTouchIntent(open)
+            .build()
+            .apply(this)
+        return builder.build()
+    }
+
+    companion object {
+        const val ACTION_START = "io.github.lokimdj.seogi.wear.START"
+        const val ACTION_STOP = "io.github.lokimdj.seogi.wear.STOP"
+        private const val CHANNEL = "recording"
+        private const val NOTIFICATION_ID = 1
+
+        /** AAC-LC mono at 16 kHz, 32 kbps: speech as the computer transcribes it, about 14 MB an hour. */
+        const val SAMPLE_RATE = 16_000
+        const val BIT_RATE = 32_000
+        private const val MIN_FREE = 100L * 1024 * 1024
+        private const val MAX_WAKE_MS = 6 * 60 * 60 * 1000L
+
+        private val _state = MutableStateFlow<WatchState>(WatchState.Idle)
+        val state: StateFlow<WatchState> = _state.asStateFlow()
+
+        private val _failed = MutableStateFlow(false)
+        /** The last start did not work (microphone busy, no room); the screen shows it once. */
+        val failed: StateFlow<Boolean> = _failed.asStateFlow()
+        fun clearFailed() { _failed.value = false }
+
+        fun outbox(context: Context) = Outbox(File(context.filesDir, "recordings"))
+
+        /** The recording being started or running, whose file the sender must leave alone. */
+        @Volatile private var claimed: Long? = null
+
+        fun activeStart(): Long? = claimed
+
+        fun start(context: Context) = ContextCompat.startForegroundService(
+            context, Intent(context, WatchRecorder::class.java).setAction(ACTION_START),
+        )
+
+        fun stop(context: Context) = context.startService(Intent(context, WatchRecorder::class.java).setAction(ACTION_STOP))
+
+        /** The tile shows the key's new face; a watch that refuses only keeps the old one. */
+        fun refreshTile(context: Context) {
+            try {
+                TileService.getUpdater(context.applicationContext).requestUpdate(RecordTile::class.java)
+            } catch (_: Exception) {}
+        }
+    }
+}

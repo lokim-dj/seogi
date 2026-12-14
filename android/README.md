@@ -35,6 +35,7 @@ cd android
 ./gradlew testDebugUnitTest      # unit tests
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew bundleRelease          # app/build/outputs/bundle/release/app-release.aab
+                                 # and wear/build/outputs/bundle/release/wear-release.aab
 ```
 
 ## Values that stay off the repository
@@ -71,6 +72,33 @@ secret is in the app.
   time; an interrupted upload continues from the last piece. A small JSON with
   the start time, length, important marks, calendar title, phone and SHA-256
   goes next to each recording.
+
+## The watch (Wear OS)
+
+`wear/` is a small watch app (issue #270): a red key on its screen and on a
+tile starts and stops a recording made with the watch's own microphone. The
+phone cannot be the recorder here: Android does not let an app in the
+background (a phone in a pocket) start its microphone because a watch asked.
+
+- The watch records AAC (mono, 16 kHz, 32 kbps, about 14 MB an hour) as an
+  ADTS stream in its own storage, in a microphone foreground service with an
+  ongoing-activity mark on the watch face. The tile opens the screen and the
+  recording starts there, since a microphone may only start with the app in
+  front.
+- When it stops, the watch opens a Data Layer channel to the phone that
+  declares the `seogi_phone` capability and writes the whole stream. The phone
+  (`app/.../watch/`) writes it beside its recording folder, moves it in only
+  when every byte arrived, and saves it like one of its own: same file,
+  calendar title of that time, upload. It then answers, and only then does the
+  watch delete its copy, and the phone notes it as received, so one the user
+  deleted does not come back if the watch sends it again. One recording goes
+  per WorkManager run (a run must end within ten minutes). A phone out of
+  reach means trying again, each wait a minute longer than the last, and at
+  once when the phone comes back or the watch's screen opens.
+- The two apps share the application id and must be signed with the same key,
+  or Google Play services will not connect them: a debug watch build talks
+  only to a debug phone build, and the Play builds to each other. The watch's
+  version code is its own (100001 and up) in the same Play listing.
 
 ## Deleting
 
