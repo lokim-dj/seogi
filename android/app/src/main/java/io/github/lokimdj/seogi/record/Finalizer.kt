@@ -180,6 +180,9 @@ object Finalizer {
         }
     }
 
-    /** 64 kbps → 8000 bytes a second; only used when the container gave no time. */
-    private fun estimateMs(stream: File) = stream.length() * 1000 / 8000
+    /**
+     * Only used when the container gave no time: the stream's own frames, as
+     * the phone (64 kbps) and the watch (32 kbps) record at different rates.
+     */
+    private fun estimateMs(stream: File) = Adts.durationMs(stream).takeIf { it > 0 } ?: (stream.length() * 1000 / 8000)
 }

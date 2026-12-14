@@ -27,6 +27,25 @@ object Adts {
         frames
     }
 
+    private val RATES = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
+
+    /**
+     * How long the stream plays, from its frame count and the sample rate in
+     * its first header (each AAC frame is 1024 samples); 0 when unreadable.
+     */
+    fun durationMs(file: File): Long {
+        val rate = try {
+            file.inputStream().use { input ->
+                val header = ByteArray(3)
+                if (input.readNBytes(header, 0, 3) < 3) return 0
+                RATES.getOrNull((header[2].toInt() and 0x3C) ushr 2) ?: return 0
+            }
+        } catch (_: Exception) {
+            return 0
+        }
+        return countFrames(file).toLong() * 1024 * 1000 / rate
+    }
+
     /**
      * The saved file holds the recording when it has every whole frame of the
      * stream (a frame or two of slack for the very end).

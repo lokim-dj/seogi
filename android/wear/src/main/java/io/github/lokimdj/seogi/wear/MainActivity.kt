@@ -40,9 +40,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * The watch's one screen: a red key that starts and stops the recording,
@@ -81,7 +84,8 @@ class MainActivity : ComponentActivity() {
             DO_STOP -> WatchRecorder.stop(this)
         }
         asked = null
-        SendWorker.ifIdle(this)
+        // Off the main thread: it looks up the queue first.
+        lifecycleScope.launch(Dispatchers.IO) { SendWorker.nudge(this@MainActivity) }
     }
 
     private fun toggle() {

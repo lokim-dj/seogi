@@ -9,7 +9,7 @@ import io.github.lokimdj.seogi.record.CalendarPick
 import io.github.lokimdj.seogi.record.CalendarReader
 import io.github.lokimdj.seogi.record.RecorderService
 import io.github.lokimdj.seogi.record.SessionDir
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.time.ZoneId
@@ -26,6 +26,7 @@ class WatchReceiver : WearableListenerService() {
         val messages = Wearable.getMessageClient(this)
         val intake = WatchIntake(
             inbox = File(filesDir, "watch-in"),
+            received = File(filesDir, "watch-in/received.txt"),
             sessions = SessionDir(RecorderService.sessionDir(this)),
             isSaved = { id -> app.store.get(id)?.mediaUri != null },
             eventTitle = { at -> CalendarPick.current(CalendarReader.today(this, at), at)?.title },
@@ -35,7 +36,10 @@ class WatchReceiver : WearableListenerService() {
         val wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "seogi:watch")
             .apply { acquire(WAKE_MS) }
-        app.scope.launch {
+        // Done here, not handed off: this runs on the listener's own thread,
+        // and while it runs Play services keeps the service, and so the app,
+        // alive; work left after it returns could be frozen with the app.
+        runBlocking {
             try {
                 val saved = channels.getInputStream(channel).await().use { intake.take(incoming, it, ZoneId.systemDefault().id) }
                 if (saved) messages.sendMessage(channel.nodeId, WatchLink.saved(incoming.startedAt), null).await()

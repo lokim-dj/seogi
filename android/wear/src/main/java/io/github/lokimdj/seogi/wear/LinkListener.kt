@@ -12,6 +12,6 @@ class LinkListener : WearableListenerService() {
     }
 
     override fun onCapabilityChanged(info: CapabilityInfo) {
-        if (info.name == Link.PHONE && info.nodes.isNotEmpty()) SendWorker.now(this)
+        if (info.name == Link.PHONE && info.nodes.isNotEmpty()) SendWorker.nudge(this)
     }
 }

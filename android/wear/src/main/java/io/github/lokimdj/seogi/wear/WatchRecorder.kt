@@ -50,6 +50,8 @@ class WatchRecorder : Service() {
 
     private fun begin() {
         val startedAt = System.currentTimeMillis()
+        // Claimed before the file exists, so the sender never takes it for a crash's leftover.
+        claimed = startedAt
         val outbox = outbox(this)
         outbox.dir.mkdirs()
         try {
@@ -97,14 +99,16 @@ class WatchRecorder : Service() {
         recorder = null
         wakeLock?.takeIf { it.isHeld }?.release()
         outbox(this).finish(s.startedAt)
+        claimed = null
         _state.value = WatchState.Idle
         refreshTile(this)
-        SendWorker.soon(this)
+        SendWorker.after(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun fail() {
+        claimed = null
         _state.value = WatchState.Idle
         _failed.value = true
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -167,7 +171,10 @@ class WatchRecorder : Service() {
 
         fun outbox(context: Context) = Outbox(File(context.filesDir, "recordings"))
 
-        fun activeStart(): Long? = (_state.value as? WatchState.Recording)?.startedAt
+        /** The recording being started or running, whose file the sender must leave alone. */
+        @Volatile private var claimed: Long? = null
+
+        fun activeStart(): Long? = claimed
 
         fun start(context: Context) = ContextCompat.startForegroundService(
             context, Intent(context, WatchRecorder::class.java).setAction(ACTION_START),

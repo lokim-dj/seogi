@@ -17,6 +17,12 @@ import java.io.InputStream
 class WatchIntake(
     private val inbox: File,
     private val sessions: SessionDir,
+    /**
+     * The watch recordings already taken, one id a line, kept apart from the
+     * list: one the user deleted on the phone stays deleted when the watch,
+     * which missed the answer, sends it again.
+     */
+    private val received: File,
     /** True once the recording with this id is saved and listed on the phone. */
     private val isSaved: (id: String) -> Boolean,
     /** The calendar event a recording started then is named after, if any. */
@@ -26,8 +32,8 @@ class WatchIntake(
     /** True when the recording is on the phone now, so the watch may delete its copy. */
     suspend fun take(incoming: WatchLink.Incoming, input: InputStream, zone: String): Boolean {
         val id = SessionDir.newId(incoming.startedAt)
-        // Sent again after the phone's answer was lost: it is here already.
-        if (isSaved(id)) return true
+        // Sent again after the phone's answer was lost: it is here already (or was, and the user deleted it).
+        if (isSaved(id) || id in receivedIds()) return true
         inbox.mkdirs()
         val part = File(inbox, "$id.part")
         try {
@@ -39,6 +45,12 @@ class WatchIntake(
             part.delete()
         }
         save(sessions, id)
-        return isSaved(id)
+        if (!isSaved(id)) return false
+        received.parentFile?.mkdirs()
+        received.appendText("$id\n")
+        return true
     }
+
+    private fun receivedIds(): Set<String> =
+        try { received.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet() } catch (_: Exception) { emptySet() }
 }

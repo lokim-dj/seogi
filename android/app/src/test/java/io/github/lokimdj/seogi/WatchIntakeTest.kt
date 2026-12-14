@@ -32,6 +32,7 @@ class WatchIntakeTest {
 
     private fun intake(phone: Phone, title: String? = "현장 회의") = WatchIntake(
         inbox = tmp.root.resolve("watch-in"),
+        received = tmp.root.resolve("watch-in/received.txt"),
         sessions = phone.sessions,
         isSaved = { it in phone.saved },
         eventTitle = { title },
@@ -49,6 +50,7 @@ class WatchIntakeTest {
         var state: io.github.lokimdj.seogi.record.SessionState? = null
         val intake = WatchIntake(
             inbox = tmp.root.resolve("watch-in"),
+            received = tmp.root.resolve("watch-in/received.txt"),
             sessions = phone.sessions,
             isSaved = { it in phone.saved },
             eventTitle = { "현장 회의" },
@@ -85,6 +87,7 @@ class WatchIntakeTest {
         val phone = Phone(SessionDir(tmp.newFolder("recording")))
         val intake = WatchIntake(
             inbox = tmp.root.resolve("watch-in"),
+            received = tmp.root.resolve("watch-in/received.txt"),
             sessions = phone.sessions,
             isSaved = { false },
             eventTitle = { null },
@@ -93,5 +96,15 @@ class WatchIntakeTest {
         assertFalse(intake.take(WatchLink.Incoming(5000, 10), ByteArray(10).inputStream(), "Asia/Seoul"))
         // The stream stays with its notes, for the phone's own recovery to save later.
         assertTrue(phone.sessions.audio("rec-5000").exists())
+    }
+
+    @Test fun deletedOnThePhoneStaysDeletedWhenSentAgain() = runTest {
+        val phone = Phone(SessionDir(tmp.newFolder("recording")))
+        val intake = intake(phone)
+        assertTrue(intake.take(WatchLink.Incoming(5000, 10), ByteArray(10).inputStream(), "Asia/Seoul"))
+        // The user deletes it; the watch never heard the answer and sends it again.
+        phone.saved -= "rec-5000"
+        assertTrue(intake.take(WatchLink.Incoming(5000, 10), ByteArray(10).inputStream(), "Asia/Seoul"))
+        assertEquals(listOf("rec-5000"), phone.saveCalls)
     }
 }

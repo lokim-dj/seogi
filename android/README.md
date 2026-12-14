@@ -90,8 +90,11 @@ background (a phone in a pocket) start its microphone because a watch asked.
   (`app/.../watch/`) writes it beside its recording folder, moves it in only
   when every byte arrived, and saves it like one of its own: same file,
   calendar title of that time, upload. It then answers, and only then does the
-  watch delete its copy. A phone out of reach means the watch tries again (a
-  minute apart, and at once when the phone comes back).
+  watch delete its copy, and the phone notes it as received, so one the user
+  deleted does not come back if the watch sends it again. One recording goes
+  per WorkManager run (a run must end within ten minutes). A phone out of
+  reach means trying again, each wait a minute longer than the last, and at
+  once when the phone comes back or the watch's screen opens.
 - The two apps share the application id and must be signed with the same key,
   or Google Play services will not connect them: a debug watch build talks
   only to a debug phone build, and the Play builds to each other. The watch's

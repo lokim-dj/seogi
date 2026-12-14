@@ -32,6 +32,9 @@ class AdtsTest {
         return File(tmp.root, "s.aac").apply { writeBytes(bytes.copyOf(bytes.size - cutLast)) }
     }
 
+    // The frames say 44.1 kHz; 1024 samples each.
+    @Test fun durationFromFramesAndRate() = assertEquals(500L * 1024 * 1000 / 44100, Adts.durationMs(stream(500)))
+
     @Test fun countsWholeFrames() = assertEquals(500, Adts.countFrames(stream(500)))
 
     @Test fun aFrameCutOffByACrashDoesNotCount() = assertEquals(499, Adts.countFrames(stream(500, cutLast = 40)))
