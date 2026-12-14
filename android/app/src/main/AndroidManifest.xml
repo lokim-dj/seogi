@@ -39,6 +39,23 @@
             </intent-filter>
         </activity>
 
+        <!--
+            Recordings made on the watch (issue #270): Google Play services
+            starts this when the watch opens a channel, and the phone saves
+            the recording like one of its own.
+        -->
+        <service
+            android:name=".watch.WatchReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/seogi/recording/"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".record.RecorderService"
             android:exported="false"

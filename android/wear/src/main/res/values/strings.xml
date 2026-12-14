@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">서기</string>
+    <string name="tile_label">서기 녹음</string>
+    <string name="start">녹음 시작</string>
+    <string name="stop">녹음 멈추기</string>
+    <string name="recording">녹음 중</string>
+    <string name="channel_recording">녹음 중</string>
+    <string name="need_mic">마이크 허락이 필요해요</string>
+    <string name="cannot_record">녹음을 시작하지 못했어요</string>
+    <string name="waiting_for_phone">폰으로 보낼 녹음 %1$d개</string>
+</resources>
