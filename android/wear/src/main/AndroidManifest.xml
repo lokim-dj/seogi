@@ -38,7 +38,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- The phone's answer that it saved a recording, and the phone coming back in reach. -->
+        <!-- The phone's answer that it saved a recording, its account, and the phone coming back in reach. -->
         <service
             android:name=".LinkListener"
             android:exported="true">
@@ -47,6 +47,13 @@
                 <data
                     android:host="*"
                     android:pathPrefix="/seogi/saved/"
+                    android:scheme="wear" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:path="/seogi/account"
                     android:scheme="wear" />
             </intent-filter>
             <intent-filter>

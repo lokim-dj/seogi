@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,11 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,9 +52,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The watch's one screen: a red key that starts and stops the recording,
- * the running time above it, and a dot for each recording still waiting for
- * the phone. The tile opens this screen with what to do.
+ * The watch's one screen, for recording only (reading and fixing happen on
+ * the phone or the computer): Seogi's mark as the key that starts and stops
+ * the recording (it turns red while recording), the running time above it,
+ * the Google account the recordings go to below it, and a dot for each
+ * recording still waiting for the phone. The tile opens this screen with
+ * what to do.
  */
 class MainActivity : ComponentActivity() {
     private var startWhenAllowed = false
@@ -128,6 +135,8 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var waiting by remember { mutableIntStateOf(0) }
+    val account by Account.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { Account.load(context) }
     LaunchedEffect(Unit) {
         while (true) {
             now = SystemClock.elapsedRealtime()
@@ -145,40 +154,55 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.height(30.dp),
                 )
-                Spacer(Modifier.height(8.dp))
                 val label = stringResource(if (recording != null) R.string.stop else R.string.start)
+                // The key is Seogi's own mark: paper while idle, red while it records.
                 Box(
                     Modifier
-                        .size(88.dp)
+                        .size(108.dp)
                         .clip(CircleShape)
-                        .background(Red)
                         .clickable(onClick = onKey)
                         .semantics { contentDescription = label },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (recording != null) {
-                        Box(Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)).background(Paper))
+                    Image(
+                        painter = painterResource(R.drawable.ic_mark),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(if (recording != null) Red else Paper),
+                        // The drawing has room around the mark. Everything on this screen
+                        // (30 + 108 + 30 + 4 + 16 dp) fits the smallest round watch, 192 dp.
+                        modifier = Modifier.size(108.dp),
+                    )
+                }
+                // One line under the key: why it cannot record when it cannot,
+                // otherwise where the recordings go (the phone's Google account).
+                val (line, lineColor) = when {
+                    micRefused -> stringResource(R.string.need_mic) to Red
+                    failed -> stringResource(R.string.cannot_record) to Red
+                    else -> when (val a = account) {
+                        is Account.Known.SignedIn -> (a.email.ifEmpty { stringResource(R.string.account_unknown_address) }) to Paper.copy(alpha = 0.6f)
+                        Account.Known.SignedOut -> stringResource(R.string.account_none) to Red
+                        Account.Known.Unknown -> "" to Paper
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                when {
-                    micRefused || failed -> Text(
-                        text = stringResource(if (micRefused) R.string.need_mic else R.string.cannot_record),
-                        color = Red,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    else -> {
-                        // One dot for each recording the phone does not have yet.
-                        val waitingLabel = stringResource(R.string.waiting_for_phone, waiting)
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.height(16.dp).semantics { if (waiting > 0) contentDescription = waitingLabel },
-                        ) {
-                            repeat(waiting.coerceAtMost(5)) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(Paper.copy(alpha = 0.45f)))
-                            }
-                        }
+                Text(
+                    text = line,
+                    color = lineColor,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.width(156.dp).height(30.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+                // One dot for each recording the phone does not have yet.
+                val waitingLabel = stringResource(R.string.waiting_for_phone, waiting)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.height(16.dp).semantics { if (waiting > 0) contentDescription = waitingLabel },
+                ) {
+                    repeat(waiting.coerceAtMost(5)) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(Paper.copy(alpha = 0.45f)))
                     }
                 }
             }

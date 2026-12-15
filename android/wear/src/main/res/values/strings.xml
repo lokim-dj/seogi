@@ -8,5 +8,7 @@
     <string name="channel_recording">녹음 중</string>
     <string name="need_mic">마이크 허락이 필요해요</string>
     <string name="cannot_record">녹음을 시작하지 못했어요</string>
+    <string name="account_none">폰 서기에서\n구글 계정을 연결해 주세요</string>
+    <string name="account_unknown_address">연결된 구글 계정</string>
     <string name="waiting_for_phone">폰으로 보낼 녹음 %1$d개</string>
 </resources>
