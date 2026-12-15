@@ -9,7 +9,7 @@ import kotlinx.coroutines.tasks.await
  * Tells the watch which Google account its recordings go to, so its screen
  * can say so (the watch keeps only the record key). A data item, kept by
  * Google Play services and read by the watch whenever it looks; the watch
- * has the same path in `wear/.../Link.kt`.
+ * reads the same path and keys in `wear/.../Account.kt`.
  */
 object AccountShare {
     const val PATH = "/seogi/account"

@@ -158,7 +158,7 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
                 // The key is Seogi's own mark: paper while idle, red while it records.
                 Box(
                     Modifier
-                        .size(124.dp)
+                        .size(108.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onKey)
                         .semantics { contentDescription = label },
@@ -168,45 +168,41 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
                         painter = painterResource(R.drawable.ic_mark),
                         contentDescription = null,
                         colorFilter = ColorFilter.tint(if (recording != null) Red else Paper),
-                        // The drawing has room around the mark; this size matches the tile's.
-                        modifier = Modifier.size(124.dp),
+                        // The drawing has room around the mark. Everything on this screen
+                        // (30 + 108 + 30 + 4 + 16 dp) fits the smallest round watch, 192 dp.
+                        modifier = Modifier.size(108.dp),
                     )
                 }
-                // Where the recordings go: the phone's Google account.
-                val (accountText, accountColor) = when (val a = account) {
-                    is Account.Known.SignedIn -> (a.email.ifEmpty { stringResource(R.string.account_unknown_address) }) to Paper.copy(alpha = 0.6f)
-                    Account.Known.SignedOut -> stringResource(R.string.account_none) to Red
-                    Account.Known.Unknown -> "" to Paper
+                // One line under the key: why it cannot record when it cannot,
+                // otherwise where the recordings go (the phone's Google account).
+                val (line, lineColor) = when {
+                    micRefused -> stringResource(R.string.need_mic) to Red
+                    failed -> stringResource(R.string.cannot_record) to Red
+                    else -> when (val a = account) {
+                        is Account.Known.SignedIn -> (a.email.ifEmpty { stringResource(R.string.account_unknown_address) }) to Paper.copy(alpha = 0.6f)
+                        Account.Known.SignedOut -> stringResource(R.string.account_none) to Red
+                        Account.Known.Unknown -> "" to Paper
+                    }
                 }
                 Text(
-                    text = accountText,
-                    color = accountColor,
+                    text = line,
+                    color = lineColor,
                     fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     lineHeight = 15.sp,
-                    modifier = Modifier.width(156.dp),
+                    modifier = Modifier.width(156.dp).height(30.dp),
                 )
                 Spacer(Modifier.height(4.dp))
-                when {
-                    micRefused || failed -> Text(
-                        text = stringResource(if (micRefused) R.string.need_mic else R.string.cannot_record),
-                        color = Red,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    else -> {
-                        // One dot for each recording the phone does not have yet.
-                        val waitingLabel = stringResource(R.string.waiting_for_phone, waiting)
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.height(16.dp).semantics { if (waiting > 0) contentDescription = waitingLabel },
-                        ) {
-                            repeat(waiting.coerceAtMost(5)) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(Paper.copy(alpha = 0.45f)))
-                            }
-                        }
+                // One dot for each recording the phone does not have yet.
+                val waitingLabel = stringResource(R.string.waiting_for_phone, waiting)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.height(16.dp).semantics { if (waiting > 0) contentDescription = waitingLabel },
+                ) {
+                    repeat(waiting.coerceAtMost(5)) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(Paper.copy(alpha = 0.45f)))
                     }
                 }
             }

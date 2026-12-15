@@ -12,11 +12,13 @@ import kotlinx.coroutines.tasks.await
 
 /**
  * The Google account the paired phone's Seogi sends recordings to, as the
- * phone tells it (`app/.../watch/AccountShare.kt`): the one thing the watch
+ * phone tells it (`app/.../watch/AccountShare.kt`, same path and keys): the one thing the watch
  * says besides its record key.
  */
 object Account {
     const val PATH = "/seogi/account"
+    const val KEY_SIGNED_IN = "signed_in"
+    const val KEY_EMAIL = "email"
 
     sealed interface Known {
         /** The phone has not told this watch anything yet. */
@@ -32,7 +34,7 @@ object Account {
     fun take(item: DataItem) {
         if (item.uri.path != PATH) return
         val map = DataMapItem.fromDataItem(item).dataMap
-        _state.value = if (map.getBoolean("signed_in")) Known.SignedIn(map.getString("email").orEmpty()) else Known.SignedOut
+        _state.value = if (map.getBoolean(KEY_SIGNED_IN)) Known.SignedIn(map.getString(KEY_EMAIL).orEmpty()) else Known.SignedOut
     }
 
     /** Reads what the phone last said; Play services keeps it on the watch. */
