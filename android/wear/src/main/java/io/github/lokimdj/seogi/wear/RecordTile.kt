@@ -15,9 +15,9 @@ import androidx.wear.tiles.TileService
 import com.google.common.util.concurrent.ListenableFuture
 
 /**
- * The tile: one red key. Tapping it opens the watch's screen and starts the
+ * The tile: Seogi's mark as one key, red while recording. Tapping it opens the watch's screen and starts the
  * recording there (a microphone may only start with the app in front); while
- * recording, the key carries a square and stops it.
+ * recording, the same key stops it.
  */
 class RecordTile : TileService() {
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> =
@@ -28,7 +28,19 @@ class RecordTile : TileService() {
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> =
         CallbackToFutureAdapter.getFuture { done ->
-            done.set(ResourceBuilders.Resources.Builder().setVersion(RESOURCES).build())
+            done.set(
+                ResourceBuilders.Resources.Builder()
+                    .setVersion(RESOURCES)
+                    .addIdToImageMapping(
+                        MARK,
+                        ResourceBuilders.ImageResource.Builder()
+                            .setAndroidResourceByResId(
+                                ResourceBuilders.AndroidImageResourceByResId.Builder().setResourceId(R.drawable.ic_mark).build(),
+                            )
+                            .build(),
+                    )
+                    .build(),
+            )
             "seogi tile resources"
         }
 
@@ -47,18 +59,13 @@ class RecordTile : TileService() {
                     .build(),
             )
             .build()
+        // Seogi's mark as the key: paper while idle, red while it records.
         val key = LayoutElementBuilders.Box.Builder()
             .setWidth(dp(KEY))
             .setHeight(dp(KEY))
             .setModifiers(
                 ModifiersBuilders.Modifiers.Builder()
                     .setClickable(ModifiersBuilders.Clickable.Builder().setId("key").setOnClick(open).build())
-                    .setBackground(
-                        ModifiersBuilders.Background.Builder()
-                            .setColor(argb(RED))
-                            .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(KEY / 2)).build())
-                            .build(),
-                    )
                     .setSemantics(
                         ModifiersBuilders.Semantics.Builder()
                             .setContentDescription(getString(if (recording) R.string.stop else R.string.start))
@@ -66,24 +73,18 @@ class RecordTile : TileService() {
                     )
                     .build(),
             )
-        if (recording) {
-            key.addContent(
-                LayoutElementBuilders.Box.Builder()
-                    .setWidth(dp(30f))
-                    .setHeight(dp(30f))
-                    .setModifiers(
-                        ModifiersBuilders.Modifiers.Builder()
-                            .setBackground(
-                                ModifiersBuilders.Background.Builder()
-                                    .setColor(argb(PAPER))
-                                    .setCorner(ModifiersBuilders.Corner.Builder().setRadius(dp(6f)).build())
-                                    .build(),
-                            )
+            .addContent(
+                LayoutElementBuilders.Image.Builder()
+                    .setResourceId(MARK)
+                    .setWidth(dp(KEY))
+                    .setHeight(dp(KEY))
+                    .setColorFilter(
+                        LayoutElementBuilders.ColorFilter.Builder()
+                            .setTint(argb(if (recording) RED else PAPER))
                             .build(),
                     )
                     .build(),
             )
-        }
         val root = LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
@@ -96,8 +97,9 @@ class RecordTile : TileService() {
     }
 
     private companion object {
-        const val RESOURCES = "1"
-        const val KEY = 96f
+        const val RESOURCES = "2"
+        const val MARK = "mark"
+        const val KEY = 112f
         const val RED = 0xFFE64537.toInt()
         const val PAPER = 0xFFF2F0ED.toInt()
     }

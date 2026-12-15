@@ -3,6 +3,7 @@ package io.github.lokimdj.seogi
 import android.app.Application
 import android.net.Uri
 import android.provider.MediaStore
+import io.github.lokimdj.seogi.watch.AccountShare
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.MeetingLibrary
 import io.github.lokimdj.seogi.data.MeetingLook
@@ -55,6 +56,8 @@ class SeogiApp : Application() {
         if (store.restoredFromBackup) scope.launch { reconcileWithPhone() }
         recoverLeftovers()
         UploadQueue.enqueue(this, UploadQueue.Mode.KEEP)
+        // The watch shows which account its recordings go to (#270).
+        scope.launch { settings.email.collect { AccountShare.publish(this@SeogiApp, it) } }
         // The floating key's accessibility check (#98), for keys left on before it existed.
         if (DictationPrefs.isOn(this)) {
             A11yWatch.schedule(this)
