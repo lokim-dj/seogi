@@ -583,6 +583,45 @@ impl Meeting {
         }
     }
 
+    /// Where the mark made at `at_ms` is in the list now. The screen says
+    /// both the place it last showed and the moment: when a mark before it
+    /// has gone since, the places have moved up, so the mark is the one of
+    /// that moment nearest at or before the place shown. Two marks may
+    /// share a moment (the clock stands still while the microphone is
+    /// away), and then the place tells them apart.
+    pub fn mark_place(&self, shown: usize, at_ms: u64) -> Option<usize> {
+        let mut before = None;
+        let mut after = None;
+        for (place, _) in self
+            .marks_ms
+            .iter()
+            .enumerate()
+            .filter(|(_, &at)| at == at_ms)
+        {
+            if place <= shown {
+                before = Some(place);
+            } else if after.is_none() {
+                after = Some(place);
+            }
+        }
+        before.or(after)
+    }
+
+    /// Takes back the mark made at this moment (see `mark_place`), with the
+    /// note beside it. Whether there was one.
+    pub fn take_mark(&mut self, shown: usize, at_ms: u64) -> bool {
+        let Some(place) = self.mark_place(shown, at_ms) else {
+            return false;
+        };
+        self.marks_ms.remove(place);
+        // The notes may be fewer than the marks: a mark nobody wrote beside
+        // has no entry yet.
+        if place < self.mark_notes.len() {
+            self.mark_notes.remove(place);
+        }
+        true
+    }
+
     /// Whether the meeting has a recording. One brought in as another app's
     /// transcript (#216) has only that text: nothing to play or to
     /// transcribe again.
@@ -2236,5 +2275,87 @@ mod tests {
         // as one that asks for nothing; and it is not written when unset.
         let json = serde_json::to_string(&meeting).unwrap();
         assert!(!json.contains("rewrite_minutes"));
+    }
+
+    /// A mark taken back goes with its own note and no other: the marks
+    /// after it keep theirs, whether or not their notes were ever written.
+    #[test]
+    fn taking_a_mark_back_takes_its_own_note_with_it() {
+        let mut meeting = meeting("m1", 1_772_000_000_000);
+        meeting.marks_ms = vec![10_000, 20_000, 30_000];
+        meeting.mark_notes = vec!["첫째".to_string(), "둘째".to_string(), "셋째".to_string()];
+
+        assert!(meeting.take_mark(1, 20_000));
+        assert_eq!(meeting.marks_ms, [10_000, 30_000]);
+        assert_eq!(meeting.mark_notes, ["첫째", "셋째"]);
+
+        // Asked again, or for a moment that was never marked: nothing goes.
+        assert!(!meeting.take_mark(1, 20_000));
+        assert!(!meeting.take_mark(0, 99_000));
+        assert_eq!(meeting.marks_ms, [10_000, 30_000]);
+        assert_eq!(meeting.mark_notes, ["첫째", "셋째"]);
+
+        // Notes are written only for the marks someone wrote beside, so the
+        // list may be shorter than the marks: the later marks have none.
+        let mut meeting = meeting_with_marks_and_one_note();
+        assert!(meeting.take_mark(2, 30_000));
+        assert_eq!(meeting.marks_ms, [10_000, 20_000]);
+        assert_eq!(meeting.mark_notes, ["첫째"]);
+        assert!(meeting.take_mark(0, 10_000));
+        assert_eq!(meeting.marks_ms, [20_000]);
+        assert!(meeting.mark_notes.is_empty());
+    }
+
+    /// A request made from a screen that has not yet seen an earlier mark go
+    /// still reaches its own mark, not the one that moved into its place.
+    #[test]
+    fn a_stale_place_still_finds_its_own_mark() {
+        let mut meeting = meeting("m3", 1_772_000_000_000);
+        meeting.marks_ms = vec![10_000, 20_000, 30_000];
+        meeting.mark_notes = vec!["첫째".to_string(), "둘째".to_string(), "셋째".to_string()];
+
+        // The first goes; the screen still shows the second at place 1 and
+        // asks for it there: it is at place 0 now.
+        assert!(meeting.take_mark(0, 10_000));
+        assert_eq!(meeting.mark_place(1, 20_000), Some(0));
+        assert_eq!(meeting.mark_place(2, 30_000), Some(1));
+        // A moment nobody marked, or one that has gone, is nowhere.
+        assert_eq!(meeting.mark_place(1, 10_000), None);
+        assert_eq!(meeting.mark_place(0, 99_000), None);
+        assert!(meeting.take_mark(2, 30_000));
+        assert_eq!(meeting.marks_ms, [20_000]);
+        assert_eq!(meeting.mark_notes, ["둘째"]);
+    }
+
+    /// The clock stands still while the microphone is away, so two marks can
+    /// share a moment: each is reached by its place, and the second goes
+    /// without taking the first with it.
+    #[test]
+    fn two_marks_of_one_moment_go_one_at_a_time() {
+        let mut meeting = meeting("m4", 1_772_000_000_000);
+        meeting.marks_ms = vec![5_000, 8_000, 8_000, 9_000];
+        meeting.mark_notes = vec![
+            "가".to_string(),
+            "나".to_string(),
+            "다".to_string(),
+            "라".to_string(),
+        ];
+
+        assert!(meeting.take_mark(2, 8_000));
+        assert_eq!(meeting.marks_ms, [5_000, 8_000, 9_000]);
+        assert_eq!(meeting.mark_notes, ["가", "나", "라"]);
+
+        // The other of the pair, now alone, still goes by its place.
+        assert!(meeting.take_mark(1, 8_000));
+        assert_eq!(meeting.marks_ms, [5_000, 9_000]);
+        assert_eq!(meeting.mark_notes, ["가", "라"]);
+        assert!(!meeting.take_mark(1, 8_000));
+    }
+
+    fn meeting_with_marks_and_one_note() -> Meeting {
+        let mut meeting = meeting("m2", 1_772_000_000_000);
+        meeting.marks_ms = vec![10_000, 20_000, 30_000];
+        meeting.mark_notes = vec!["첫째".to_string()];
+        meeting
     }
 }

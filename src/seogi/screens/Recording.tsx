@@ -6,7 +6,12 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { platform } from "@tauri-apps/plugin-os";
 import { commands, type Meeting, type MeetingInfo } from "@/bindings";
-import { FlagGlyph, RightIcon, StopGlyph } from "../components/icons";
+import {
+  CloseIcon,
+  FlagGlyph,
+  RightIcon,
+  StopGlyph,
+} from "../components/icons";
 import { Mark } from "../components/Mark";
 import { setMeetingInfo } from "../components/MeetingContext";
 import { PeopleLine } from "../components/People";
@@ -60,6 +65,21 @@ export default function Recording() {
     if (result.status === "error") setTrouble(result.error);
   };
 
+  // A mark is told to the backend by its place and its moment together: the
+  // places move up when one goes, and the screen may not have caught up yet.
+  // A second press before the list has changed (it still has as many marks)
+  // is the same press: with two marks of one moment it would take both.
+  const lastRemoval = useRef("");
+  const removeMark = async (index: number, ms: number) => {
+    const press = `${index}:${ms}:${markCount}`;
+    if (lastRemoval.current === press) return;
+    lastRemoval.current = press;
+    const result = await commands.seogiRemoveMark(index, ms);
+    if (result.status === "error") {
+      lastRemoval.current = "";
+      setTrouble(result.error);
+    }
+  };
   const stop = async () => {
     const error = await stopRecording();
     if (error) setTrouble(error);
@@ -182,7 +202,10 @@ export default function Recording() {
 
         <div className="a-marks">
           {recording.marks_ms.map((ms, index) => (
-            <div key={ms} className="m">
+            <div
+              key={`${ms}-${recording.marks_ms.slice(0, index).filter((at) => at === ms).length}`}
+              className="m"
+            >
               <span className="tab">{clock(ms)}</span>
               <input
                 type="text"
@@ -190,10 +213,19 @@ export default function Recording() {
                 defaultValue={meeting?.mark_notes?.[index] ?? ""}
                 placeholder={t("recording.memoPlaceholder")}
                 onBlur={(change) =>
-                  void commands.seogiSetMarkNote(index, change.target.value)
+                  void commands.seogiSetMarkNote(index, ms, change.target.value)
                 }
                 className="ul"
               />
+              <button
+                type="button"
+                className="x"
+                aria-label={t("recording.removeMark", { time: clock(ms) })}
+                title={t("recording.removeMark", { time: clock(ms) })}
+                onClick={() => void removeMark(index, ms)}
+              >
+                <CloseIcon className="w-3 h-3" />
+              </button>
             </div>
           ))}
           {markCount === 0 ? (

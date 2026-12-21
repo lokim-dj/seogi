@@ -320,6 +320,9 @@ impl Secretary {
     /// Marks this moment of the recording as important. Returns the moment,
     /// in milliseconds into the recording.
     pub fn mark(&self) -> Result<u64> {
+        // The edit lock first, as for every write of the meeting's record:
+        // a title saved at the same moment must not drop the new mark.
+        let _editing = lock(&self.edit_lock);
         let mut recording = lock(&self.recording);
         let active = recording
             .as_mut()
@@ -332,6 +335,23 @@ impl Secretary {
         Ok(at)
     }
 
+    /// Takes back a mark of the recording in progress, with its note. The
+    /// mark is the one made `at_ms` into the recording, shown at place
+    /// `shown` (see `Meeting::mark_place`). One that is already gone is
+    /// not an error: a second press before the screen has caught up.
+    pub fn remove_mark(&self, shown: usize, at_ms: u64) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        let mut recording = lock(&self.recording);
+        let active = recording
+            .as_mut()
+            .ok_or_else(|| anyhow!("no recording is in progress"))?;
+        let mut meeting = Library::read(&active.folder)?;
+        if meeting.take_mark(shown, at_ms) {
+            self.save(&meeting, &active.folder)?;
+            active.marks_ms = meeting.marks_ms.clone();
+        }
+        Ok(())
+    }
     pub fn recording(&self) -> Option<RecordingState> {
         lock(&self.recording).as_ref().map(|active| RecordingState {
             id: active.id.clone(),

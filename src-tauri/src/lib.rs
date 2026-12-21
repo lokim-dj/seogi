@@ -1005,6 +1005,7 @@ pub fn run(cli_args: CliArgs) {
             seogi::commands::seogi_audio_snippet,
             seogi::commands::seogi_ask,
             seogi::commands::seogi_set_mark_note,
+            seogi::commands::seogi_remove_mark,
             seogi::commands::seogi_set_meeting_info,
             seogi::commands::seogi_rename_meeting,
             seogi::commands::seogi_set_action_done,

@@ -1324,6 +1324,22 @@ mockIPC(
       case "seogi_mark":
         recording.marks_ms = [...recording.marks_ms, recording.elapsed_ms];
         return recording.elapsed_ms;
+      case "seogi_remove_mark": {
+        const shown = Number(args.index);
+        const at = Number(args.atMs);
+        const place =
+          recording.marks_ms[shown] === at
+            ? shown
+            : recording.marks_ms.indexOf(at);
+        if (place >= 0) {
+          recording.marks_ms = recording.marks_ms.filter((_, i) => i !== place);
+          recordingMeeting.marks_ms = recording.marks_ms;
+          recordingMeeting.mark_notes = (
+            recordingMeeting.mark_notes ?? []
+          ).filter((_, i) => i !== place);
+        }
+        return null;
+      }
       case "seogi_edit_task": {
         const entry = taskSection(args.section)?.entries[Number(args.index)];
         if (entry) {
@@ -1586,7 +1602,9 @@ mockIPC(
         if (args.id === done.id) return structuredClone(done);
         throw new Error("no such meeting in the preview");
       case "seogi_recording":
-        return isRecording ? recording : null;
+        // A fresh copy each time, as the backend gives: the screen redraws
+        // only for a new object, so marks added or taken back show.
+        return isRecording ? structuredClone(recording) : null;
       case "seogi_today":
         // A fresh copy each time, as the backend gives.
         return structuredClone(

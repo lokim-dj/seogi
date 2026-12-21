@@ -1017,9 +1017,27 @@
   }
   .a-marks .m {
     display: grid;
-    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-columns: 56px minmax(0, 1fr) 24px;
     gap: 12px;
     align-items: center;
+  }
+  /* Takes a mark back: a quiet cross that lights up when it is reached. */
+  .a-marks .m .x {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--t3);
+  }
+  .a-marks .m .x:hover:not(:disabled),
+  .a-marks .m .x:focus-visible {
+    background: var(--s1);
+    color: var(--t1);
+    filter: none;
   }
   .a-marks .m .tab {
     color: var(--rt);

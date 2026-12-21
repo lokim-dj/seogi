@@ -788,6 +788,7 @@ const en: Strings = {
     colMemo: "A word of note (optional)",
     memoPlaceholder: "A word here makes it easy to find in the minutes",
     memoLabel: "Note for {{time}}",
+    removeMark: "Remove the mark at {{time}}",
     promise: "Press stop and you are done.",
     promiseRest:
       " Transcribing and writing up happen on their own, and you are told once when it is ready.",

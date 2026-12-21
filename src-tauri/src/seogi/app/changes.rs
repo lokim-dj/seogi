@@ -173,20 +173,28 @@ impl Secretary {
         super::vocab::append_terms(&path, terms, &heading)
     }
 
-    /// Writes a note beside a mark of the recording in progress.
-    pub fn set_mark_note(&self, index: usize, note: &str) -> Result<()> {
-        let folder = lock(&self.recording)
+    /// Writes a note beside a mark of the recording in progress: the mark
+    /// made `at_ms` into the recording, shown at place `index` (see
+    /// `Meeting::mark_place`), so a note saved just as an earlier mark goes
+    /// still reaches its own mark.
+    pub fn set_mark_note(&self, index: usize, at_ms: u64, note: &str) -> Result<()> {
+        // Held to the end, like `mark` and `remove_mark` hold them: the
+        // edit lock against a title saved at the same moment, the
+        // recording's against the other two ways of changing a mark.
+        let _editing = lock(&self.edit_lock);
+        let recording = lock(&self.recording);
+        let folder = recording
             .as_ref()
             .map(|active| active.folder.clone())
             .ok_or_else(|| anyhow!("no recording is in progress"))?;
         let mut meeting = Library::read(&folder)?;
-        if index >= meeting.marks_ms.len() {
+        let Some(place) = meeting.mark_place(index, at_ms) else {
             bail!("there is no such mark");
-        }
+        };
         meeting
             .mark_notes
             .resize(meeting.marks_ms.len(), String::new());
-        meeting.mark_notes[index] = note.trim().to_string();
+        meeting.mark_notes[place] = note.trim().to_string();
         self.save(&meeting, &folder)
     }
 

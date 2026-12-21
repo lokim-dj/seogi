@@ -772,6 +772,7 @@ const ko = {
     colMemo: "한마디 메모 (안 적어도 됩니다)",
     memoPlaceholder: "한마디 적어 두면 회의록에서 찾기 쉬워요",
     memoLabel: "{{time}} 메모",
+    removeMark: "{{time}} 중요 표시 지우기",
     promise: "끝내기를 누르면 그걸로 끝입니다.",
     promiseRest:
       " 받아쓰기와 회의록 정리는 알아서 하고, 다 되면 알림을 한 번만 드립니다.",
