@@ -163,16 +163,38 @@ pub async fn seogi_start_recording(
     off_screen(move || secretary.start_recording(title, event).map_err(text)).await
 }
 
-/// Writes a note beside a mark of the recording in progress.
+/// Writes a note beside a mark of the recording in progress: the mark made
+/// `at_ms` milliseconds into the recording, shown at place `index` in the
+/// list (what `seogi_mark` returned, and where the screen has it).
 #[tauri::command]
 #[specta::specta]
 pub async fn seogi_set_mark_note(
     secretary: State<'_, Arc<Secretary>>,
     index: u32,
+    at_ms: u64,
     note: String,
 ) -> Result<(), String> {
     let secretary = secretary.inner().clone();
-    off_screen(move || secretary.set_mark_note(index as usize, &note).map_err(text)).await
+    off_screen(move || {
+        secretary
+            .set_mark_note(index as usize, at_ms, &note)
+            .map_err(text)
+    })
+    .await
+}
+
+/// Takes back a mark of the recording in progress, with the note beside
+/// it: the mark made `at_ms` milliseconds into the recording, shown at
+/// place `index` in the list. One already gone is left alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_remove_mark(
+    secretary: State<'_, Arc<Secretary>>,
+    index: u32,
+    at_ms: u64,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || secretary.remove_mark(index as usize, at_ms).map_err(text)).await
 }
 
 /// Sets what the user knows about a meeting; fields left out stay as they

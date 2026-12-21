@@ -1336,11 +1336,26 @@ async seogiAsk(id: string, question: string) : Promise<Result<Answer, string>> {
 }
 },
 /**
- * Writes a note beside a mark of the recording in progress.
+ * Writes a note beside a mark of the recording in progress: the mark made
+ * `at_ms` milliseconds into the recording, shown at place `index` in the
+ * list (what `seogi_mark` returned, and where the screen has it).
  */
-async seogiSetMarkNote(index: number, note: string) : Promise<Result<null, string>> {
+async seogiSetMarkNote(index: number, atMs: number, note: string) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("seogi_set_mark_note", { index, note }) };
+    return { status: "ok", data: await TAURI_INVOKE("seogi_set_mark_note", { index, atMs, note }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes back a mark of the recording in progress, with the note beside
+ * it: the mark made `at_ms` milliseconds into the recording, shown at
+ * place `index` in the list. One already gone is left alone.
+ */
+async seogiRemoveMark(index: number, atMs: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_remove_mark", { index, atMs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
