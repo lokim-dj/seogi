@@ -244,8 +244,11 @@
     <string name="set_licenses">오픈소스 라이선스</string>
     <string name="watch_title">갤럭시 워치에도 서기 깔기</string>
     <string name="watch_ask">갤럭시 워치에도 깔까요?</string>
-    <string name="watch_opened">갤럭시 워치에서 설치를 눌러 주세요</string>
-    <string name="watch_failed">갤럭시 워치가 멀리 있어요</string>
+    <string name="watch_ask_why">손목에서 한 번 눌러 녹음해요.</string>
+    <string name="watch_opened">갤럭시 워치를 봐 주세요</string>
+    <string name="watch_opened_why">열린 화면에서 설치를 누르면 끝나요.</string>
+    <string name="watch_failed">갤럭시 워치에 닿지 못했어요</string>
+    <string name="watch_failed_why">워치를 켜서 폰 가까이 두세요.</string>
     <string name="watch_go">깔기</string>
     <string name="watch_later">나중에</string>
     <string name="watch_opening">갤럭시 워치에 여는 중…</string>
