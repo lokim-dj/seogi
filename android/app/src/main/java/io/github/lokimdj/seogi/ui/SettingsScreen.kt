@@ -43,6 +43,8 @@ fun SettingsScreen(
     /** Opens the guide to the computer's Seogi (#232). */
     onComputerApp: () -> Unit = {},
     onCopyComputerApp: () -> Unit = {},
+    /** Offers Seogi for the watch; null when no connected watch lacks it. */
+    onWatch: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Spacer(Modifier.height(10.dp))
@@ -79,6 +81,10 @@ fun SettingsScreen(
                 stringResource(R.string.set_dictation_why), done = false, onClick = onDictation,
             )
             Hairline()
+            if (onWatch != null) {
+                StepLine(stringResource(R.string.watch_title), "›", stringResource(R.string.set_watch_why), done = false, onClick = onWatch)
+                Hairline()
+            }
             StepLine(stringResource(R.string.set_privacy), "↗", "", done = false, onClick = onPrivacy)
             Hairline()
             StepLine(

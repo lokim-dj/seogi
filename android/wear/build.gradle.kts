@@ -27,7 +27,7 @@ android {
         minSdk = 33
         targetSdk = 36
         // Apart from the phone's: one Play listing, a code each.
-        versionCode = 100_001
+        versionCode = 100_002
         versionName = "0.1.0"
     }
 

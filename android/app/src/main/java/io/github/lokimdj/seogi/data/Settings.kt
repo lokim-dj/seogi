@@ -34,6 +34,11 @@ class Settings(
         get() = prefs.getString(KEY_FOLDER, null)
         set(v) = prefs.edit().putString(KEY_FOLDER, v).apply()
 
+    /** The watches Seogi was already offered for; each is asked once, and Settings keeps the line. */
+    var watchesAsked: Set<String>
+        get() = prefs.getStringSet(KEY_WATCHES, null)?.toSet().orEmpty()
+        set(v) = prefs.edit().putStringSet(KEY_WATCHES, v).apply()
+
     /** The permissions refused for good, so a restart still knows (#200). */
     val askedPermissions = AskedPermissions(
         load = { prefs.getStringSet(KEY_ASKED, null)?.toSet().orEmpty() },
@@ -59,6 +64,7 @@ class Settings(
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_ONBOARDED = "onboarded"
         const val KEY_FOLDER = "drive_folder_id"
+        const val KEY_WATCHES = "watches_asked"
         const val KEY_ASKED = "refused_permissions"
     }
 }

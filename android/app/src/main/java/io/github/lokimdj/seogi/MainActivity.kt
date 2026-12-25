@@ -73,6 +73,9 @@ import io.github.lokimdj.seogi.record.Space
 import io.github.lokimdj.seogi.ui.AudioPlayer
 import io.github.lokimdj.seogi.ui.AudioState
 import io.github.lokimdj.seogi.ui.ConfirmDialog
+import io.github.lokimdj.seogi.ui.WatchDialog
+import io.github.lokimdj.seogi.ui.WatchOffer
+import io.github.lokimdj.seogi.watch.WatchInstall
 import io.github.lokimdj.seogi.ui.MeetingScreen
 import io.github.lokimdj.seogi.ui.PlayState
 import io.github.lokimdj.seogi.ui.DictationScreen
@@ -486,6 +489,9 @@ class MainActivity : ComponentActivity() {
             WorkManager.getInstance(this@MainActivity).getWorkInfosForUniqueWorkFlow(ModelDownloadWorker.NAME)
         }.collectAsState(initial = emptyList())
 
+        var watches by remember { mutableStateOf(emptySet<String>()) }
+        var watchOffer by remember { mutableStateOf<WatchOffer?>(null) }
+
         fun refresh() {
             app.settings.askedPermissions.forgetGranted { granted(it) }
             app.recoverLeftovers()
@@ -497,6 +503,14 @@ class MainActivity : ComponentActivity() {
             if (dictOn && cpuSupported && dict.mic && dict.overlay && dict.modelReady) DictationService.start(this@MainActivity)
             now = System.currentTimeMillis()
             lifecycleScope.launch { events = withContext(Dispatchers.IO) { CalendarReader.today(this@MainActivity) } }
+            lifecycleScope.launch {
+                watches = WatchInstall.missing(this@MainActivity)
+                // Asked once for each watch, and only at rest on the home.
+                val fresh = watches - settings.watchesAsked
+                if (fresh.isNotEmpty() && watchOffer == null && screen == Screen.HOME && RecorderService.state.value is RecState.Idle) {
+                    watchOffer = WatchOffer.ASK
+                }
+            }
         }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
         // On in the settings and not bound yet: look again once Android has had its moment.
@@ -818,6 +832,7 @@ class MainActivity : ComponentActivity() {
                     onDictation = { screen = Screen.DICTATION },
                     onComputerApp = ::openGuide,
                     onCopyComputerApp = { ComputerApp.copyLink(this@MainActivity) },
+                    onWatch = if (watches.isEmpty()) null else ({ watchOffer = WatchOffer.ASK }),
                 )
                 Screen.DICTATION -> DictationScreen(
                     a11yProblem = dictOn && A11yHealth.needsFix(a11y),
@@ -863,6 +878,24 @@ class MainActivity : ComponentActivity() {
                     Modifier.align(Alignment.BottomCenter).widthIn(max = ReadingWidth),
                 )
             }
+        }
+        watchOffer?.let { offer ->
+            WatchDialog(
+                offer,
+                onInstall = {
+                    settings.watchesAsked += watches
+                    watchOffer = WatchOffer.OPENING
+                    lifecycleScope.launch {
+                        val opened = WatchInstall.open(this@MainActivity, watches)
+                        // Closed while it was opening: the answer is not brought back up.
+                        if (watchOffer == WatchOffer.OPENING) watchOffer = if (opened) WatchOffer.OPENED else WatchOffer.FAILED
+                    }
+                },
+                onDismiss = {
+                    settings.watchesAsked += watches
+                    watchOffer = null
+                },
+            )
         }
         deleteMeetingTarget?.let { e ->
             ConfirmDialog(

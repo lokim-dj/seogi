@@ -95,6 +95,12 @@ background (a phone in a pocket) start its microphone because a watch asked.
   per WorkManager run (a run must end within ten minutes). A phone out of
   reach means trying again, each wait a minute longer than the last, and at
   once when the phone comes back or the watch's screen opens.
+- The phone offers the watch app (`WatchInstall.kt`, issue #278): when it is
+  opened at rest on the home and a connected watch does not declare
+  `seogi_watch`, it asks once for that watch, and a tap opens Seogi's Play page
+  on the watch, where the user presses install. Settings keeps a line for it
+  while such a watch is connected. Watch builds before 100002 do not declare
+  the capability, so they are offered the update the same way.
 - The two apps share the application id and must be signed with the same key,
   or Google Play services will not connect them: a debug watch build talks
   only to a debug phone build, and the Play builds to each other. The watch's
