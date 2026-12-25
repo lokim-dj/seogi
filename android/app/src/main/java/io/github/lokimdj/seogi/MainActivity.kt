@@ -73,6 +73,9 @@ import io.github.lokimdj.seogi.record.Space
 import io.github.lokimdj.seogi.ui.AudioPlayer
 import io.github.lokimdj.seogi.ui.AudioState
 import io.github.lokimdj.seogi.ui.ConfirmDialog
+import io.github.lokimdj.seogi.ui.WatchBar
+import io.github.lokimdj.seogi.ui.WatchOffer
+import io.github.lokimdj.seogi.watch.WatchInstall
 import io.github.lokimdj.seogi.ui.MeetingScreen
 import io.github.lokimdj.seogi.ui.PlayState
 import io.github.lokimdj.seogi.ui.DictationScreen
@@ -486,6 +489,13 @@ class MainActivity : ComponentActivity() {
             WorkManager.getInstance(this@MainActivity).getWorkInfosForUniqueWorkFlow(ModelDownloadWorker.NAME)
         }.collectAsState(initial = emptyList())
 
+        var watches by remember { mutableStateOf(emptySet<String>()) }
+        var watchOffer by rememberSaveable { mutableStateOf<WatchOffer?>(null) }
+        // The watches the open offer is for: [watches] changes under it when one goes out of reach.
+        var offeredWatches by rememberSaveable { mutableStateOf(emptySet<String>()) }
+        // The phone was turned while it opened: the request ended with the old screen, so it is asked again.
+        LaunchedEffect(Unit) { if (watchOffer == WatchOffer.OPENING) watchOffer = WatchOffer.ASK }
+
         fun refresh() {
             app.settings.askedPermissions.forgetGranted { granted(it) }
             app.recoverLeftovers()
@@ -497,8 +507,21 @@ class MainActivity : ComponentActivity() {
             if (dictOn && cpuSupported && dict.mic && dict.overlay && dict.modelReady) DictationService.start(this@MainActivity)
             now = System.currentTimeMillis()
             lifecycleScope.launch { events = withContext(Dispatchers.IO) { CalendarReader.today(this@MainActivity) } }
+            lifecycleScope.launch {
+                watches = WatchInstall.missing(this@MainActivity)
+                val atRest = screen == Screen.HOME && RecorderService.state.value is RecState.Idle
+                val ask = WatchInstall.toAsk(watches, settings.watchesAsked, atRest)
+                if (ask.isNotEmpty() && watchOffer == null) {
+                    offeredWatches = ask
+                    watchOffer = WatchOffer.ASK
+                }
+            }
         }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+        // Installed while Seogi stayed open: the line in the settings goes.
+        LaunchedEffect(screen == Screen.SETTINGS, watchOffer == null) {
+            if (screen == Screen.SETTINGS && watchOffer == null) watches = WatchInstall.missing(this@MainActivity)
+        }
         // On in the settings and not bound yet: look again once Android has had its moment.
         LaunchedEffect(a11y) {
             if (a11y == A11yStatus.CONNECTING) {
@@ -818,6 +841,16 @@ class MainActivity : ComponentActivity() {
                     onDictation = { screen = Screen.DICTATION },
                     onComputerApp = ::openGuide,
                     onCopyComputerApp = { ComputerApp.copyLink(this@MainActivity) },
+                    onWatch = if (watches.isEmpty()) {
+                        null
+                    } else {
+                        {
+                            if (watchOffer != WatchOffer.OPENING) {
+                                offeredWatches = watches
+                                watchOffer = WatchOffer.ASK
+                            }
+                        }
+                    },
                 )
                 Screen.DICTATION -> DictationScreen(
                     a11yProblem = dictOn && A11yHealth.needsFix(a11y),
@@ -857,6 +890,23 @@ class MainActivity : ComponentActivity() {
                 Screen.LICENSES -> LicensesScreen(onBack = { screen = Screen.SETTINGS })
             }
           }
+            WatchBar(
+                // Not over a recording or something being read; it waits for the home or the settings.
+                watchOffer.takeIf { rec is RecState.Idle && screen in setOf(Screen.HOME, Screen.SETTINGS) },
+                onInstall = {
+                    settings.watchesAsked += offeredWatches
+                    watchOffer = WatchOffer.OPENING
+                    lifecycleScope.launch {
+                        val opened = WatchInstall.open(this@MainActivity, offeredWatches)
+                        if (watchOffer == WatchOffer.OPENING) watchOffer = if (opened) WatchOffer.OPENED else WatchOffer.FAILED
+                    }
+                },
+                onDismiss = {
+                    settings.watchesAsked += offeredWatches
+                    watchOffer = null
+                },
+                modifier = Modifier.align(Alignment.TopCenter).widthIn(max = ReadingWidth),
+            )
             if (pending != null) {
                 UndoBar(
                     stringResource(R.string.deleted), stringResource(R.string.undo), { app.deletes.undo() },

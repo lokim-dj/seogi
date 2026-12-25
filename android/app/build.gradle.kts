@@ -25,7 +25,7 @@ android {
         applicationId = "io.github.lokimdj.seogi"
         minSdk = 33
         targetSdk = 36
-        versionCode = 10
+        versionCode = 11
         versionName = "0.1.24"
         // Optional: a Web OAuth client ID lets the app show Google's account
         // picker (Credential Manager) before asking for Drive. Drive itself
@@ -109,6 +109,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.wearable)
+    implementation(libs.wear.remote.interactions)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
