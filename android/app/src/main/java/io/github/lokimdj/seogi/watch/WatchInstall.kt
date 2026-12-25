@@ -38,6 +38,10 @@ object WatchInstall {
         emptySet()
     }
 
+    /** Which of the watches [missing] Seogi to ask about now: each once, and only [atRest] on the home. */
+    fun toAsk(missing: Set<String>, asked: Set<String>, atRest: Boolean): Set<String> =
+        if (atRest) missing - asked else emptySet()
+
     /** Opens Seogi's Play page on [watches]; true when at least one took it. */
     suspend fun open(context: Context, watches: Set<String>): Boolean {
         val page = Intent(Intent.ACTION_VIEW)

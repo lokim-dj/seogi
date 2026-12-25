@@ -18,6 +18,14 @@
     <!-- Dictation: the floating key the user left on comes back after the phone starts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Opening Seogi's Play page on the watch goes through the phone's watch app (Galaxy Wearable, Wear OS), which Android hides unless named. -->
+    <queries>
+        <intent>
+            <action android:name="com.google.android.wearable.intent.action.REMOTE_INTENT" />
+        </intent>
+        <package android:name="com.google.android.wearable.app" />
+    </queries>
+
     <application
         android:name=".SeogiApp"
         android:allowBackup="false"
