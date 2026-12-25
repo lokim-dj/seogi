@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,7 +68,9 @@ fun WatchBar(offer: WatchOffer?, onInstall: () -> Unit, onDismiss: () -> Unit, m
 private fun WatchCard(offer: WatchOffer, onInstall: () -> Unit, onDismiss: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(18.dp)).background(pal.s2).padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
+            .clip(RoundedCornerShape(18.dp)).background(pal.s2)
+            // Touches on the card stay on it, not on what lies under.
+            .pointerInput(Unit) {}.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
     ) {
         WatchPicture(Modifier.padding(bottom = 10.dp))
         Column(Modifier.weight(1f).padding(start = 18.dp)) {

@@ -490,9 +490,11 @@ class MainActivity : ComponentActivity() {
         }.collectAsState(initial = emptyList())
 
         var watches by remember { mutableStateOf(emptySet<String>()) }
-        var watchOffer by remember { mutableStateOf<WatchOffer?>(null) }
+        var watchOffer by rememberSaveable { mutableStateOf<WatchOffer?>(null) }
         // The watches the open offer is for: [watches] changes under it when one goes out of reach.
-        var offeredWatches by remember { mutableStateOf(emptySet<String>()) }
+        var offeredWatches by rememberSaveable { mutableStateOf(emptySet<String>()) }
+        // The phone was turned while it opened: the request ended with the old screen, so it is asked again.
+        LaunchedEffect(Unit) { if (watchOffer == WatchOffer.OPENING) watchOffer = WatchOffer.ASK }
 
         fun refresh() {
             app.settings.askedPermissions.forgetGranted { granted(it) }
@@ -843,8 +845,10 @@ class MainActivity : ComponentActivity() {
                         null
                     } else {
                         {
-                            offeredWatches = watches
-                            watchOffer = WatchOffer.ASK
+                            if (watchOffer != WatchOffer.OPENING) {
+                                offeredWatches = watches
+                                watchOffer = WatchOffer.ASK
+                            }
                         }
                     },
                 )
@@ -894,7 +898,7 @@ class MainActivity : ComponentActivity() {
                     watchOffer = WatchOffer.OPENING
                     lifecycleScope.launch {
                         val opened = WatchInstall.open(this@MainActivity, offeredWatches)
-                        watchOffer = if (opened) WatchOffer.OPENED else WatchOffer.FAILED
+                        if (watchOffer == WatchOffer.OPENING) watchOffer = if (opened) WatchOffer.OPENED else WatchOffer.FAILED
                     }
                 },
                 onDismiss = {
