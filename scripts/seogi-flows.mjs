@@ -79,8 +79,7 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) =>
-          a.config.set_up === true && a.config.summary.kind === "claude_cli",
+        (a) => a.after.set_up === true && a.after.summary.kind === "claude_cli",
       ),
       "the settings were not saved as set up with the chosen summary model",
     );
@@ -176,7 +175,7 @@ await flow("record, mark, stop", "home", async (page, called) => {
     "the microphone was not asked for first",
   );
   expect(await called("seogi_start_recording"), "recording was not started");
-  await page.getByRole("button", { name: "중요 표시" }).click();
+  await page.getByRole("button", { name: /^중요 표시/ }).click();
   await page.waitForTimeout(300);
   expect(await called("seogi_mark"), "the mark was not sent");
   await page.getByRole("button", { name: "끝내기", exact: true }).click();
@@ -803,7 +802,7 @@ await flow(
       "names are still suggested from elsewhere",
     );
     await page
-      .getByText("이 컴퓨터에만 남고")
+      .getByText("밖으로 나가지 않아요")
       .first()
       .waitFor({ timeout: 2000 });
     const typed = page.getByRole("textbox", { name: "이름 입력" }).first();
@@ -825,8 +824,27 @@ await flow(
   "minutes",
   async (page, called) => {
     await page.getByText("회의록", { exact: true }).first().waitFor();
-    // Renaming opens the card that names one speaker at a time.
+    // Renaming lists the speakers, each named at once and put back; whose
+    // voice it is can still be found out by listening.
     await page.getByRole("button", { name: "말한 사람 이름 바꾸기" }).click();
+    const list = page.getByRole("region", { name: "말한 사람 이름 바꾸기" });
+    await list
+      .getByRole("group", { name: "말한 사람 3 이름 바꾸기" })
+      .getByRole("button", { name: "이서진", exact: true })
+      .click();
+    await list.getByRole("group", { name: "이서진 이름 바꾸기" }).waitFor();
+    expect(
+      await called(
+        "seogi_name_speaker",
+        (a) => a.name === "이서진" && a.scope === "all",
+      ),
+      "the speaker was not named from the list",
+    );
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await list
+      .getByRole("group", { name: "말한 사람 3 이름 바꾸기" })
+      .waitFor();
+    await list.getByRole("button", { name: "누구 목소리인지 고르기" }).click();
     await page
       .getByRole("region", { name: "말한 사람에게 이름 붙이기" })
       .getByText("이 말은 누가 했나요?")
@@ -883,7 +901,7 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) => a.config.summary.kind === "ollama",
+        (a) => a.after.summary.kind === "ollama",
       ),
       "the summary model was not changed",
     );
@@ -907,8 +925,8 @@ await flow(
       await called(
         "seogi_set_config",
         (a) =>
-          a.config.summary.kind === "claude_cli" &&
-          a.config.summary.model === "claude-opus-5-5",
+          a.after.summary.kind === "claude_cli" &&
+          a.after.summary.model === "claude-opus-5-5",
       ),
       "the chosen model was not saved",
     );
@@ -933,7 +951,7 @@ await flow(
     );
     expect(
       await called("seogi_set_config", (a) =>
-        a.config.mac_calendars.includes("work"),
+        a.after.mac_calendars.includes("work"),
       ),
       "the chosen calendar was not saved",
     );
@@ -959,7 +977,7 @@ await flow(
     expect(await called("seogi_check_calendar"), "the address was not checked");
     expect(
       await called("seogi_set_config", (a) =>
-        a.config.calendar_urls.includes(
+        a.after.calendar_urls.includes(
           "https://calendar.example/private-2/basic.ics",
         ),
       ),
@@ -990,7 +1008,10 @@ await flow(
     await page.getByRole("button", { name: "연결", exact: true }).click();
     await page.getByRole("alert").waitFor({ timeout: 5000 });
     const text = await page.getByRole("alert").textContent();
-    expect(text?.includes("비공개 주소(iCal 형식)"), "no reason was given");
+    expect(
+      text?.includes("구글 캘린더 설정의 '비공개 주소'"),
+      "no reason was given",
+    );
   },
 );
 
@@ -1045,7 +1066,7 @@ await flow(
       .waitFor({ timeout: 5000 });
     expect(
       await called("seogi_set_config", (a) =>
-        a.config.calendar_urls.includes(
+        a.after.calendar_urls.includes(
           "https://calendar.example/private-3/basic.ics",
         ),
       ),
@@ -1080,8 +1101,7 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) =>
-          a.config.set_up === true && a.config.summary.kind === "claude_cli",
+        (a) => a.after.set_up === true && a.after.summary.kind === "claude_cli",
       ),
       "the way of writing the minutes did not stay as it was",
     );
@@ -1130,14 +1150,13 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) =>
-          a.config.set_up === true && a.config.summary.kind === "claude_cli",
+        (a) => a.after.set_up === true && a.after.summary.kind === "claude_cli",
       ),
       "the chosen way of writing the minutes was not saved",
     );
     expect(
       !(await called("seogi_set_config", (a) =>
-        a.config.calendar_urls.includes(
+        a.after.calendar_urls.includes(
           "https://calendar.example/private-5/basic.ics",
         ),
       )),
@@ -1193,15 +1212,18 @@ await flow(
 );
 
 await flow(
-  "home: a new version is offered, and waits while minutes are written",
+  "home: a new version is downloaded, and waits while minutes are written",
   "home&update",
-  async (page) => {
+  async (page, called) => {
     await page.getByText("새 버전 0.1.1이 있어요").waitFor({ timeout: 5000 });
-    const key = page.getByRole("button", { name: "설치" });
-    expect(await key.isDisabled(), "it could be installed while busy");
+    await page.getByText("녹음·정리가 끝나면 설치해요").waitFor();
+    await page.getByRole("button", { name: "설치", exact: true }).click();
+    const key = page.getByRole("button", { name: "끝나면 설치하고 다시 켜요" });
+    await key.waitFor({ timeout: 5000 });
+    expect(await key.isDisabled(), "it could be pressed again while waiting");
     expect(
-      (await page.getByText("끝나면 설치할 수 있어요").count()) > 0,
-      "it does not say why it waits",
+      await called("seogi_begin_restart_for_update"),
+      "the app was not asked whether it may restart",
     );
   },
 );
@@ -1560,6 +1582,132 @@ await flow(
         (a) => a.old === null && a.term === "간접등",
       ),
       "the word taken out was not put back",
+    );
+  },
+);
+
+await flow(
+  "a dialog keeps the keyboard, and gives it back",
+  "minutes",
+  async (page) => {
+    const opener = page.locator("[data-card-open]");
+    await opener.press("Enter");
+    const card = page.getByRole("dialog", { name: "한 장 요약" });
+    await card.waitFor();
+    const inside = () =>
+      card.evaluate((box) => box.contains(document.activeElement));
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 12; i += 1) {
+        await page.keyboard.press(key);
+        expect(await inside(), `${key} left the dialog`);
+      }
+    }
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
+    expect(
+      await opener.evaluate((key) => key === document.activeElement),
+      "the keyboard did not go back to the key",
+    );
+  },
+);
+
+await flow("home: ↓ goes into what was found", "home", async (page) => {
+  await page.keyboard.press("Control+k");
+  const box = page.getByRole("searchbox", { name: "찾기" });
+  await box.fill("상담");
+  await page.locator(".a-hit").first().waitFor({ timeout: 3000 });
+  await box.press("ArrowDown");
+  expect(
+    await page
+      .locator("button.a-row")
+      .first()
+      .evaluate((row) => row === document.activeElement),
+    "↓ did not go to the first meeting found",
+  );
+  await page.keyboard.press("ArrowUp");
+  expect(
+    await box.evaluate((field) => field === document.activeElement),
+    "↑ did not go back to the box",
+  );
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "더 보기" }).first().waitFor();
+});
+
+await flow(
+  "minutes: Escape leaves who was there as it was",
+  "minutes",
+  async (page, called) => {
+    const line = page.getByRole("button", { name: /^참석/ }).first();
+    await line.click();
+    await page.keyboard.type("한별");
+    await page.keyboard.press("Escape");
+    await line.waitFor({ timeout: 2000 });
+    expect(
+      !(await called("seogi_set_meeting_info")),
+      "the name being typed was kept",
+    );
+    expect(
+      await line.evaluate((key) => key === document.activeElement),
+      "the keyboard did not go back to the line",
+    );
+  },
+);
+
+await flow(
+  "a recording that cannot be read is not offered again",
+  "minutes-failed",
+  async (page) => {
+    await page.getByText(/이 파일은 읽을 수 없습니다/).waitFor();
+    await page.getByRole("button", { name: "더 보기" }).first().click();
+    await page.getByRole("menuitem", { name: "폴더 열기" }).waitFor();
+    expect(
+      (await page.getByText("다시 받아쓰기", { exact: true }).count()) === 0,
+      "transcribing it again is still offered",
+    );
+    await page.keyboard.press("Escape");
+    await page.getByText("이번 회의 정보", { exact: true }).click();
+    await page.getByRole("region", { name: "이번 회의 정보" }).waitFor();
+    expect(
+      (await page
+        .getByRole("button", { name: "받아쓰기부터 다시" })
+        .count()) === 0,
+      "it is still offered with the meeting's details",
+    );
+  },
+);
+
+await flow(
+  "settings: removing a key asks first",
+  "settings&summary=key&key=anthropic",
+  async (page, called) => {
+    await page.getByRole("button", { name: "키 지우기" }).click();
+    await page.getByText("저장한 키를 지울까요?").waitFor();
+    expect(!(await called("seogi_remove_key")), "the key went at once");
+    await page.getByRole("button", { name: "그만두기" }).click();
+    await page.getByRole("button", { name: "키 지우기" }).click();
+    await page.getByRole("button", { name: "지우기", exact: true }).click();
+    await page.getByText("키가 저장되어 있습니다.").waitFor({
+      state: "detached",
+    });
+    expect(await called("seogi_remove_key"), "the key was not removed");
+  },
+);
+
+await flow(
+  "settings: another storage folder says where earlier meetings are",
+  "settings-keep",
+  async (page, called) => {
+    await page
+      .getByRole("button", { name: "바꾸기", exact: true })
+      .first()
+      .click();
+    await page.getByText("지난 회의는 전 폴더에 그대로 있어요").waitFor();
+    expect(
+      await called("seogi_set_config", (a) =>
+        a.after.library_dir.endsWith("새 회의 보관"),
+      ),
+      "the folder was not saved",
     );
   },
 );

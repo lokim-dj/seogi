@@ -1329,11 +1329,20 @@ mockIPC(
           return Promise.reject(
             "Ollama is not running at http://localhost:11434",
           );
+        // Nothing said backs this one.
+        if (question.includes("다시"))
+          return {
+            text: "다음 주 화요일 오전 10시에 다시 보기로 했습니다.",
+            found: true,
+            sources: [],
+            unsupported: true,
+          };
+        const source = done.minutes?.[0]?.sections[0]?.entries[0]?.sources[0];
         return {
-          text: "다음 주 화요일 오전 10시에 다시 보기로 했습니다.",
+          text: "신발장 도면을 다시 그려 금요일까지 보내기로 했습니다.",
           found: true,
-          sources: [],
-          unsupported: true,
+          sources: source ? [source] : [],
+          unsupported: false,
         };
       }
       case "seogi_try_summary":
@@ -1408,6 +1417,8 @@ mockIPC(
       case "seogi_add_to_vocabulary":
         return (args.terms as string[]).length;
       case "plugin:dialog|open":
+        if ((args.options as { directory?: boolean }).directory)
+          return "/Users/me/Documents/새 회의 보관";
         return [
           "/Users/me/Documents/견적서.pdf",
           "/Users/me/Documents/현장 사진.jpg",
@@ -1841,15 +1852,6 @@ mockIPC(
           "claude-haiku-5-5",
           "claude-fable-5-2",
         ];
-      case "seogi_ask": {
-        const source = done.minutes?.[0]?.sections[0]?.entries[0]?.sources[0];
-        return {
-          text: "신발장 도면을 다시 그려 금요일까지 보내기로 했습니다.",
-          found: true,
-          sources: source ? [source] : [],
-          unsupported: false,
-        };
-      }
       case "plugin:macos-permissions|check_microphone_permission":
         return micAllowed;
       case "plugin:macos-permissions|check_accessibility_permission":
