@@ -353,11 +353,30 @@ pub fn minutes_markdown(
     }
     out.push_str(&made.join(" · "));
     out.push('\n');
+    let out = only_text(&out);
     if transcript.timed() {
         out
     } else {
         without_times(&out)
     }
+}
+
+/// `markdown` with nothing in it that a viewer would get from elsewhere: a
+/// picture ("![…](…)") or an HTML tag in the words is written so that it
+/// reads as the text it is. The document itself uses no picture, and only the
+/// tags it folds with. The transcript is not touched.
+fn only_text(markdown: &str) -> String {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+    static LIVE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"</?(?:details|summary)>|!\[|<[/!?A-Za-z]").expect("a valid pattern")
+    });
+    LIVE.replace_all(markdown, |found: &Captures<'_>| match &found[0] {
+        "![" => "!\\[".to_string(),
+        own if own.ends_with('>') => own.to_string(),
+        tag => format!("\\{tag}"),
+    })
+    .into_owned()
 }
 
 /// `markdown` without the times it gives (`` `00:12:34` ``): those of words
@@ -1138,6 +1157,26 @@ mod tests {
             "- `00:01:10`\n  - 김서윤 실장: 중문은 도면을 다시 그려서 보내드리겠습니다."
         ));
         assert!(markdown.contains("- `00:15:00` (이 무렵에는 받아쓴 말이 없습니다)"));
+    }
+
+    /// Text brought in may hold the address of a picture: a Markdown viewer
+    /// would get it from there as soon as the minutes are opened.
+    #[test]
+    fn a_picture_in_the_words_is_only_text() {
+        let (mut minutes, mut transcript) = sample();
+        let said =
+            "![도면](https://example.com/a.png) <img src=\"https://example.com/b.png\"> 3 < 5";
+        minutes.sections[0].entries[0].text = said.into();
+        minutes.summary = "![[https://example.com/c.png]]".into();
+        transcript.segments[0].text = said.into();
+        let markdown = minutes_markdown(&minutes, &transcript, &Header::default(), &[70_000]);
+        assert!(!markdown.contains("!["), "{markdown}");
+        assert!(!markdown.contains(" <img"), "{markdown}");
+        // Still there to read, and the document's own folding still folds.
+        assert!(markdown.contains("!\\[도면](https://example.com/a.png) \\<img src="));
+        assert!(markdown.contains("3 < 5"));
+        assert!(markdown.contains("<details>\n<summary>자세히</summary>"));
+        assert!(markdown.contains("</details>"));
     }
 
     #[test]
