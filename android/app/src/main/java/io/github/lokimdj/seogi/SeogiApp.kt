@@ -24,6 +24,7 @@ import io.github.lokimdj.seogi.upload.DriveApi
 import io.github.lokimdj.seogi.upload.GoogleAuth
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.UploadQueue
+import io.github.lokimdj.seogi.upload.findAgain
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -262,6 +263,20 @@ class SeogiApp : Application() {
         }
         store.replaceAll(Reconcile.merge(store.all.value, files, ZoneId.systemDefault()))
         UploadQueue.enqueue(this, UploadQueue.Mode.APPEND)
+    }
+
+    /** Whether the file of a recording marked "폰에 없음" is there again. Touches nothing else. */
+    fun lookForMissing() {
+        scope.launch {
+            val found = store.findAgain(pendingDeletes.value) { r ->
+                try {
+                    r.mediaUri?.let { contentResolver.openFileDescriptor(Uri.parse(it), "r") }?.use { true } ?: false
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (found) UploadQueue.enqueue(this@SeogiApp, UploadQueue.Mode.NOW)
+        }
     }
 
     /** Finishes recordings a crash left behind. Safe to call any time. */

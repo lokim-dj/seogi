@@ -78,7 +78,8 @@ secret is in the app.
 - Uploads run in one WorkManager queue with Drive's resumable upload, 8 MB at a
   time; an interrupted upload continues from the last piece. One that did not
   reach Google waits longer each time, but goes at once when Seogi is opened
-  or the network changes while it is open. A small JSON with
+  or the network changes while it is open. One whose file could not be opened
+  ("폰에 없음") is looked for again when Seogi is opened. A small JSON with
   the start time, length, important marks, calendar title, phone and SHA-256
   goes next to each recording.
 

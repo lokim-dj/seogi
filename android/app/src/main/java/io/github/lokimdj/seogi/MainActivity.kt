@@ -503,6 +503,7 @@ class MainActivity : ComponentActivity() {
         fun refresh() {
             app.settings.askedPermissions.forgetGranted { granted(it) }
             app.recoverLeftovers()
+            app.lookForMissing()
             app.refreshMeetings()
             perms = perms()
             dict = dictationSetup()
