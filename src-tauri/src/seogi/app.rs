@@ -262,6 +262,9 @@ struct Trouble {
     /// A model on this computer went through the meeting before a Codex too
     /// old was waited for, and would each time ([`wait_for_codex`]).
     ran_here: bool,
+    /// Only signed-in plans were asked: asking again puts no model here
+    /// through the meeting and costs nothing per call.
+    only_plans: bool,
 }
 
 impl Trouble {
@@ -272,7 +275,17 @@ impl Trouble {
             retry,
             resets_at_ms: None,
             ran_here: false,
+            only_plans: false,
         }
+    }
+
+    /// Whether another account, signed in from here on, could write what
+    /// this one could not after `attempts` tries. A sign-in that does not
+    /// work uses up a try each time, so half are kept for later.
+    fn another_account_may_do(&self, attempts: u32) -> bool {
+        self.only_plans
+            && (self.resets_at_ms.is_some()
+                || (self.code == "summary_login" && attempts < MAX_MINUTES_ATTEMPTS / 2))
     }
 }
 
@@ -1088,6 +1101,7 @@ mod tests {
             retry: true,
             resets_at_ms: None,
             ran_here: false,
+            only_plans: false,
         }
     }
 

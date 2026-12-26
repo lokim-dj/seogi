@@ -1259,13 +1259,7 @@ impl Library {
                 &folder.join(TRANSCRIPT_NAME),
                 transcript.to_text_with_gaps(&meeting.gaps).as_bytes(),
             )?;
-            if let Some(minutes) = meeting.minutes.first() {
-                let markdown = render::minutes_markdown(
-                    minutes,
-                    &transcript.as_read(),
-                    &meeting.header(),
-                    &meeting.marks_ms,
-                );
+            if let Some(markdown) = meeting.minutes_document(render::minutes_markdown) {
                 write_atomically(&folder.join(MINUTES_NAME), markdown.as_bytes())?;
             }
         }
@@ -1274,6 +1268,21 @@ impl Library {
 }
 
 impl Meeting {
+    /// The minutes as a document that `render` writes: Markdown, or plain
+    /// text. `None` when there are none.
+    pub fn minutes_document(
+        &self,
+        render: fn(&Minutes, &Transcript, &Header, &[u64]) -> String,
+    ) -> Option<String> {
+        let (minutes, transcript) = (self.minutes.first()?, self.transcript.as_ref()?);
+        Some(render(
+            minutes,
+            &transcript.as_read(),
+            &self.header(),
+            &self.marks_ms,
+        ))
+    }
+
     /// What the minutes document says about the recording itself.
     pub fn header(&self) -> Header {
         Header {

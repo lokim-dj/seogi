@@ -287,6 +287,7 @@ impl Secretary {
                     if trouble.code == CODEX_OLD {
                         lock(&self.codex_waits).insert(meeting.id.clone(), to_try);
                     }
+                    let another_account = trouble.another_account_may_do(meeting.minutes_attempts);
                     let mut after = None;
                     self.save_queue_fields(&mut meeting, &folder, |meeting| {
                         after = Some(minutes_failed(
@@ -296,6 +297,9 @@ impl Secretary {
                             &mut lock(&self.limit_told),
                         ));
                     })?;
+                    if another_account {
+                        lock(&self.sign_ins).minutes_failed();
+                    }
                     let Some(after) = after else {
                         return Ok(());
                     };
@@ -446,8 +450,9 @@ impl Secretary {
         };
         let minutes = folder.join(store::MINUTES_NAME);
         let copy = |ending: &str| beside.join(format!("{name} 회의록.{ending}"));
-        let text = std::fs::read_to_string(&minutes)
-            .and_then(|text| std::fs::write(copy("txt"), crate::seogi::render::as_said(&text)));
+        let text = meeting
+            .minutes_document(crate::seogi::render::minutes_text)
+            .map_or(Ok(()), |text| std::fs::write(copy("txt"), text));
         for left in [std::fs::copy(&minutes, copy("md")).map(drop), text] {
             if let Err(e) = left {
                 warn!(
@@ -687,8 +692,9 @@ impl Secretary {
         Ok(())
     }
 
-    /// The screen looked at the tools' sign-ins: one that is new may be the
-    /// way minutes waiting to be written needed.
+    /// The screen looked at the tools' sign-ins: one that is new, or may be
+    /// another account since minutes failed, may be the way minutes waiting
+    /// to be written needed.
     pub fn sign_ins_seen(&self, now: &SignIns) {
         if lock(&self.sign_ins).signed_in(now) {
             self.minutes_may_go();
@@ -1030,6 +1036,9 @@ fn with_first_that_writes(
     // ([`only_codex_can_change`]): only its version is looked at.
     trouble.ran_here = !matches!(chosen, Provider::CodexCli { .. })
         && tried.last().is_some_and(Provider::is_local);
+    trouble.only_plans = !tried
+        .iter()
+        .any(|way| way.is_local() || way.costs_per_call());
     Err(trouble)
 }
 
@@ -1175,6 +1184,50 @@ mod tests {
         assert_eq!(wait(&both, &claude), 30 * 60_000);
         assert_eq!(wait(&both[..1], &claude), LOOK_FOR_A_WAY_MS);
         assert_eq!(wait(&both, &codex), LOOK_FOR_A_WAY_MS);
+    }
+
+    /// Minutes that met a plan's limit, or a sign-in that did not work, have
+    /// the next look at the sign-ins try them again: not when a model here
+    /// or a paid key would go through the meeting each time, nor for a Codex
+    /// too old, nor with the last tries of a sign-in.
+    #[test]
+    fn another_account_is_looked_for_only_where_asking_again_is_free() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let key = Provider::Anthropic {
+            model: "claude-opus-5-5".into(),
+            key: "anthropic".into(),
+        };
+        let looks = |to_try: &[Provider], error: &str, attempts: u32| {
+            with_first_that_writes(to_try, &to_try[0], "m", |provider| {
+                Err(if provider.is_local() {
+                    anyhow!("Ollama ran out of memory")
+                } else {
+                    anyhow!("{error}")
+                })
+            })
+            .err()
+            .expect("nothing wrote them")
+            .another_account_may_do(attempts)
+        };
+        let limit = "You've hit your usage limit";
+        let login = "Claude Code: Not logged in · Please run /login";
+        let claude_only = std::slice::from_ref(&claude);
+        assert!(looks(claude_only, limit, 11));
+        assert!(looks(claude_only, login, 1));
+        assert!(!looks(claude_only, login, 6));
+        assert!(!looks(claude_only, "Ollama ran out of memory", 1));
+        let with_here = [claude.clone(), Provider::default_ollama()];
+        assert!(!looks(&with_here, limit, 1));
+        let codex_here = [codex.clone(), Provider::default_ollama()];
+        assert!(!looks(&codex_here, limit, 1));
+        assert!(!looks(&[key, claude], login, 1));
+        let old = format!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
+        assert!(!looks(&[codex], &old, 1));
     }
 
     /// The ways a Codex too old passes over are not ways that were tried: a
