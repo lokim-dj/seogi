@@ -45,6 +45,25 @@ class OutboxTest {
         assertEquals(listOf(1000L, 2000L, 3000L), box.waiting().map { it.first })
     }
 
+    /** One that never gets through takes turns with the others instead of blocking them. */
+    @Test fun oneTriedGoesBehindTheOthers() {
+        val box = outbox()
+        listOf(1000L, 2000L, 3000L).forEach {
+            box.recording(it).writeBytes(ByteArray(1))
+            box.recording(it).setLastModified(it)
+            box.finish(it)
+        }
+        assertEquals(1000L, box.next()?.first)
+        box.tried(1000, now = 10_000)
+        assertEquals(2000L, box.next()?.first)
+        box.sent(2000)
+        box.tried(3000, now = 20_000)
+        assertEquals("its turn again", 1000L, box.next()?.first)
+        assertEquals("nothing is dropped for failing", 2, box.waiting().size)
+    }
+
+    @Test fun nothingWaitingIsNothingNext() = assertNull(outbox().next())
+
     @Test fun linkPathsMatchThePhone() {
         assertEquals("/seogi/recording/1000/42", Link.recording(1000, 42))
         assertEquals(1000L, Link.savedAt("/seogi/saved/1000"))

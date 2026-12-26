@@ -102,9 +102,15 @@ background (a phone in a pocket) start its microphone because a watch asked.
   calendar title of that time, upload. It then answers, and only then does the
   watch delete its copy, and the phone notes it as received, so one the user
   deleted does not come back if the watch sends it again. One recording goes
-  per WorkManager run (a run must end within ten minutes). A phone out of
-  reach means trying again, each wait a minute longer than the last, and at
-  once when the phone comes back or the watch's screen opens.
+  per WorkManager run, given up only when nothing moved for two minutes. A run
+  that starts (or is still going) while the watch app is on the screen becomes
+  a foreground service of the kind `connectedDevice`, since a long meeting
+  takes longer over Bluetooth than the ten minutes a job gets; one started in
+  the background is an ordinary job. A recording that did not get through goes
+  behind the others. A phone out of reach means trying again, each wait a
+  minute longer than the last, and at once when the phone comes back or the
+  watch's screen opens. The Play listing has to declare the foreground service
+  kind.
 - The phone offers the watch app (`WatchInstall.kt`, issue #278): when it is
   opened at rest on the home and a connected watch does not declare
   `seogi_watch`, it asks once for that watch, and a tap opens Seogi's Play page

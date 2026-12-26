@@ -36,6 +36,18 @@ class Outbox(val dir: File) {
             .mapNotNull { f -> f.name.removeSuffix(".aac").toLongOrNull()?.let { it to f } }
             .sortedBy { it.first }
 
+    /**
+     * The one to send now: the oldest, but one tried before goes behind the
+     * others ([tried]), so a recording that never gets through does not hold
+     * them up for ever.
+     */
+    fun next(): Pair<Long, File>? = waiting().minWithOrNull(compareBy({ it.second.lastModified() }, { it.first }))
+
+    /** Sending it begins: to the back of the line, noted in the file's time so a restart keeps it. */
+    fun tried(startedAt: Long, now: Long) {
+        ready(startedAt).setLastModified(now)
+    }
+
     /** The phone saved it: the watch's copy goes. */
     fun sent(startedAt: Long) {
         ready(startedAt).delete()

@@ -53,6 +53,7 @@ class WatchReceiver : WearableListenerService() {
     }
 
     companion object {
-        private const val WAKE_MS = 30 * 60 * 1000L
+        /** Let go when the channel ends; this only bounds it. A whole day's meeting may take over an hour. */
+        private const val WAKE_MS = 2 * 60 * 60 * 1000L
     }
 }

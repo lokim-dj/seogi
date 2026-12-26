@@ -19,6 +19,7 @@
     <string name="minutes">%1$d분</string>
     <string name="account_none">폰에서\n로그인해 주세요</string>
     <string name="account_unknown_address">연결된 구글 계정</string>
+    <string name="sending">폰으로 보내는 중</string>
     <!-- recordings the phone does not have yet; the second is read aloud -->
     <string name="waiting">폰 기다림 %1$d</string>
     <string name="waiting_for_phone">폰으로 보낼 녹음 %1$d개</string>
