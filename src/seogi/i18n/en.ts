@@ -691,6 +691,7 @@ const en: Strings = {
     lostChanged: "{{n}} changed task(s)",
     lostAdded: "{{n}} added task(s)",
     lostRemoved: "{{n}} removed task(s)",
+    lostDone: "{{n}} ticked task(s)",
     lostLines: "{{n}} fixed transcript line(s)",
     lostWill: "{{what}} will go back to how they first were.",
     keepsLines:

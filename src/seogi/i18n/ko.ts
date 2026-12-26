@@ -676,6 +676,7 @@ const ko = {
     lostChanged: "고친 할 일 {{n}}개",
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
+    lostDone: "체크한 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",
     lostWill: "{{what}}{{what, 이가}} 처음 모습으로 돌아가요.",
     keepsLines: "고친 받아쓴 글은 그대로 두고, 그 글로 다시 써요.",

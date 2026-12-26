@@ -181,7 +181,9 @@ export function WasWords({ text }: { text: string }) {
 /** What the user changed that writing again would put back: tasks whose
  *  words were changed, added or taken out, and (when the recording is
  *  transcribed again) fixed transcript lines, a run of fixed lines by one
- *  speaker counted once. */
+ *  speaker counted once, and the ticks: transcribing again starts from no
+ *  minutes, while minutes only written again keep the ticks of the tasks
+ *  that read the same. */
 export function lostBy(meeting: Meeting, redo: Redo) {
   const sections = meeting.minutes?.[0]?.sections ?? [];
   const entries = sections.flatMap((section) => section.entries);
@@ -199,6 +201,7 @@ export function lostBy(meeting: Meeting, redo: Redo) {
     changed: entries.filter((entry) => entry.original && !entry.added).length,
     added: entries.filter((entry) => entry.added).length,
     removed: sections.reduce((n, s) => n + (s.removed ?? []).length, 0),
+    done: redo === "speech" ? entries.filter((entry) => entry.done).length : 0,
     lines:
       redo === "speech"
         ? segments.filter(
@@ -275,6 +278,7 @@ function ConfirmRedo({
     lost.changed ? t("edit.lostChanged", { n: lost.changed }) : "",
     lost.added ? t("edit.lostAdded", { n: lost.added }) : "",
     lost.removed ? t("edit.lostRemoved", { n: lost.removed }) : "",
+    lost.done ? t("edit.lostDone", { n: lost.done }) : "",
     lost.lines ? t("edit.lostLines", { n: lost.lines }) : "",
   ]
     .filter(Boolean)
