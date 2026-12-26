@@ -3,7 +3,7 @@
 // typed. Nothing is suggested from other meetings or made up: every name
 // is one the user typed for this meeting, and stays on this computer.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Meeting } from "@/bindings";
 import { NS } from "../i18n";
@@ -56,7 +56,7 @@ function NameKey({
       {onPress ? (
         <button
           type="button"
-          className="p-0 border-0 bg-transparent"
+          className="hit p-0 border-0 bg-transparent"
           onClick={onPress}
         >
           {name}
@@ -68,7 +68,7 @@ function NameKey({
         <button
           type="button"
           aria-label={t("people.remove", { name })}
-          className="grid place-items-center w-4 h-4 p-0 border-0 rounded-full bg-transparent t3"
+          className="hit grid place-items-center w-4 h-4 p-0 border-0 rounded-full bg-transparent t3"
           onClick={onRemove}
         >
           <CloseIcon className="w-2.5 h-2.5" />
@@ -81,7 +81,13 @@ function NameKey({
 }
 
 /** A name not on any list, typed once. */
-function NewName({ onAdd }: { onAdd: (name: string) => void }) {
+function NewName({
+  onAdd,
+  autoFocus = false,
+}: {
+  onAdd: (name: string) => void;
+  autoFocus?: boolean;
+}) {
   const { t } = useTranslation(NS);
   const [name, setName] = useState("");
   const add = () => {
@@ -94,6 +100,7 @@ function NewName({ onAdd }: { onAdd: (name: string) => void }) {
     <span className="inline-flex items-center gap-1.5">
       <input
         type="text"
+        autoFocus={autoFocus}
         value={name}
         onChange={(event) => setName(event.target.value)}
         onKeyDown={(event) => {
@@ -114,7 +121,8 @@ function NewName({ onAdd }: { onAdd: (name: string) => void }) {
 
 /**
  * "참석 …" under a meeting's title. Pressed, it opens to add names one at a
- * time (typed, Enter adds) and to take them out (×).
+ * time (typed, Enter adds) and to take them out (×). Escape closes it, and
+ * a name typed but not added is let go.
  */
 export function PeopleLine({
   meeting,
@@ -135,6 +143,12 @@ export function PeopleLine({
 }) {
   const { t } = useTranslation(NS);
   const [open, setOpen] = useState(startOpen);
+  // Closed, the line it opened from takes the keyboard back.
+  const closed = useRef(false);
+  const close = () => {
+    closed.current = true;
+    setOpen(false);
+  };
   // Names saved twice before are shown once; saving tidies them for good.
   const people = unique(meeting.people ?? []);
 
@@ -146,8 +160,13 @@ export function PeopleLine({
   if (!open) {
     return (
       <button
+        ref={(line) => {
+          if (!line || !closed.current) return;
+          closed.current = false;
+          line.focus();
+        }}
         type="button"
-        className={`flex items-baseline gap-3 p-0 border-0 bg-transparent text-left text-[13.5px] ${className}`}
+        className={`hit flex items-baseline gap-3 p-0 border-0 bg-transparent text-left text-[13.5px] ${className}`}
         onClick={() => setOpen(true)}
       >
         <span className="t3">{t("people.label")}</span>
@@ -163,7 +182,15 @@ export function PeopleLine({
     );
   }
   return (
-    <div className={`grid gap-2 text-[13.5px] ${className}`}>
+    <div
+      className={`grid gap-2 text-[13.5px] ${className}`}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || startOpen) return;
+        if (event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        close();
+      }}
+    >
       <div className="flex flex-wrap items-center gap-1.5">
         {labelled ? (
           <span className="t3 mr-1.5">{t("people.label")}</span>
@@ -175,14 +202,17 @@ export function PeopleLine({
             onRemove={() => void save(people.filter((other) => other !== name))}
           />
         ))}
-        <NewName onAdd={(name) => void save([...people, name])} />
+        <NewName
+          autoFocus={!startOpen}
+          onAdd={(name) => void save([...people, name])}
+        />
       </div>
       <p className="m-0 text-[13px] t3">{t("people.typeHint")}</p>
       {startOpen ? null : (
         <button
           type="button"
           className="lnk justify-self-start"
-          onClick={() => setOpen(false)}
+          onClick={close}
         >
           {t("people.done")}
         </button>

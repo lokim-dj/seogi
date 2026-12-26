@@ -89,7 +89,7 @@ export default function Feedback({
             ) : null}
           </div>
           <details>
-            <summary className="text-[13px] t3 cursor-pointer">
+            <summary className="hit text-[13px] t3 cursor-pointer">
               {t("feedback.talkMore")}
             </summary>
             <ul className="m-0 mt-1.5 p-0 list-none grid gap-1 text-[13px] t2">

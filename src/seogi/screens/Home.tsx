@@ -528,8 +528,28 @@ function MeetingList({
       : fullDay(at, i18n.language);
   };
 
+  // While finding, ↓ goes from the box into what was found and on down, and
+  // ↑ back up to the box. Not held back while a Korean syllable is still
+  // being put together: the last one always is, and moving on keeps it.
+  const box = useRef<HTMLElement | null>(null);
+  const onArrow = (event: React.KeyboardEvent) => {
+    const way = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!finding || !way || !box.current) return;
+    const stops = [
+      field.current,
+      ...box.current.querySelectorAll<HTMLElement>(
+        "button.a-row, button.a-hit",
+      ),
+    ];
+    const at = stops.findIndex((stop) => stop === document.activeElement);
+    const next = at < 0 ? null : stops[at + way];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
+
   return (
-    <section aria-label={t("home.box")}>
+    <section ref={box} aria-label={t("home.box")} onKeyDown={onArrow}>
       {finding ? (
         <div className="px-3 pb-2">
           <div className="flex items-center gap-2">
@@ -666,7 +686,7 @@ function Mutable({
       {children}
       <button
         type="button"
-        className="absolute -left-5 top-1/2 -translate-y-1/2 grid place-items-center w-4 h-4 p-0 border-0 bg-transparent t3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="hit absolute -left-5 top-1/2 -translate-y-1/2 grid place-items-center w-4 h-4 p-0 border-0 bg-transparent t3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         aria-label={t("banner.mute")}
         title={t("banner.mute")}
         onClick={onMute}
