@@ -44,7 +44,7 @@ import {
   shortModel,
 } from "../lib/format";
 import { gigabytes, minutesToDownload, speechAbout } from "../lib/speech";
-import { SPEAKER_MODEL } from "../lib/missing";
+import { SPEAKER_MODEL, withNewKey } from "../lib/missing";
 import { keyChoices, MEETING_KEYS, sameKeys } from "../lib/keys";
 import SpeechDownload from "../components/SpeechDownload";
 import {
@@ -319,6 +319,12 @@ export default function Settings() {
     setKey("");
     setHasKey(true);
     setKeySaves((n) => n + 1);
+    const check = result.data;
+    useSeogi.setState((s) =>
+      s.config && s.readiness
+        ? { readiness: withNewKey(s.config, s.readiness, check) }
+        : {},
+    );
     void refreshSetup();
   };
 

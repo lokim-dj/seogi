@@ -5,6 +5,7 @@
 
 import type {
   Config,
+  KeyCheck,
   Meeting,
   MeetingSummary,
   Provider,
@@ -61,6 +62,23 @@ export function readForChosen(
   readiness: Pick<Readiness, "summary_way">,
 ): boolean {
   return sameWay(config.summary, readiness.summary_way);
+}
+
+/** `readiness` once a new key was saved for the way chosen and `check` is
+ *  what its company said: the way is the same, so what was read before would
+ *  go on being said of the new key until it is read again. */
+export function withNewKey<T extends Pick<Readiness, "summary_way">>(
+  config: Pick<Config, "summary">,
+  readiness: T,
+  check: KeyCheck,
+): T {
+  if (!readForChosen(config, readiness)) return readiness;
+  return {
+    ...readiness,
+    summary_key_check: check,
+    summary_ready: check === "works",
+    summary_fallback: null,
+  };
 }
 
 /** Whether transcribing a meeting again would give back what it takes away
