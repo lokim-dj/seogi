@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::seogi::key_check::{key_of, Checks, KeyCheck};
+use crate::seogi::sign_in::{SignIns, Tool};
 
 impl Slot {
     /// Whether the queue may take this meeting up now: waiting its turn,
@@ -683,6 +684,19 @@ impl Secretary {
             );
         }
         Ok(())
+    }
+
+    /// The screen looked at the tools' sign-ins: one that is new may be the
+    /// way minutes waiting to be written needed.
+    pub fn sign_ins_seen(&self, now: &SignIns) {
+        if lock(&self.sign_ins).signed_in(now) {
+            self.minutes_may_go();
+        }
+    }
+
+    /// The sign-in of `tool` was opened from the screen.
+    pub fn sign_in_opened(&self, tool: Tool) {
+        lock(&self.sign_ins).opened(tool);
     }
 
     /// Minutes waiting for another try are tried now: a way to write them

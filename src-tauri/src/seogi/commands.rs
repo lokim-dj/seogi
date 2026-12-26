@@ -1340,10 +1340,7 @@ pub async fn seogi_sign_ins(secretary: State<'_, Arc<Secretary>>) -> Result<Sign
     let secretary = secretary.inner().clone();
     off_screen(move || {
         let now = sign_in::statuses();
-        // A sign-in may be the way minutes waiting to be written needed.
-        if now.claude == SignIn::SignedIn || now.codex == SignIn::SignedIn {
-            secretary.minutes_may_go();
-        }
+        secretary.sign_ins_seen(&now);
         Ok(now)
     })
     .await
@@ -1354,8 +1351,18 @@ pub async fn seogi_sign_ins(secretary: State<'_, Arc<Secretary>>) -> Result<Sign
 /// `not_installed` means the tool is not on this computer.
 #[tauri::command]
 #[specta::specta]
-pub async fn seogi_sign_in(tool: Tool, farewell: String) -> Result<(), String> {
-    off_screen(move || sign_in::open_sign_in(tool, &farewell).map_err(text)).await
+pub async fn seogi_sign_in(
+    secretary: State<'_, Arc<Secretary>>,
+    tool: Tool,
+    farewell: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        sign_in::open_sign_in(tool, &farewell).map_err(text)?;
+        secretary.sign_in_opened(tool);
+        Ok(())
+    })
+    .await
 }
 
 /// Where bringing in the phone's recordings from Google Drive stands.

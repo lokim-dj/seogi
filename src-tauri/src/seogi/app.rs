@@ -315,6 +315,8 @@ pub struct Secretary {
     /// The meetings waiting for Codex to be updated, each with the ways
     /// that failed when they were last tried.
     codex_waits: Mutex<HashMap<String, Vec<Provider>>>,
+    /// What the screen last saw of the tools' sign-ins.
+    sign_ins: Mutex<super::sign_in::Seen>,
     /// The meeting shortcuts the system holds now; also held for the whole
     /// of a shortcut change.
     shortcuts: Mutex<recording::HeldShortcuts>,
@@ -582,6 +584,7 @@ impl Secretary {
             banner: Mutex::new(None),
             limit_told: Mutex::new(0),
             codex_waits: Mutex::default(),
+            sign_ins: Mutex::default(),
             shortcuts: Mutex::new(Default::default()),
             quiet,
         });
