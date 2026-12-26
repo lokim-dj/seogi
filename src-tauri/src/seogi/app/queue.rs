@@ -979,7 +979,12 @@ fn with_first_that_writes(
             None => break e,
         }
     };
-    Err(nothing_wrote(last, limited, codex_old, &tried))
+    let mut trouble = nothing_wrote(last, limited, codex_old, &tried);
+    // With Codex chosen the same ways are not tried again
+    // ([`only_codex_can_change`]): only its version is looked at.
+    trouble.ran_here = !matches!(chosen, Provider::CodexCli { .. })
+        && tried.last().is_some_and(Provider::is_local);
+    Err(trouble)
 }
 
 /// Why no way in `tried` wrote the minutes, from what the `last` one said:
@@ -1090,6 +1095,40 @@ mod tests {
             (trouble.code, trouble.resets_at_ms),
             ("summary_limit", Some(7))
         );
+    }
+
+    /// Claude is the way chosen and signed out, the Codex standing in is too
+    /// old, and the model here goes through the whole meeting and fails: that
+    /// is not done again every few minutes. With Codex chosen the same ways
+    /// are not tried again at all, and only Codex's version is looked at.
+    #[test]
+    fn a_model_here_that_fails_is_not_run_again_every_few_minutes() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let here = Provider::default_ollama();
+        let wait = |to_try: &[Provider], chosen: &Provider| {
+            let trouble = with_first_that_writes(to_try, chosen, "m", |provider| {
+                Err(if provider.is_local() {
+                    anyhow!("Ollama ran out of memory")
+                } else {
+                    anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION)
+                })
+            })
+            .err()
+            .expect("nothing wrote them");
+            assert_eq!(trouble.code, CODEX_OLD);
+            let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+            minutes_failed(&mut meeting, trouble, 0, &mut 0);
+            meeting.retry_at_ms
+        };
+        let both = [codex.clone(), here];
+        assert_eq!(wait(&both, &claude), 30 * 60_000);
+        assert_eq!(wait(&both[..1], &claude), LOOK_FOR_A_WAY_MS);
+        assert_eq!(wait(&both, &codex), LOOK_FOR_A_WAY_MS);
     }
 
     /// The ways a Codex too old passes over are not ways that were tried: a
