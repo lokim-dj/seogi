@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -77,6 +78,23 @@ pub fn key_of(provider: &Provider) -> Option<&str> {
     }
 }
 
+/// How often each key was saved or removed since the app started, by its
+/// checks' file and its name: tells an answer given to the key there is now
+/// from one given to the key before it, with nothing kept about either.
+type Changes = BTreeMap<(PathBuf, String), u64>;
+
+/// Held from reading the file to writing it: the queue and the settings
+/// both change it.
+static CHANGES: Mutex<Changes> = Mutex::new(BTreeMap::new());
+
+fn changes() -> MutexGuard<'static, Changes> {
+    CHANGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The key saved under a name at one moment (`Checks::key_now`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyNow(u64);
+
 /// The checks kept in `dir`.
 pub struct Checks {
     path: PathBuf,
@@ -89,6 +107,8 @@ impl Checks {
         }
     }
 
+    // `load` and `store` are called with `CHANGES` held.
+
     fn load(&self) -> BTreeMap<String, KeyCheck> {
         std::fs::read_to_string(&self.path)
             .ok()
@@ -99,37 +119,75 @@ impl Checks {
     fn store(&self, all: &BTreeMap<String, KeyCheck>) {
         let written = serde_json::to_string_pretty(all)
             .map_err(anyhow::Error::from)
-            .and_then(|text| std::fs::write(&self.path, text).map_err(anyhow::Error::from));
+            .and_then(|text| super::store::write_atomically(&self.path, text.as_bytes()));
         if let Err(e) = written {
             log::warn!("the key checks could not be saved: {e:#}");
         }
     }
 
+    fn place(&self, name: &str) -> (PathBuf, String) {
+        (self.path.clone(), name.to_string())
+    }
+
+    fn now(&self, changes: &Changes, name: &str) -> KeyNow {
+        KeyNow(changes.get(&self.place(name)).copied().unwrap_or(0))
+    }
+
     /// What the key called `name` was last checked as; `None` when it never
     /// was.
     pub fn get(&self, name: &str) -> Option<KeyCheck> {
+        let _held = changes();
         self.load().get(name).copied()
     }
 
-    /// Keeps what checking the key called `name` said.
-    pub fn record(&self, name: &str, check: KeyCheck) {
+    /// The key saved as `name` now: taken before asking something of it,
+    /// and given back with what the answer said.
+    pub fn key_now(&self, name: &str) -> KeyNow {
+        self.now(&changes(), name)
+    }
+
+    /// A key was saved as `name`, in place of any before it, and checking it
+    /// said `check`.
+    pub fn saved(&self, name: &str, check: KeyCheck) {
+        let mut changes = changes();
+        *changes.entry(self.place(name)).or_default() += 1;
         let mut all = self.load();
         all.insert(name.to_string(), check);
         self.store(&all);
     }
 
-    /// `provider` really wrote minutes: its key works, whatever its last
-    /// check said (no balance then, topped up since). Written only when that
-    /// changes something.
-    pub fn wrote_with(&self, provider: &Provider) {
-        let Some(key) = key_of(provider) else { return };
-        if self.get(key).is_some_and(|check| !check.ready()) {
-            self.record(key, KeyCheck::Works);
+    /// Keeps what asking with the key called `name` said, unless that key,
+    /// `asked`, was replaced or removed meanwhile.
+    pub fn record(&self, name: &str, asked: KeyNow, check: KeyCheck) {
+        let changes = changes();
+        if self.now(&changes, name) != asked {
+            return;
+        }
+        let mut all = self.load();
+        all.insert(name.to_string(), check);
+        self.store(&all);
+    }
+
+    /// The key called `name`, `asked` when they were begun, really wrote
+    /// minutes: it works, whatever its last check said (no balance then,
+    /// topped up since). Written only when that changes something, and not
+    /// for a key replaced meanwhile.
+    pub fn wrote_with(&self, name: &str, asked: KeyNow) {
+        let changes = changes();
+        if self.now(&changes, name) != asked {
+            return;
+        }
+        let mut all = self.load();
+        if all.get(name).is_some_and(|check| !check.ready()) {
+            all.insert(name.to_string(), KeyCheck::Works);
+            self.store(&all);
         }
     }
 
     /// Forgets the check of a key that was removed.
     pub fn forget(&self, name: &str) {
+        let mut changes = changes();
+        *changes.entry(self.place(name)).or_default() += 1;
         let mut all = self.load();
         if all.remove(name).is_some() {
             self.store(&all);
@@ -191,8 +249,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let checks = Checks::new(dir.path());
         assert_eq!(checks.get("openai"), None);
-        checks.record("openai", KeyCheck::NoCredit);
-        checks.record("gemini", KeyCheck::Works);
+        checks.saved("openai", KeyCheck::NoCredit);
+        checks.saved("gemini", KeyCheck::Works);
         assert_eq!(
             Checks::new(dir.path()).get("openai"),
             Some(KeyCheck::NoCredit)
@@ -206,23 +264,56 @@ mod tests {
     fn minutes_written_with_a_key_say_it_works_again() {
         let dir = tempfile::tempdir().unwrap();
         let checks = Checks::new(dir.path());
-        let claude = Provider::Anthropic {
-            model: "m".into(),
-            key: "anthropic".into(),
-        };
-        checks.record("anthropic", KeyCheck::NoCredit);
-        checks.record("openai", KeyCheck::NoCredit);
-        // Another way wrote them: nothing is known of these keys.
-        checks.wrote_with(&Provider::ClaudeCli { model: "m".into() });
-        assert_eq!(checks.get("anthropic"), Some(KeyCheck::NoCredit));
-
-        checks.wrote_with(&claude);
+        checks.saved("anthropic", KeyCheck::NoCredit);
+        checks.saved("openai", KeyCheck::NoCredit);
+        checks.wrote_with("anthropic", checks.key_now("anthropic"));
         assert_eq!(checks.get("anthropic"), Some(KeyCheck::Works));
         assert_eq!(checks.get("openai"), Some(KeyCheck::NoCredit));
 
         // A key never checked counts as ready already; nothing is written.
         checks.forget("anthropic");
-        checks.wrote_with(&claude);
+        checks.wrote_with("anthropic", checks.key_now("anthropic"));
         assert_eq!(checks.get("anthropic"), None);
+    }
+
+    #[test]
+    fn an_answer_to_the_key_before_says_nothing_of_the_one_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let checks = Checks::new(dir.path());
+        checks.saved("openai", KeyCheck::Works);
+        let old = checks.key_now("openai");
+
+        // Replaced while minutes were written with it, or a try asked.
+        checks.saved("openai", KeyCheck::NoCredit);
+        checks.wrote_with("openai", old);
+        assert_eq!(checks.get("openai"), Some(KeyCheck::NoCredit));
+        checks.record("openai", old, KeyCheck::Works);
+        assert_eq!(checks.get("openai"), Some(KeyCheck::NoCredit));
+
+        // Another key's change does not count.
+        let now = checks.key_now("openai");
+        checks.saved("gemini", KeyCheck::Works);
+        checks.record("openai", now, KeyCheck::Works);
+        assert_eq!(checks.get("openai"), Some(KeyCheck::Works));
+
+        // Removed meanwhile: it does not come back.
+        checks.forget("openai");
+        checks.record("openai", now, KeyCheck::Works);
+        assert_eq!(checks.get("openai"), None);
+    }
+
+    #[test]
+    fn checks_written_at_once_are_all_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let checks = Checks::new(dir.path());
+                scope.spawn(move || checks.saved(&format!("key{i}"), KeyCheck::Works));
+            }
+        });
+        let checks = Checks::new(dir.path());
+        for i in 0..16 {
+            assert_eq!(checks.get(&format!("key{i}")), Some(KeyCheck::Works));
+        }
     }
 }

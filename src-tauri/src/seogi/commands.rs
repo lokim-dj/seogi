@@ -888,7 +888,7 @@ pub async fn seogi_set_key(
             return Ok(check);
         }
         super::secrets::set(&name, &value).map_err(text)?;
-        key_check::Checks::new(secretary.data_dir()).record(&name, check);
+        key_check::Checks::new(secretary.data_dir()).saved(&name, check);
         // Minutes waiting for a way to be written may have one now.
         secretary.minutes_may_go();
         Ok(check)
@@ -1812,11 +1812,13 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
     off_screen(move || {
         let started = std::time::Instant::now();
         let secrets = |name: &str| super::secrets::get(name);
+        let checks = key_check::Checks::new(secretary.data_dir());
+        let key = key_of(&provider).map(|name| (name, checks.key_now(name)));
         let answer = ask_tiny(&provider, &secrets);
         let ms = started.elapsed().as_millis() as u32;
         // A try with a key is a check of it too: one that was refused, or
         // could not be checked when it was saved, says so again here.
-        if let Some(key) = key_of(&provider) {
+        if let Some((name, asked)) = key {
             let check = KeyCheck::from_trouble(
                 answer
                     .as_ref()
@@ -1824,7 +1826,7 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
                     .map(|reason| llm::trouble_code(reason)),
             );
             if check != KeyCheck::Unchecked {
-                key_check::Checks::new(secretary.data_dir()).record(key, check);
+                checks.record(name, asked, check);
             }
         }
         Ok(match answer {
