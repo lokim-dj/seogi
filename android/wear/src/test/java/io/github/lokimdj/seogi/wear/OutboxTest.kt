@@ -66,7 +66,10 @@ class OutboxTest {
         val box = outbox()
         listOf(1000L, 2000L).forEach { box.recording(it).writeBytes(ByteArray(1)); box.finish(it) }
         assertFalse(box.needsScreen())
-        box.cut(1000)
+        assertTrue(box.cut(1000))
+        assertFalse("said once", box.cut(1000))
+        assertFalse("sent already", box.cut(9000))
+        assertEquals(1, box.left())
         assertTrue("known after a restart too", Outbox(box.dir).needsScreen())
         assertEquals("the note is no recording", 2, box.waiting().size)
         assertEquals(1000L, box.next()?.first)

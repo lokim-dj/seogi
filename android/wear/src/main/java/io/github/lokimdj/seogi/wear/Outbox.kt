@@ -52,13 +52,13 @@ class Outbox(val dir: File) {
 
     private fun cutNote(startedAt: Long) = File(dir, "$startedAt.cut")
 
-    /** Android ended the run sending it for taking too long: it needs the app on the screen. Kept until it is sent. */
-    fun cut(startedAt: Long) {
-        cutNote(startedAt).createNewFile()
-    }
+    /** Android ended the run sending it for taking too long: it needs the app on the screen. Kept until it is sent. True the first time. */
+    fun cut(startedAt: Long): Boolean = ready(startedAt).exists() && cutNote(startedAt).createNewFile()
 
-    /** Whether one that waits needs the app on the screen to go across. */
-    fun needsScreen(): Boolean = waiting().any { cutNote(it.first).exists() }
+    /** How many of those that wait need the app on the screen to go across. */
+    fun left(): Int = waiting().count { cutNote(it.first).exists() }
+
+    fun needsScreen(): Boolean = left() > 0
 
     /** The phone saved it: the watch's copy goes. */
     fun sent(startedAt: Long) {

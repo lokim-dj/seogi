@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<!-- Korean everywhere; values-en has the notification only, hence the missing translations. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name">서기</string>
     <string name="tile_label">서기 녹음</string>
     <string name="start">녹음 시작</string>
@@ -24,5 +25,9 @@
     <string name="waiting">폰 기다림 %1$d</string>
     <!-- a long one that Android cut in the background: it goes across with the app open -->
     <string name="needs_screen">앱을 열어 두면\n폰으로 보내요</string>
+    <!-- the notification about those, for someone who does not open the app; short, a small round watch cuts long lines -->
+    <string name="left_title">폰에 없는 녹음 %1$d개</string>
+    <string name="left_text">눌러서 보내기</string>
+    <string name="channel_left">폰으로 못 보낸 녹음</string>
     <string name="waiting_for_phone">폰으로 보낼 녹음 %1$d개</string>
 </resources>

@@ -10,7 +10,9 @@ import com.google.android.gms.wearable.WearableListenerService
 class LinkListener : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         val startedAt = Link.savedAt(event.path) ?: return
-        WatchRecorder.outbox(this).sent(startedAt)
+        val outbox = WatchRecorder.outbox(this)
+        outbox.sent(startedAt)
+        LeftNotice.update(this, outbox)
     }
 
     override fun onDataChanged(events: DataEventBuffer) {

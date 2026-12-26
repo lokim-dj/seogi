@@ -49,7 +49,7 @@ import java.util.concurrent.TimeUnit
  * app is on the screen: as it is when a recording is stopped, or whenever
  * the user opens it. Until then the run is an ordinary one, and when Android
  * ends it that recording waits for the app to be open, and the watch says so
- * ([Outbox.cut]).
+ * ([Outbox.cut], [LeftNotice]).
  */
 class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val outbox = WatchRecorder.outbox(applicationContext)
@@ -107,7 +107,10 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         } catch (e: Exception) {
             if (!currentCoroutineContext().isActive) {
-                if (SendRun.cutByLimit(stopReason, held, ranMs = began?.let { SystemClock.elapsedRealtime() - it } ?: 0)) outbox.cut(startedAt)
+                val ranMs = began?.let { SystemClock.elapsedRealtime() - it } ?: 0
+                if (SendRun.cutByLimit(stopReason, held, ranMs) && outbox.cut(startedAt)) {
+                    LeftNotice.update(applicationContext, outbox, first = true)
+                }
                 throw e
             }
         }
