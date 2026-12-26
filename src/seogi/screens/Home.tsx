@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
 import { platform } from "@tauri-apps/plugin-os";
 import {
@@ -204,8 +205,23 @@ export default function Home() {
           onCloseFind={() => setFinding({ open: false })}
         />
       </main>
+      <Version />
     </div>
   );
+}
+
+/** Which version this is, small in the corner, so that nobody has to ask
+ *  whether the newest one is in place. Nothing when it cannot be read. */
+function Version() {
+  const { t } = useTranslation(NS);
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    getVersion()
+      .then(setVersion)
+      .catch(() => {});
+  }, []);
+  if (!version) return null;
+  return <p className="a-version">{t("home.version", { version })}</p>;
 }
 
 /** How many days after today `ms` is, on this computer's calendar; 0 for
