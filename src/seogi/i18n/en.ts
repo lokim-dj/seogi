@@ -20,7 +20,7 @@ const en: Strings = {
     here_no_answer:
       "The way you chose for minutes cannot be used now, and the model on this computer did not answer. Check Settings › Minutes.",
     codex_old:
-      "The Codex on this computer is too old to ask safely. Update Codex and try again.",
+      "This version of Codex cannot be asked safely. Update Codex and try again. If it is up to date, update Seogi.",
     busy: "It is being transcribed or written right now. Try again when it is done.",
     changed:
       "The meeting changed in the meantime, so nothing was done. Try again.",
@@ -100,7 +100,7 @@ const en: Strings = {
     kept: "{{n}} added to this meeting.",
     keptBoth:
       "{{n}} added to this meeting, {{added}} new ones to the vocabulary.",
-    failed: "The documents could not be read. {{reason}}",
+    failed: "The documents could not be read. {{reason, trouble}}",
     skipped: "{{file}}: {{why}}",
     why: {
       kind: "Not a document that is read (PDF, text and pictures only).",
@@ -459,7 +459,7 @@ const en: Strings = {
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
     summary_codex_old:
-      "The Codex on this computer is too old to use safely. Update Codex and the minutes are written by themselves.",
+      "This version of Codex cannot be used safely. Update Codex and the minutes are written by themselves. If it is up to date, update Seogi.",
     summary_limit_stopped: "The AI usage limit was reached.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",

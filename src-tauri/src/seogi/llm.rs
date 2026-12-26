@@ -401,10 +401,11 @@ pub fn refuses_model(error: &str) -> bool {
         .any(|sign| error.contains(sign))
 }
 
-/// Whether an error says the Codex here is too old to be asked with its
-/// tools off ([`codex::ask`]): nothing was sent, and updating it helps.
+/// Whether an error says the Codex here is of a version that cannot be asked
+/// with its tools off ([`codex::ask`]), which is nearly always one too old:
+/// nothing was sent, and updating it helps.
 pub fn codex_too_old(error: &str) -> bool {
-    error.contains(codex::TOO_OLD)
+    error.contains(codex::WRONG_VERSION)
 }
 
 /// Whether an error says the user's plan has run out for now.
@@ -449,16 +450,24 @@ pub fn cannot_use(error: &str) -> bool {
 }
 
 /// Which of `to_try` writes the minutes after the way at `index` failed
-/// with `error`, or `None` when none should.
+/// with `error`, or `None` when none should. `chosen` is the way the user
+/// chose, which is not in `to_try` when it cannot be used.
 ///
 /// A limit (a plan's usage limit, a key's quota or rate limit) moves only
 /// to a model on this computer: never to another plan or key, not even the
 /// same company's (ADR 0002, 4). The user chose which company sees the
 /// text, and a plan running out is not consent to send it elsewhere. Nor is
-/// a Codex that wants updating ([`codex_too_old`]). Any other reason this
-/// way cannot be used ([`cannot_use`]) moves to the next.
-pub fn next_way(to_try: &[Provider], index: usize, error: &str) -> Option<usize> {
-    if hit_limit(error) || out_of_credit(error) || codex_too_old(error) {
+/// a Codex that wants updating ([`codex_too_old`]), when Codex is the way
+/// chosen. Any other reason this way cannot be used ([`cannot_use`]) moves
+/// to the next.
+pub fn next_way(
+    to_try: &[Provider],
+    index: usize,
+    error: &str,
+    chosen: &Provider,
+) -> Option<usize> {
+    let old_and_chosen = codex_too_old(error) && matches!(chosen, Provider::CodexCli { .. });
+    if hit_limit(error) || out_of_credit(error) || old_and_chosen {
         return (index + 1..to_try.len()).find(|&next| to_try[next].is_local());
     }
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
@@ -3110,11 +3119,11 @@ mod tests {
         let list = all.to_try(&claude);
         assert!(list.len() > 2, "{list:?}");
         let local = list.iter().position(Provider::is_local).unwrap();
-        assert_eq!(next_way(&list, 0, LIMIT), Some(local));
+        assert_eq!(next_way(&list, 0, LIMIT, &claude), Some(local));
 
         // Without a model here there is nothing to move to.
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&claude);
-        assert_eq!(next_way(&away, 0, LIMIT), None);
+        assert_eq!(next_way(&away, 0, LIMIT, &claude), None);
 
         // A key's limit or quota likewise stays with the company chosen.
         let key = anthropic_key();
@@ -3124,31 +3133,47 @@ mod tests {
             next_way(
                 &list,
                 0,
-                "Anthropic answered 429 Too Many Requests: rate limit"
+                "Anthropic answered 429 Too Many Requests: rate limit",
+                &key
             ),
             Some(local)
         );
 
-        // Nor does a Codex that wants updating: only to a model here.
-        let old = format!("{} (codex-cli 0.98.0)", codex::TOO_OLD);
-        assert_eq!(next_way(&list, 0, &old), Some(local));
+        // Nor does a Codex that wants updating, when it is the way chosen.
+        // When it only stands in for another way, the next one is asked.
+        let old = format!("{} (codex-cli 0.98.0)", codex::WRONG_VERSION);
+        let codex_chosen = Provider::CodexCli {
+            model: String::new(),
+        };
+        let from_codex = all.to_try(&codex_chosen);
+        let here = from_codex.iter().position(Provider::is_local).unwrap();
+        assert_eq!(next_way(&from_codex, 0, &old, &codex_chosen), Some(here));
+        let signed_out = ways(false, true, &["anthropic"], &[]).to_try(&claude);
+        assert!(matches!(signed_out[0], Provider::CodexCli { .. }));
+        assert_eq!(next_way(&signed_out, 0, &old, &claude), Some(1));
+        assert_eq!(next_way(&signed_out, 0, LIMIT, &claude), None);
         assert!(cannot_use(&old));
         assert_eq!(trouble_code(&old), "summary_codex_old");
 
         // Other reasons to move on are as they were: the next way.
         assert_eq!(
-            next_way(&list, 0, "Claude Code: Not logged in · Please run /login"),
+            next_way(
+                &list,
+                0,
+                "Claude Code: Not logged in · Please run /login",
+                &key
+            ),
             Some(1)
         );
-        assert_eq!(next_way(&list, 0, "connection refused"), None);
-        assert_eq!(next_way(&list, list.len() - 1, "Not logged in"), None);
+        assert_eq!(next_way(&list, 0, "connection refused", &key), None);
+        assert_eq!(next_way(&list, list.len() - 1, "Not logged in", &key), None);
 
         // A key out of credit is like a limit: never another company.
         let broke =
             "Anthropic answered 400: Your credit balance is too low to access the Anthropic API.";
-        assert_eq!(next_way(&list, 0, broke), Some(local));
+        assert_eq!(next_way(&list, 0, broke, &key), Some(local));
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&key);
-        assert_eq!(next_way(&away, 0, broke), None);
+        assert_eq!(next_way(&away, 0, broke, &key), None);
     }
 
     /// The model on this computer that takes over after a limit is one that
@@ -3169,7 +3194,7 @@ mod tests {
         here.ollama = listed_models(Some(tags.clone())).unwrap();
         here.ollama_remote = remote_models(&tags);
         let list = here.to_try(&claude);
-        let local = next_way(&list, 0, LIMIT).expect("a model here takes over");
+        let local = next_way(&list, 0, LIMIT, &claude).expect("a model here takes over");
         assert_eq!(
             list[local],
             Provider::Ollama {
@@ -3180,7 +3205,7 @@ mod tests {
         let only_cloud = serde_json::json!({ "models": [{ "name": "gpt-oss:120b-cloud" }] });
         let mut away = ways(true, false, &["anthropic"], &[]);
         away.ollama = listed_models(Some(only_cloud)).unwrap();
-        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT), None);
+        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT, &claude), None);
     }
 
     /// When a plan says when its limit resets, that is when the minutes

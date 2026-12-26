@@ -7,13 +7,19 @@
 //! user's own Codex settings (the servers and tools they connected for their
 //! own work). Claude Code is asked the same way (`--tools ""`).
 //!
-//! A Codex too old to know these options is not asked at all, never asked
-//! with more: the user is told to update it ([`TOO_OLD`]).
+//! A Codex that does not know these options is not asked at all, never asked
+//! with more: the user is told ([`WRONG_VERSION`]).
+//!
+//! A switch can stop working without a word: Codex keeps the name of a
+//! feature it retired and accepts it. So Codex is also always asked under a
+//! sandbox that may read no file ([`OPTIONS`]), whatever tools it has.
 //!
 //! What is left was read from the request Codex sends (0.147 to 0.180,
-//! answered by a server on the same computer): `apply_patch`, which the
-//! read-only sandbox refuses; the lists of connected servers, of which there
-//! are none; a clock, and a question to the user that nobody answers.
+//! answered by a server on the same computer): `apply_patch`, which can
+//! neither read nor write a file under that sandbox, nor where the sandbox
+//! cannot start; the lists of connected servers, of which there are none; a
+//! clock, and a question to the user that nobody answers. Tried on Linux
+//! only.
 
 use std::path::Path;
 use std::process::Command;
@@ -24,8 +30,9 @@ use log::warn;
 
 use super::llm;
 
-/// What the error says when Codex is older than [`OLDEST`].
-pub const TOO_OLD: &str = "this codex is too old to be asked with its tools off";
+/// What the error says when the Codex here is older than [`OLDEST`], or so
+/// new that a switch of [`REACH_OUTSIDE`] is gone.
+pub const WRONG_VERSION: &str = "this codex cannot be asked with its tools off";
 
 /// The oldest Codex that knows every option here, as (major, minor): 0.147
 /// (August 2026) is the first with a switch for `view_image`; 0.144 and
@@ -36,53 +43,55 @@ const OLDEST: (u32, u32) = (0, 147);
 const VERSION_LIMIT: Duration = Duration::from_secs(10);
 
 /// The options every request carries.
-const OPTIONS: [&str; 8] = [
+///
+/// `default_permissions` names the sandbox that may read nothing; it does
+/// not go with `--sandbox`, which would win. `project_doc_max_bytes=0` has
+/// Codex not look for a project's `AGENTS.md`: it looks through the sandbox,
+/// and where that cannot start it would stop before asking anything.
+/// Single quotes: Windows takes double ones away from some commands.
+const OPTIONS: [&str; 14] = [
     "--skip-git-repo-check",
     "--ignore-user-config",
     "--ignore-rules",
     "--ephemeral",
+    "-c",
+    "default_permissions='seogi'",
+    "-c",
+    "permissions.seogi.filesystem={':root'='deny'}",
+    "-c",
+    "project_doc_max_bytes=0",
     "-c",
     "web_search=\"disabled\"",
     "-c",
     "agents.enabled=false",
 ];
 
-/// Running commands and opening pictures: the tools that reach the user's
-/// files.
-const READS_FILES: [&str; 2] = ["shell_tool", "view_image"];
+/// The parts of Codex that reach past this computer's files, to accounts,
+/// the browser and other apps, by feature name. No sandbox holds these, so
+/// a Codex that does not know one of the names is not asked.
+const REACH_OUTSIDE: [&str; 4] = ["apps", "plugins", "browser_use", "computer_use"];
 
-/// The other parts of Codex that are turned off, by feature name.
-const OTHER_FEATURES: [&str; 11] = [
+/// The other parts that are turned off. One that a newer Codex no longer
+/// knows is left out: the sandbox still holds.
+const OTHER_FEATURES: [&str; 9] = [
+    "shell_tool",
+    "view_image",
     "image_generation",
-    "apps",
-    "plugins",
     "multi_agent",
     "hooks",
-    "browser_use",
-    "computer_use",
     "in_app_browser",
     "goals",
     "memories",
     "tool_suggest",
 ];
 
-/// In place of the read-only sandbox, which may read every file: one that
-/// may read none. Used only when a newer Codex no longer knows one of
-/// [`READS_FILES`] by name, so the tool may be there under another.
-const READ_NOTHING: [&str; 4] = [
-    "-c",
-    "default_permissions=\"seogi\"",
-    "-c",
-    "permissions.seogi.filesystem={\":root\"=\"deny\"}",
-];
-
-/// Has `run` finish and run `codex exec` with its tools off. A feature a
-/// newer Codex no longer has is left out and Codex is started again: it
-/// stops at the unknown name before it reads or sends anything.
+/// Has `run` finish and run `codex exec` with its tools off. A name of
+/// [`OTHER_FEATURES`] a newer Codex no longer knows is left out and Codex is
+/// started again: it stops at the name before it reads or sends anything.
 pub fn ask<T>(codex: &Path, run: impl Fn(Command) -> Result<T>) -> Result<T> {
     let said = version(codex)?;
     if !new_enough(&said) {
-        bail!("{TOO_OLD} ({})", said.trim());
+        bail!("{WRONG_VERSION} ({})", said.trim());
     }
     let mut gone: Vec<&str> = Vec::new();
     loop {
@@ -90,6 +99,9 @@ pub fn ask<T>(codex: &Path, run: impl Fn(Command) -> Result<T>) -> Result<T> {
         command.args(arguments(&gone));
         match run(command) {
             Err(e) => match unknown_feature(&format!("{e:#}")) {
+                Some(name) if REACH_OUTSIDE.contains(&name) => {
+                    bail!("{WRONG_VERSION} ({}, no feature {name})", said.trim());
+                }
                 Some(name) if !gone.contains(&name) => {
                     warn!("Codex no longer has the feature {name}; asking without naming it");
                     gone.push(name);
@@ -104,13 +116,8 @@ pub fn ask<T>(codex: &Path, run: impl Fn(Command) -> Result<T>) -> Result<T> {
 /// What `codex exec` is started with, the features in `gone` not named.
 fn arguments(gone: &[&str]) -> Vec<&'static str> {
     let mut arguments = vec!["exec"];
-    if READS_FILES.iter().any(|name| gone.contains(name)) {
-        arguments.extend(READ_NOTHING);
-    } else {
-        arguments.extend(["--sandbox", "read-only"]);
-    }
     arguments.extend(OPTIONS);
-    for name in READS_FILES.into_iter().chain(OTHER_FEATURES) {
+    for name in REACH_OUTSIDE.into_iter().chain(OTHER_FEATURES) {
         if !gone.contains(&name) {
             arguments.extend(["--disable", name]);
         }
@@ -122,7 +129,7 @@ fn arguments(gone: &[&str]) -> Vec<&'static str> {
 fn unknown_feature(error: &str) -> Option<&'static str> {
     let (_, rest) = error.split_once("Unknown feature flag: ")?;
     let named = rest.split_whitespace().next()?;
-    READS_FILES
+    REACH_OUTSIDE
         .into_iter()
         .chain(OTHER_FEATURES)
         .find(|name| *name == named)
@@ -159,7 +166,11 @@ mod tests {
         let all = arguments(&[]);
         let has = |pair: [&str; 2]| all.windows(2).any(|two| two == pair);
         assert_eq!(all[0], "exec");
-        assert!(has(["--sandbox", "read-only"]));
+        // The two ways to name a sandbox do not mix: `--sandbox` would win.
+        assert!(!all.contains(&"--sandbox"));
+        assert!(has(["-c", "default_permissions='seogi'"]));
+        assert!(has(["-c", "permissions.seogi.filesystem={':root'='deny'}"]));
+        assert!(has(["-c", "project_doc_max_bytes=0"]));
         assert!(has(["--disable", "shell_tool"]));
         assert!(has(["--disable", "view_image"]));
         assert!(has(["--disable", "apps"]));
@@ -171,17 +182,12 @@ mod tests {
 
     #[test]
     fn a_feature_a_newer_codex_dropped_is_not_named() {
-        let some = arguments(&["goals"]);
+        let some = arguments(&["goals", "shell_tool"]);
         assert!(!some.contains(&"goals"));
-        assert!(some.contains(&"shell_tool"));
-        assert!(some.contains(&"read-only"));
-
-        // Without the name that turns commands off, nothing may be read.
-        // The two ways to say it do not mix: `--sandbox` would win.
-        let narrow = arguments(&["shell_tool"]);
-        assert!(!narrow.contains(&"--sandbox"));
-        assert!(narrow.iter().any(|a| a.contains("\":root\"=\"deny\"")));
-        assert!(narrow.contains(&"view_image"));
+        assert!(!some.contains(&"shell_tool"));
+        assert!(some.contains(&"view_image"));
+        assert!(some.contains(&"apps"));
+        assert!(some.iter().any(|a| a.contains("':root'='deny'")));
 
         assert_eq!(
             unknown_feature("Codex failed: Error: Unknown feature flag: goals"),
@@ -224,13 +230,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_old_codex_is_not_asked_and_a_newer_one_is_asked_without_the_name() {
+    fn a_codex_is_asked_only_when_what_reaches_outside_can_be_turned_off() {
         let run = |command| llm::run_tool(command, "words", "Codex");
 
         let old = tempfile::tempdir().unwrap();
         let codex = stand_in(old.path(), "0.146.0", "none");
         let error = format!("{:#}", ask(&codex, run).unwrap_err());
-        assert!(error.contains(TOO_OLD), "{error}");
+        assert!(error.contains(WRONG_VERSION), "{error}");
         assert!(!old.path().join("asked").exists(), "it was asked");
 
         let new = tempfile::tempdir().unwrap();
@@ -242,5 +248,13 @@ mod tests {
         assert!(!asked[1].contains("view_image"));
         assert!(asked[1].contains("--disable shell_tool"));
         assert!(asked[1].contains(":root"));
+
+        // Without the switch for what reaches outside, it is not asked again.
+        let newer = tempfile::tempdir().unwrap();
+        let codex = stand_in(newer.path(), "0.200.0", "apps");
+        let error = format!("{:#}", ask(&codex, run).unwrap_err());
+        assert!(error.contains(WRONG_VERSION), "{error}");
+        let asked = std::fs::read_to_string(newer.path().join("asked")).unwrap();
+        assert_eq!(asked.lines().count(), 1, "{asked}");
     }
 }

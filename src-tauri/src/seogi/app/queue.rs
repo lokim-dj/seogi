@@ -309,8 +309,8 @@ impl Secretary {
                             ),
                             say(
                                 &self.app,
-                                "이 컴퓨터의 Codex가 오래돼 안전하게 쓸 수 없습니다. Codex를 업데이트하면 알아서 씁니다.",
-                                "The Codex on this computer is too old to use safely. Update Codex and the minutes are written by themselves.",
+                                "이 컴퓨터의 Codex 버전으로는 안전하게 쓸 수 없습니다. Codex를 업데이트하면 알아서 씁니다. 이미 최신이면 서기를 업데이트해 주세요.",
+                                "This version of Codex cannot be used safely. Update Codex and the minutes are written by themselves. If it is up to date, update Seogi.",
                             ),
                         ),
                         Some(MinutesNotice::Stopped) => self.notify(
@@ -653,7 +653,8 @@ impl Secretary {
     /// write them with, in order: when one cannot be used (a key refused, no
     /// sign-in) the next writes them, and the minutes say which did. A
     /// limit moves only to a model on this computer ([`llm::next_way`]);
-    /// with none, a plan's limit is waited out until it resets.
+    /// with none, a plan's limit is waited out until it resets, and a Codex
+    /// that wants updating until it is.
     fn write_minutes(
         &self,
         meeting: &mut Meeting,
@@ -664,6 +665,8 @@ impl Secretary {
         // A plan that hit its limit: the minutes wait for it whatever a
         // model here does after it, since the plan is the way chosen.
         let mut limited: Option<(anyhow::Error, i64)> = None;
+        let mut codex_old: Option<anyhow::Error> = None;
+        let chosen = self.config().summary;
         let mut index = 0;
         let last = loop {
             let Some(provider) = to_try.get(index) else {
@@ -690,7 +693,10 @@ impl Secretary {
                 );
                 limited = Some((anyhow!(error.clone()), resets_at_ms));
             }
-            match llm::next_way(to_try, index, &error) {
+            if llm::codex_too_old(&error) {
+                codex_old = Some(anyhow!(error.clone()));
+            }
+            match llm::next_way(to_try, index, &error, &chosen) {
                 Some(next) => {
                     warn!(
                         "Minutes for {} could not be written with {} ({error}); trying {}",
@@ -703,13 +709,8 @@ impl Secretary {
                 None => break e,
             }
         };
-        if let Some((e, resets_at_ms)) = limited {
-            let mut trouble = Trouble::new("summary_limit", e, true);
-            trouble.resets_at_ms = Some(resets_at_ms);
-            return Err(trouble);
-        }
-        let code = llm::trouble_code(&format!("{last:#}"));
-        Err(Trouble::new(code, last, true))
+        let tried = to_try.get(..=index).unwrap_or(to_try);
+        Err(nothing_wrote(last, limited, codex_old, tried))
     }
 
     fn write_minutes_with(
@@ -924,6 +925,32 @@ impl Monitor for JobMonitor<'_> {
     }
 }
 
+/// Why no way in `tried` wrote the minutes, from what the `last` one said:
+/// a plan's limit met on the way there comes first (with when it resets),
+/// then a Codex that wants updating, since a model here that failed after
+/// it is not what the user can put right. A Codex is not waited for when a
+/// way that costs per call was tried too: each look would pay again (#140).
+fn nothing_wrote(
+    last: anyhow::Error,
+    limited: Option<(anyhow::Error, i64)>,
+    codex_old: Option<anyhow::Error>,
+    tried: &[Provider],
+) -> Trouble {
+    if let Some((e, resets_at_ms)) = limited {
+        let mut trouble = Trouble::new("summary_limit", e, true);
+        trouble.resets_at_ms = Some(resets_at_ms);
+        return trouble;
+    }
+    match codex_old {
+        Some(e) if !tried.iter().any(Provider::costs_per_call) => {
+            let mut trouble = Trouble::new(CODEX_OLD, e, true);
+            trouble.ran_here = tried.iter().any(Provider::is_local);
+            trouble
+        }
+        _ => Trouble::new(llm::trouble_code(&format!("{last:#}")), last, true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,5 +1004,40 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(names, ["김 실장", "이 소장", "박 대리"]);
+    }
+
+    /// A Codex too old, then a model here that fails as well: the minutes
+    /// wait for Codex, and the user is told to update it, however the model
+    /// here failed. Not when a key was tried too: that would pay again.
+    #[test]
+    fn a_codex_too_old_is_remembered_when_the_next_way_fails() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let here = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "gemma3:12b".into(),
+        };
+        let key = Provider::Anthropic {
+            model: "claude-opus-5-5".into(),
+            key: "anthropic".into(),
+        };
+        let old = || anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
+        let broke = || anyhow!("Ollama ran out of memory");
+
+        let trouble = nothing_wrote(broke(), None, Some(old()), &[codex.clone(), here.clone()]);
+        assert_eq!(trouble.code, CODEX_OLD);
+        assert!(trouble.ran_here);
+        let trouble = nothing_wrote(old(), None, Some(old()), std::slice::from_ref(&codex));
+        assert_eq!(trouble.code, CODEX_OLD);
+        assert!(!trouble.ran_here);
+
+        let trouble = nothing_wrote(broke(), None, Some(old()), &[codex.clone(), key]);
+        assert_eq!(trouble.code, "summary_model");
+        let trouble = nothing_wrote(broke(), Some((broke(), 7)), Some(old()), &[codex, here]);
+        assert_eq!(
+            (trouble.code, trouble.resets_at_ms),
+            ("summary_limit", Some(7))
+        );
     }
 }
