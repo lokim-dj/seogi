@@ -18,6 +18,7 @@ import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { fromText } from "../../lib/sound";
 import { type Player } from "../../lib/player";
 import { doubtCount, doubted } from "../../lib/doubts";
+import { mayTranscribeAgain } from "../../lib/missing";
 import { titleNeeded } from "../../lib/tasks";
 import { minutesStopped, troubleWord } from "../../lib/waiting";
 import {
@@ -72,7 +73,9 @@ export function Sheet({
     wanted &&
     meeting.status !== "working" &&
     meeting.status !== "queued" &&
-    readiness?.speech_models.some(
+    readiness &&
+    mayTranscribeAgain(meeting, readiness) &&
+    readiness.speech_models.some(
       (option) => option.id === wanted && option.downloaded,
     )
       ? wanted

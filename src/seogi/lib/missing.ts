@@ -41,6 +41,25 @@ export function modelFor(
   return missing === "speakers" ? SPEAKER_MODEL : readiness.speech_model;
 }
 
+/** Whether a recording can be transcribed now: the speech model is here, or
+ *  another stands in. */
+function canTranscribe(readiness: Readiness): boolean {
+  return readiness.speech_model_ready || !!readiness.speech_model_stand_in;
+}
+
+/** Whether transcribing a meeting again would give back what it takes away
+ *  at once, the transcript and the minutes: not while there is no speech
+ *  model, nor, for a meeting with minutes, while nothing can write them. */
+export function mayTranscribeAgain(
+  meeting: Pick<Meeting, "minutes">,
+  readiness: Readiness,
+): boolean {
+  return (
+    canTranscribe(readiness) &&
+    !(meeting.minutes?.length && nothingWrites(readiness))
+  );
+}
+
 /** Whether nothing can write the minutes now, as far as is known: the way
  *  chosen is not ready and no other stands in. A key that could not be
  *  checked (no internet) may well be right, so nothing is said of it. */
@@ -57,13 +76,19 @@ export function nothingWrites(
   );
 }
 
-/** Whether nothing a meeting needs is missing, whatever the settings. */
-export function allReady(readiness: Readiness): boolean {
-  return (
-    readiness.speech_model_ready &&
-    readiness.summary_ready &&
-    readiness.diarizer_ready
-  );
+/** Everything missing that the settings need, the worst first. */
+export function allMissing(
+  config: Pick<Config, "diarize">,
+  readiness: Readiness,
+): Missing[] {
+  const isMissing: Record<Missing, boolean> = {
+    speech: !canTranscribe(readiness),
+    summary: nothingWrites(readiness),
+    speakers: config.diarize && !readiness.diarizer_ready,
+    betterSpeech:
+      !readiness.speech_model_ready && !!readiness.speech_model_stand_in,
+  };
+  return MISSING.filter((name) => isMissing[name]);
 }
 
 /** What the home says is missing: the worst one, or nothing. */
@@ -88,15 +113,7 @@ export function missingNow({
   now: number;
 }): Missing | null {
   if (!config?.set_up || !readiness) return null;
-  const isMissing: Record<Missing, boolean> = {
-    speech: !readiness.speech_model_ready && !readiness.speech_model_stand_in,
-    summary: nothingWrites(readiness),
-    speakers: config.diarize && !readiness.diarizer_ready,
-    betterSpeech:
-      !readiness.speech_model_ready && !!readiness.speech_model_stand_in,
-  };
-  const shown = MISSING.find((name) => {
-    if (!isMissing[name]) return false;
+  const shown = allMissing(config, readiness).find((name) => {
     const since = putOff[name];
     if (since !== undefined && now - since < PUT_OFF_MS) return false;
     const model = modelFor(name, readiness);
@@ -108,9 +125,8 @@ export function missingNow({
 /** What minutes made without the speaker model offer: getting it, or, once
  *  it is here, transcribing the meeting again. "" when there is nothing to
  *  say: speakers were not asked for (then or now), the meeting came as text,
- *  it is a memo by choice, or it is on its way again already. Nor is
- *  transcribing again offered while nothing can write minutes: it takes the
- *  old ones away at once, and no new ones would come. */
+ *  it is a memo by choice, it is on its way again already, or transcribing
+ *  it again would lose it (`mayTranscribeAgain`). */
 export function speakersMissed(
   meeting: Pick<
     Meeting,
@@ -134,7 +150,7 @@ export function speakersMissed(
   )
     return "";
   if (!readiness.diarizer_ready) return "download";
-  return meeting.minutes?.length && nothingWrites(readiness) ? "" : "again";
+  return mayTranscribeAgain(meeting, readiness) ? "again" : "";
 }
 
 /** Whether the model `provider` names is in Ollama's list. */

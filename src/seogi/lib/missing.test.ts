@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import type { Meeting, Readiness, SignIns } from "@/bindings";
 import {
+  allMissing,
+  mayTranscribeAgain,
   minutesWait,
   missingNow,
   nothingWrites,
@@ -74,6 +76,13 @@ assert.equal(
   null,
 );
 
+assert.deepEqual(allMissing({ diarize: false }, noSpeakers), []);
+assert.deepEqual(allMissing({ diarize: true }, nothing), [
+  "speech",
+  "summary",
+  "speakers",
+]);
+
 // Downloading elsewhere it is quiet; from the line itself it stays, for the
 // progress. Another missing thing is still said meanwhile.
 const downloads = { [SPEAKER_MODEL]: 0 };
@@ -129,6 +138,13 @@ assert.equal(speakersMissed(unsplit, on, ready), "again");
 // Transcribing again takes the old minutes away: not while none can come.
 assert.equal(speakersMissed(unsplit, on, noAi), "");
 assert.equal(speakersMissed({ ...unsplit, minutes: [] }, on, noAi), "again");
+// Nor while no speech model is here to give the transcript back.
+assert.equal(speakersMissed(unsplit, on, noSpeech), "");
+assert.equal(speakersMissed({ ...unsplit, minutes: [] }, on, noSpeech), "");
+assert.equal(speakersMissed(unsplit, on, standIn), "again");
+assert.equal(mayTranscribeAgain(unsplit, ready), true);
+assert.equal(mayTranscribeAgain(unsplit, noSpeech), false);
+assert.equal(mayTranscribeAgain(unsplit, noAi), false);
 assert.equal(speakersMissed(unsplit, on, null), "");
 assert.equal(speakersMissed(unsplit, { diarize: false }, noSpeakers), "");
 const quiet: Partial<Meeting>[] = [
