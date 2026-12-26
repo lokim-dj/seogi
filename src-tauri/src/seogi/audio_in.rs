@@ -13,19 +13,42 @@ use log::{info, warn};
 
 use super::platform::{find_program, hide_console};
 
+/// How much of a recording [`check_readable`] decodes.
+const CHECKED_SECS: usize = 10;
+
 /// The whole of `path`'s audio as 16 kHz mono samples.
 pub fn decode(path: &Path) -> Result<Vec<f32>> {
+    decode_first(path, None)
+}
+
+/// Whether [`decode`] would give `path`'s audio now, for a fraction of its
+/// time and memory: every byte is read, since a file kept in the cloud says
+/// its full size while its content is elsewhere, but only the start is
+/// decoded.
+pub fn check_readable(path: &Path) -> Result<()> {
+    decode_first(path, Some(CHECKED_SECS)).map(drop)
+}
+
+/// The audio of `path`: all of it, or about the first `secs` with the rest
+/// of the file only read.
+fn decode_first(path: &Path, secs: Option<usize>) -> Result<Vec<f32>> {
     if !path.is_file() {
         bail!("{} is not a file", path.display());
     }
     // A malformed file can make the decoder panic; that is a failed read.
-    let built_in = std::panic::catch_unwind(|| crate::audio_toolkit::decode_audio_file(path))
-        .unwrap_or_else(|_| Err(anyhow!("the decoder crashed on this file")));
+    let most = secs.map_or(usize::MAX, |secs| secs * super::chunks::RATE);
+    let built_in =
+        std::panic::catch_unwind(|| crate::audio_toolkit::decode_audio_start(path, most))
+            .unwrap_or_else(|_| Err(anyhow!("the decoder crashed on this file")));
     let built_in_error = match built_in {
         Ok(samples) if !samples.is_empty() => return Ok(samples),
         Ok(_) => anyhow!("the file has no audio"),
         Err(e) => e,
     };
+    if secs.is_some() {
+        // ffmpeg stops reading where it stops decoding.
+        std::io::copy(&mut std::fs::File::open(path)?, &mut std::io::sink())?;
+    }
 
     // On a Mac the system's own converter reads everything Apple's recorders
     // write, including what nothing else does, and it is always there.
@@ -52,7 +75,7 @@ pub fn decode(path: &Path) -> Result<Vec<f32>> {
         "Built-in decoder could not read {} ({built_in_error}); using ffmpeg",
         path.display()
     );
-    decode_with_ffmpeg(&ffmpeg, path)
+    decode_with_ffmpeg(&ffmpeg, path, secs)
         .map_err(|ffmpeg_error| anyhow!("{built_in_error}; ffmpeg: {ffmpeg_error}"))
 }
 
@@ -86,11 +109,16 @@ fn decode_with_afconvert(path: &Path) -> Result<Vec<f32>> {
     samples
 }
 
-fn decode_with_ffmpeg(ffmpeg: &Path, path: &Path) -> Result<Vec<f32>> {
+fn decode_with_ffmpeg(ffmpeg: &Path, path: &Path, secs: Option<usize>) -> Result<Vec<f32>> {
     let mut command = Command::new(ffmpeg);
     command
         .args(["-nostdin", "-v", "error", "-i"])
         .arg(path)
+        .args(
+            secs.map(|secs| ["-t".to_string(), secs.to_string()])
+                .iter()
+                .flatten(),
+        )
         .args(["-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -145,6 +173,43 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A check reads the whole file and decodes only its start; a file whose
+    /// content is not there, or that is gone, is told from one that is fine.
+    #[test]
+    fn a_recording_is_checked_without_decoding_all_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("녹음.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for index in 0..16_000 * 60 {
+            writer.write_sample((index % 100) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        check_readable(&path).unwrap();
+        let start = decode_first(&path, Some(CHECKED_SECS)).unwrap();
+        assert!(
+            (16_000 * 10..16_000 * 12).contains(&start.len()),
+            "{}",
+            start.len()
+        );
+        assert_eq!(decode(&path).unwrap().len(), 16_000 * 60);
+
+        // The right size, and nothing in it.
+        let size = std::fs::metadata(&path).unwrap().len();
+        let hollow = dir.path().join("구름.wav");
+        std::fs::File::create(&hollow)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+        assert!(check_readable(&hollow).is_err());
+        assert!(check_readable(&dir.path().join("없음.wav")).is_err());
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

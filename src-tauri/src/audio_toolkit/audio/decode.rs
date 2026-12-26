@@ -38,6 +38,13 @@ fn codecs() -> &'static CodecRegistry {
 /// The whole of `path`'s first audio track, downmixed to mono and resampled
 /// to 16 kHz.
 pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
+    decode_audio_start(path, usize::MAX)
+}
+
+/// The start of [`decode_audio_file`]'s audio, about `most` samples of it.
+/// The file is still read to its end, only not decoded there: an `Ok` says
+/// that all of it can be read.
+pub fn decode_audio_start(path: &Path, most: usize) -> Result<Vec<f32>> {
     let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
     let source = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -76,7 +83,9 @@ pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
             }
             Err(e) => return Err(anyhow!("Failed to read the file: {}", e)),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id() != track_id
+            || resampled.as_ref().is_some_and(|r| r.output.len() >= most)
+        {
             continue;
         }
         let decoded = match decoder.decode(&packet) {

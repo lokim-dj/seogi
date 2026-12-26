@@ -553,7 +553,9 @@ impl Secretary {
     /// now known about it (its people, place and words), and writes its
     /// minutes afresh. The recording itself is not touched. The transcript
     /// and the minutes there are go at once, so it is refused while nothing
-    /// here could make them again.
+    /// here could make them again, or the recording cannot be read now (not
+    /// downloaded, its disk gone). That is looked at first and takes a
+    /// moment for a long one: not for the main thread.
     pub fn retranscribe(&self, id: &str) -> Result<()> {
         // Looked at before the meeting is read to be changed: it takes a
         // moment, and the user may change the meeting meanwhile.
@@ -566,6 +568,18 @@ impl Secretary {
             bail!(crate::seogi::refusal::Refusal::CannotRedo);
         }
         let folder = self.folder(id)?;
+        if let Err(e) = can_be_heard_again(&seen, &folder) {
+            warn!("{id} is kept as it is, its recording cannot be read: {e:#}");
+            let refused = crate::seogi::refusal::Refusal::CannotRedo.to_string();
+            bail!(
+                "{}",
+                say(
+                    &self.app,
+                    "녹음 파일을 지금 읽을 수 없어 받아쓴 글과 회의록을 그대로 두었습니다. 파일이 이 컴퓨터에 있는지 확인한 뒤 다시 해 보세요.",
+                    &refused,
+                )
+            );
+        }
         let mut meeting = Library::read(&folder)?;
         if matches!(meeting.status, Status::Recording | Status::Working) {
             bail!(crate::seogi::refusal::Refusal::Busy);
@@ -654,12 +668,25 @@ fn would_be_lost(
     can_transcribe: bool,
     can_write: impl FnOnce() -> bool,
 ) -> bool {
+    (has_text(meeting) && !can_transcribe) || (!meeting.minutes.is_empty() && !can_write())
+}
+
+/// Whether a meeting has words or minutes to lose.
+fn has_text(meeting: &Meeting) -> bool {
     let has_words = meeting
         .transcript
         .as_ref()
         .is_some_and(|transcript| !transcript.segments.is_empty());
-    let has_minutes = !meeting.minutes.is_empty();
-    ((has_words || has_minutes) && !can_transcribe) || (has_minutes && !can_write())
+    has_words || !meeting.minutes.is_empty()
+}
+
+/// An error when `meeting` has text to lose and its recording in `folder`
+/// cannot be read now. With nothing to lose the queue finds out by itself.
+fn can_be_heard_again(meeting: &Meeting, folder: &Path) -> Result<()> {
+    if meeting.has_recording() && has_text(meeting) {
+        crate::seogi::audio_in::check_readable(&folder.join(&meeting.audio_file))?;
+    }
+    Ok(())
 }
 
 /// When a file arriving was recorded (or held), where that time comes from,
@@ -760,6 +787,31 @@ fn from_trash(original: &Path, in_trash: Option<&Path>) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn one_line() -> crate::seogi::transcript::Transcript {
+        serde_json::from_value(serde_json::json!({
+            "model": "m", "language": "ko", "duration_ms": 1_000,
+            "segments": [{ "start_ms": 0, "end_ms": 900, "speaker": 1, "text": "네" }],
+            "speakers": [], "corrections": []
+        }))
+        .unwrap()
+    }
+
+    /// Nor while its recording cannot be read: only when there is text that
+    /// would go.
+    #[test]
+    fn a_meeting_is_not_cleared_when_its_recording_cannot_be_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+        assert!(can_be_heard_again(&meeting, folder.path()).is_ok());
+        meeting.transcript = Some(one_line());
+        assert!(can_be_heard_again(&meeting, folder.path()).is_err());
+        std::fs::write(folder.path().join("녹음.wav"), [0; 64]).unwrap();
+        assert!(can_be_heard_again(&meeting, folder.path()).is_err());
+        // Another app's text has no recording: refused as that.
+        meeting.audio_file = "글.txt".to_string();
+        assert!(can_be_heard_again(&meeting, folder.path()).is_ok());
+    }
+
     /// Transcribing again clears what there is before it begins: refused
     /// while that could not be made again, and only for what is there.
     #[test]
@@ -767,14 +819,7 @@ mod tests {
         let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
         // Nothing heard yet: there is nothing to lose, only to wait for.
         assert!(!would_be_lost(&meeting, false, || false));
-        meeting.transcript = Some(
-            serde_json::from_value(serde_json::json!({
-                "model": "m", "language": "ko", "duration_ms": 1_000,
-                "segments": [{ "start_ms": 0, "end_ms": 900, "speaker": 1, "text": "네" }],
-                "speakers": [], "corrections": []
-            }))
-            .unwrap(),
-        );
+        meeting.transcript = Some(one_line());
         assert!(would_be_lost(&meeting, false, || true));
         assert!(!would_be_lost(&meeting, true, || false));
         meeting.minutes = vec![serde_json::from_value(serde_json::json!({
