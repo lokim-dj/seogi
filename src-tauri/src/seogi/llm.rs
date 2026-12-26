@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
+use super::codex;
 use super::platform::{find_program, hide_console};
 
 /// How long one request may take before it is given up on.
@@ -400,6 +401,13 @@ pub fn refuses_model(error: &str) -> bool {
         .any(|sign| error.contains(sign))
 }
 
+/// Whether an error says the Codex here is of a version that cannot be asked
+/// with its tools off ([`codex::ask`]), which is nearly always one too old:
+/// nothing was sent, and updating it helps.
+pub fn codex_too_old(error: &str) -> bool {
+    error.contains(codex::WRONG_VERSION)
+}
+
 /// Whether an error says the user's plan has run out for now.
 pub fn hit_limit(error: &str) -> bool {
     let error = error.to_lowercase();
@@ -415,10 +423,10 @@ pub fn hit_limit(error: &str) -> bool {
 }
 
 /// Whether an error says this way cannot write minutes now at all, so the
-/// next way should: no key, no tool, not signed in, a key or sign-in that is
-/// refused, or a plan or key that has run out.
+/// next way should: no key, no tool or one too old, not signed in, a key or
+/// sign-in that is refused, or a plan or key that has run out.
 pub fn cannot_use(error: &str) -> bool {
-    if hit_limit(error) {
+    if hit_limit(error) || codex_too_old(error) {
         return true;
     }
     let error = error.to_lowercase();
@@ -442,15 +450,24 @@ pub fn cannot_use(error: &str) -> bool {
 }
 
 /// Which of `to_try` writes the minutes after the way at `index` failed
-/// with `error`, or `None` when none should.
+/// with `error`, or `None` when none should. `chosen` is the way the user
+/// chose, which is not in `to_try` when it cannot be used.
 ///
 /// A limit (a plan's usage limit, a key's quota or rate limit) moves only
 /// to a model on this computer: never to another plan or key, not even the
 /// same company's (ADR 0002, 4). The user chose which company sees the
-/// text, and a plan running out is not consent to send it elsewhere. Any
-/// other reason this way cannot be used ([`cannot_use`]) moves to the next.
-pub fn next_way(to_try: &[Provider], index: usize, error: &str) -> Option<usize> {
-    if hit_limit(error) || out_of_credit(error) {
+/// text, and a plan running out is not consent to send it elsewhere. Nor is
+/// a Codex that wants updating ([`codex_too_old`]), when Codex is the way
+/// chosen. Any other reason this way cannot be used ([`cannot_use`]) moves
+/// to the next.
+pub fn next_way(
+    to_try: &[Provider],
+    index: usize,
+    error: &str,
+    chosen: &Provider,
+) -> Option<usize> {
+    let old_and_chosen = codex_too_old(error) && matches!(chosen, Provider::CodexCli { .. });
+    if hit_limit(error) || out_of_credit(error) || old_and_chosen {
         return (index + 1..to_try.len()).find(|&next| to_try[next].is_local());
     }
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
@@ -945,6 +962,8 @@ pub fn trouble_code(error: &str) -> &'static str {
     if error.contains(CUT_OFF) {
         // The model was reached; its answer was longer than it may be.
         "summary_cut_off"
+    } else if codex_too_old(error) {
+        "summary_codex_old"
     } else if signed_out(error) {
         "summary_login"
     } else if wrong_key(error) {
@@ -1379,7 +1398,7 @@ fn text_models(names: Vec<String>) -> Vec<String> {
 /// Runs a command-line tool with `input` on its stdin and returns its
 /// stdout. The tool is killed if it runs past the request timeout, or the
 /// limits [`within`] set.
-fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
+pub(super) fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
     run_tool_watched(command, input, name, None).map(|(stdout, _)| stdout)
 }
 
@@ -1721,43 +1740,6 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
         .ok_or_else(|| anyhow!("Claude Code's answer has no text"))
 }
 
-/// Set once Codex said it does not know the options that keep its
-/// requests light (an old Codex): it is asked the plain way from then on.
-static PLAIN_CODEX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The options that keep a request of the minutes light (#227): the
-/// user's own Codex settings (the tools and servers they connected for
-/// their own work, which every request would start) are not read, the
-/// session is not saved, and the events are printed as they come, so a
-/// request that stalls is seen and the log tells where the time went.
-/// Codex still signs in from its own folder.
-const LIGHT_CODEX: [&str; 5] = [
-    "--ignore-user-config",
-    "--ephemeral",
-    "--json",
-    "-c",
-    "model_reasoning_summary=\"auto\"",
-];
-
-fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
-    let plain = PLAIN_CODEX.load(std::sync::atomic::Ordering::Acquire);
-    match codex_cli_as(model, request, images, !plain) {
-        Err(e) if !plain && is_unknown_option(&format!("{e:#}")) => {
-            warn!(
-                "Codex does not know the options of a light request ({e:#}); asking the plain way"
-            );
-            PLAIN_CODEX.store(true, std::sync::atomic::Ordering::Release);
-            codex_cli_as(model, request, images, false)
-        }
-        other => other,
-    }
-}
-
-/// Whether a tool's error says it was given an option it does not know.
-fn is_unknown_option(error: &str) -> bool {
-    error.contains("unexpected argument") || error.contains("unrecognized")
-}
-
 /// Whether a line of `codex exec --json` shows Codex at work: any event
 /// but one that says it lost the connection and is trying again.
 fn codex_works(line: &str) -> bool {
@@ -1826,13 +1808,11 @@ fn codex_story(timeline: &Timeline) -> (String, u64, u64) {
     (story, read, written)
 }
 
-fn codex_cli_as(
-    model: &str,
-    request: &Request<'_>,
-    images: &[PathBuf],
-    light: bool,
-) -> Result<String> {
-    let codex = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
+/// Asks Codex, with its tools off ([`codex::ask`]). Its events are printed
+/// as they come, so a request that stalls is seen and the log tells where
+/// the time went (#227). Codex signs in from its own folder.
+fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let path = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
     // Requests may run side by side: each needs a folder of its own.
     static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let scratch = std::env::temp_dir().join(format!(
@@ -1846,38 +1826,34 @@ fn codex_cli_as(
     std::fs::create_dir_all(&scratch).context("could not create a scratch folder")?;
     let schema_path = scratch.join("schema.json");
     let answer_path = scratch.join("answer.txt");
+    let prompt = format!("{}\n\n{}", request.system, request.user);
     let result = (|| {
         std::fs::write(&schema_path, request.schema.to_string())?;
-        let mut command = Command::new(codex);
-        command.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"]);
-        if light {
-            command.args(LIGHT_CODEX);
-        }
-        command
-            .arg("--output-schema")
-            .arg(&schema_path)
-            .arg("--output-last-message")
-            .arg(&answer_path)
-            .current_dir(&scratch);
-        if !model.is_empty() {
-            command.args(["--model", model]);
-        }
-        for image in images {
-            command.arg("--image").arg(image);
-        }
-        command.arg("-");
-        let prompt = format!("{}\n\n{}", request.system, request.user);
-        // Watched for quiet only when its events are printed.
-        let work: Option<fn(&str) -> bool> = if light { Some(codex_works) } else { None };
-        let (stdout, timeline) = run_tool_watched(command, &prompt, "Codex", work)?;
-        if light {
-            let (story, read, written) = codex_story(&timeline);
-            count(|tally| {
-                tally.tokens_in += read;
-                tally.tokens_out += written;
-            });
-            info!("Codex: {story}");
-        }
+        let (stdout, timeline) = codex::ask(&path, |mut command| {
+            command.args(["--json", "-c", "model_reasoning_summary=\"auto\""]);
+            // Before another option: `--image` takes every word up to the
+            // next one, the `-` at the end too.
+            for image in images {
+                command.arg("--image").arg(image);
+            }
+            command
+                .arg("--output-schema")
+                .arg(&schema_path)
+                .arg("--output-last-message")
+                .arg(&answer_path)
+                .current_dir(&scratch);
+            if !model.is_empty() {
+                command.args(["--model", model]);
+            }
+            command.arg("-");
+            run_tool_watched(command, &prompt, "Codex", Some(codex_works))
+        })?;
+        let (story, read, written) = codex_story(&timeline);
+        count(|tally| {
+            tally.tokens_in += read;
+            tally.tokens_out += written;
+        });
+        info!("Codex: {story}");
         match std::fs::read_to_string(&answer_path) {
             Ok(answer) => Ok(answer),
             // What Codex said went wrong, so a plan run out or a refused
@@ -2251,11 +2227,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_codex_is_told_by_its_unknown_option() {
-        assert!(is_unknown_option(
-            "Codex failed: error: unexpected argument '--ignore-user-config' found"
-        ));
-        assert!(!is_unknown_option("Codex failed: stream disconnected"));
+    fn only_real_work_counts_as_work() {
         assert!(!codex_works(
             "{\"type\":\"error\",\"message\":\"Reconnecting... 2/5\"}"
         ));
@@ -3147,11 +3119,11 @@ mod tests {
         let list = all.to_try(&claude);
         assert!(list.len() > 2, "{list:?}");
         let local = list.iter().position(Provider::is_local).unwrap();
-        assert_eq!(next_way(&list, 0, LIMIT), Some(local));
+        assert_eq!(next_way(&list, 0, LIMIT, &claude), Some(local));
 
         // Without a model here there is nothing to move to.
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&claude);
-        assert_eq!(next_way(&away, 0, LIMIT), None);
+        assert_eq!(next_way(&away, 0, LIMIT, &claude), None);
 
         // A key's limit or quota likewise stays with the company chosen.
         let key = anthropic_key();
@@ -3161,25 +3133,47 @@ mod tests {
             next_way(
                 &list,
                 0,
-                "Anthropic answered 429 Too Many Requests: rate limit"
+                "Anthropic answered 429 Too Many Requests: rate limit",
+                &key
             ),
             Some(local)
         );
 
+        // Nor does a Codex that wants updating, when it is the way chosen.
+        // When it only stands in for another way, the next one is asked.
+        let old = format!("{} (codex-cli 0.98.0)", codex::WRONG_VERSION);
+        let codex_chosen = Provider::CodexCli {
+            model: String::new(),
+        };
+        let from_codex = all.to_try(&codex_chosen);
+        let here = from_codex.iter().position(Provider::is_local).unwrap();
+        assert_eq!(next_way(&from_codex, 0, &old, &codex_chosen), Some(here));
+        let signed_out = ways(false, true, &["anthropic"], &[]).to_try(&claude);
+        assert!(matches!(signed_out[0], Provider::CodexCli { .. }));
+        assert_eq!(next_way(&signed_out, 0, &old, &claude), Some(1));
+        assert_eq!(next_way(&signed_out, 0, LIMIT, &claude), None);
+        assert!(cannot_use(&old));
+        assert_eq!(trouble_code(&old), "summary_codex_old");
+
         // Other reasons to move on are as they were: the next way.
         assert_eq!(
-            next_way(&list, 0, "Claude Code: Not logged in · Please run /login"),
+            next_way(
+                &list,
+                0,
+                "Claude Code: Not logged in · Please run /login",
+                &key
+            ),
             Some(1)
         );
-        assert_eq!(next_way(&list, 0, "connection refused"), None);
-        assert_eq!(next_way(&list, list.len() - 1, "Not logged in"), None);
+        assert_eq!(next_way(&list, 0, "connection refused", &key), None);
+        assert_eq!(next_way(&list, list.len() - 1, "Not logged in", &key), None);
 
         // A key out of credit is like a limit: never another company.
         let broke =
             "Anthropic answered 400: Your credit balance is too low to access the Anthropic API.";
-        assert_eq!(next_way(&list, 0, broke), Some(local));
+        assert_eq!(next_way(&list, 0, broke, &key), Some(local));
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&key);
-        assert_eq!(next_way(&away, 0, broke), None);
+        assert_eq!(next_way(&away, 0, broke, &key), None);
     }
 
     /// The model on this computer that takes over after a limit is one that
@@ -3200,7 +3194,7 @@ mod tests {
         here.ollama = listed_models(Some(tags.clone())).unwrap();
         here.ollama_remote = remote_models(&tags);
         let list = here.to_try(&claude);
-        let local = next_way(&list, 0, LIMIT).expect("a model here takes over");
+        let local = next_way(&list, 0, LIMIT, &claude).expect("a model here takes over");
         assert_eq!(
             list[local],
             Provider::Ollama {
@@ -3211,7 +3205,7 @@ mod tests {
         let only_cloud = serde_json::json!({ "models": [{ "name": "gpt-oss:120b-cloud" }] });
         let mut away = ways(true, false, &["anthropic"], &[]);
         away.ollama = listed_models(Some(only_cloud)).unwrap();
-        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT), None);
+        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT, &claude), None);
     }
 
     /// When a plan says when its limit resets, that is when the minutes

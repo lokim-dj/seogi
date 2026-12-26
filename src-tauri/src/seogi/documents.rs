@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use specta::Type;
 
 use super::llm::{self, Provider, Request, Secrets};
+use super::refusal::Refusal;
 
 /// The most of one document's text that is read.
 const TEXT_PER_FILE: usize = 20_000;
@@ -108,6 +109,16 @@ fn schema() -> Value {
     })
 }
 
+/// `error`, or for a Codex too old to be asked the refusal that tells the
+/// user to update it.
+fn for_the_screen(error: anyhow::Error) -> anyhow::Error {
+    if llm::codex_too_old(&format!("{error:#}")) {
+        Refusal::CodexOld.into()
+    } else {
+        error
+    }
+}
+
 fn terms_in(answer: &Value) -> Vec<String> {
     answer
         .get("terms")
@@ -175,7 +186,7 @@ pub fn terms_from(
             user: &format!("자료:\n{text}"),
             schema: &schema,
         };
-        let answer = llm::complete(provider, &request, secrets)?;
+        let answer = llm::complete(provider, &request, secrets).map_err(for_the_screen)?;
         // A word the text does not have was made up.
         let haystack = squeezed(&text).to_lowercase();
         terms.extend(
@@ -198,7 +209,7 @@ pub fn terms_from(
                     reason: "pictures_local".to_string(),
                 }));
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(for_the_screen(e)),
         }
     }
 
@@ -268,6 +279,15 @@ mod tests {
         // With text to read the model is asked, and an unreachable one is an
         // error the screen shows.
         assert!(terms_from(&[quote], &provider, &no_secrets, &[]).is_err());
+    }
+
+    #[test]
+    fn a_codex_too_old_is_said_as_that() {
+        let old = anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
+        let said = for_the_screen(old.context("Codex failed")).to_string();
+        assert!(said.starts_with("[seogi:codex_old]"), "{said}");
+        let other = for_the_screen(anyhow!("connection refused")).to_string();
+        assert_eq!(other, "connection refused");
     }
 
     /// Asks a real model; run by hand with `SEOGI_DOCS=<folder>` and
