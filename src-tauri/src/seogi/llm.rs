@@ -2245,10 +2245,6 @@ mod tests {
         assert!(story.contains("turn.completed"), "{story}");
     }
 
-    /// #227: with its events on stdout, Codex's own words for what went
-    /// wrong are what the error says, so a plan run out or a refused model
-    /// is told as such.
-    #[cfg(unix)]
     /// What others on the computer can see of a request, its command line,
     /// says nothing of the meeting.
     #[test]
@@ -2274,6 +2270,10 @@ mod tests {
         assert!(!file.exists());
     }
 
+    /// #227: with its events on stdout, Codex's own words for what went
+    /// wrong are what the error says, so a plan run out or a refused model
+    /// is told as such.
+    #[cfg(unix)]
     #[test]
     fn a_tool_that_fails_in_its_events_says_why() {
         let mut fails = Command::new("sh");
@@ -3240,9 +3240,6 @@ mod tests {
         assert_eq!(next_way(&away, 0, broke, &key), None);
     }
 
-    /// The model on this computer that takes over after a limit is one that
-    /// runs here: Ollama's list is read as #213 reads it, so a cloud model
-    /// or one answered from a remote host never takes over.
     /// What is known to fail is gone past as writing the minutes would: a
     /// chosen Codex too old, or a key with no balance, only to a model here.
     #[test]
@@ -3277,6 +3274,9 @@ mod tests {
         assert!(first_to_write(&to_try, &key, empty).is_some_and(Provider::is_local));
     }
 
+    /// The model on this computer that takes over after a limit is one that
+    /// runs here: Ollama's list is read as #213 reads it, so a cloud model
+    /// or one answered from a remote host never takes over.
     #[test]
     fn the_stand_in_after_a_limit_is_never_a_cloud_model() {
         let claude = Provider::ClaudeCli {

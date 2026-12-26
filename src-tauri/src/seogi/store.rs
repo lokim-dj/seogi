@@ -1357,9 +1357,6 @@ mod tests {
         meeting
     }
 
-    /// #227: a draft goes where the minutes go while they are written, and
-    /// the meeting still wants its minutes; minutes already written (and
-    /// being written again) are not replaced by a draft.
     #[test]
     fn the_log_names_a_meeting_by_its_time() {
         for (line, want) in [
@@ -1384,6 +1381,9 @@ mod tests {
         }
     }
 
+    /// #227: a draft goes where the minutes go while they are written, and
+    /// the meeting still wants its minutes; minutes already written (and
+    /// being written again) are not replaced by a draft.
     #[test]
     fn a_draft_shows_until_the_minutes_take_its_place() {
         let mut meeting = Meeting::new(1_772_000_000_000, Origin::Imported, "a.wav");
