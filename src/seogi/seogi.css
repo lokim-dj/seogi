@@ -314,6 +314,18 @@
   .a-sec {
     margin-top: 30px;
   }
+  .a-sheet {
+    padding-top: 22px;
+  }
+  /* A short window: less air above the tasks, so that more of them show. */
+  @media (max-height: 700px) {
+    .a-sheet {
+      padding-top: 8px;
+    }
+    .a-sheet .a-sec {
+      margin-top: 20px;
+    }
+  }
   .a-sec > h2,
   .a-sec > h3,
   .a-h4 {

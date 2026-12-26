@@ -342,18 +342,19 @@ export function NameSpeakers({
 
   if (!current) {
     const loud = unnamed.filter((s) => (share[s.id] ?? 0) >= QUIET_SHARE);
+    const rename =
+      everyone.length > 0 ? (
+        <button
+          type="button"
+          className={`lnk text-[13.5px] ${unnamed.length > 0 ? "ml-auto" : "mt-1.5"}`}
+          onClick={() => begin("all")}
+        >
+          {t("names.renameSpeakers")}
+        </button>
+      ) : null;
     return (
       <>
         {undoLine}
-        {everyone.length > 0 ? (
-          <button
-            type="button"
-            className="lnk mt-1.5 text-[13.5px]"
-            onClick={() => begin("all")}
-          >
-            {t("names.renameSpeakers")}
-          </button>
-        ) : null}
         {unnamed.length > 0 ? (
           <div className="flex flex-wrap items-center gap-x-3 mt-3 py-2 px-3 rounded-[9px] bg-s1 text-[13.5px]">
             <span>
@@ -366,8 +367,11 @@ export function NameSpeakers({
             >
               {t("names.start")}
             </button>
+            {rename}
           </div>
-        ) : null}
+        ) : (
+          rename
+        )}
       </>
     );
   }
