@@ -450,8 +450,9 @@ impl Secretary {
         };
         let minutes = folder.join(store::MINUTES_NAME);
         let copy = |ending: &str| beside.join(format!("{name} 회의록.{ending}"));
-        let text = std::fs::read_to_string(&minutes)
-            .and_then(|text| std::fs::write(copy("txt"), crate::seogi::render::as_said(&text)));
+        let text = meeting
+            .minutes_document(crate::seogi::render::minutes_text)
+            .map_or(Ok(()), |text| std::fs::write(copy("txt"), text));
         for left in [std::fs::copy(&minutes, copy("md")).map(drop), text] {
             if let Err(e) = left {
                 warn!(

@@ -50,6 +50,28 @@ pub fn minutes_markdown(
     header: &Header,
     marks_ms: &[u64],
 ) -> String {
+    document(minutes, transcript, header, marks_ms, only_text)
+}
+
+/// The same document for a plain text file, its words just as they are:
+/// what [`only_text`] writes for a viewer would be read as it stands.
+pub fn minutes_text(
+    minutes: &Minutes,
+    transcript: &Transcript,
+    header: &Header,
+    marks_ms: &[u64],
+) -> String {
+    document(minutes, transcript, header, marks_ms, str::to_string)
+}
+
+/// The document, its words put in it as `written` has them.
+fn document(
+    minutes: &Minutes,
+    transcript: &Transcript,
+    header: &Header,
+    marks_ms: &[u64],
+    written: fn(&str) -> String,
+) -> String {
     let mut out = String::new();
     let title = if header.title.is_empty() {
         &minutes.title
@@ -244,7 +266,7 @@ pub fn minutes_markdown(
     // told from them once they are in one string.
     let mut done = String::new();
     if folded {
-        done = only_text(&out) + "<details>\n<summary>자세히</summary>\n\n";
+        done = written(&out) + "<details>\n<summary>자세히</summary>\n\n";
         out.clear();
     }
     for section in &rest {
@@ -285,7 +307,7 @@ pub fn minutes_markdown(
     }
 
     if folded {
-        done.push_str(&only_text(&out));
+        done.push_str(&written(&out));
         done.push_str("</details>\n\n");
         out.clear();
     }
@@ -359,7 +381,7 @@ pub fn minutes_markdown(
     }
     out.push_str(&made.join(" · "));
     out.push('\n');
-    let out = done + &only_text(&out);
+    let out = done + &written(&out);
     if transcript.timed() {
         out
     } else {
@@ -379,12 +401,6 @@ fn only_text(markdown: &str) -> String {
     // Not "\<": a backslash in the words before it would undo that.
     TAG.replace_all(&markdown.replace("![", "!\\["), "&lt;$1")
         .into_owned()
-}
-
-/// The minutes document for a plain text file, where what [`only_text`]
-/// writes for a viewer would be read as it stands.
-pub fn as_said(markdown: &str) -> String {
-    markdown.replace("!\\[", "![").replace("&lt;", "<")
 }
 
 /// `markdown` without the times it gives (`` `00:12:34` ``): those of words
@@ -1173,7 +1189,7 @@ mod tests {
     fn a_picture_in_the_words_is_only_text() {
         let (mut minutes, mut transcript) = sample();
         let said = "![도면](https://example.com/a.png) <img src=\"https://example.com/b.png\"> \
-                    \\<img src=https://example.com/c.png> 3 < 5";
+                    \\<img src=https://example.com/c.png> 3 < 5 &lt;b> !\\[그대로]";
         minutes.sections[0].entries[0].text = said.into();
         // A line that starts with a tag of the document's own.
         let folded =
@@ -1203,7 +1219,9 @@ mod tests {
         assert!(markdown.contains("<details>\n<summary>자세히</summary>\n\n"));
         // Still there to read, as it was said.
         assert!(markdown.contains("!\\[도면](https://example.com/a.png) &lt;img src="));
-        let plain = as_said(&markdown);
+        // Plain text has the words as they are, those too that a viewer's
+        // copy would have written itself.
+        let plain = minutes_text(&minutes, &transcript, &Header::default(), &[70_000]);
         assert!(plain.contains(said), "{plain}");
         assert!(plain.contains(folded), "{plain}");
     }
