@@ -131,6 +131,12 @@ impl Secretary {
     /// screen.
     fn saved(&self, meeting: &Meeting, folder: &Path) {
         let mut slot = Self::slot(meeting, folder);
+        let recounted = lock(&self.banner)
+            .as_mut()
+            .is_some_and(|banner| banner.recount(&slot.summary));
+        if recounted {
+            let _ = BannerChanged {}.emit(&self.app);
+        }
         {
             let mut slots = lock(&self.slots);
             if let Some(old) = slots.get(&meeting.id) {
