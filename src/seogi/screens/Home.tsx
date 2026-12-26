@@ -672,7 +672,8 @@ const MENU_ITEM =
   "w-full flex items-center justify-between gap-4 h-8 px-3 border-0 rounded-[6px] bg-transparent text-left text-[13.5px] hover:bg-s2";
 
 /** An event's line with a small × that shows on hover and turns it off,
- *  as the right mouse button's menu does. */
+ *  as the right mouse button's menu does. It is pressed beside its line and
+ *  as high as it, never over that line or the next. */
 function Mutable({
   onMute,
   children,
@@ -686,7 +687,7 @@ function Mutable({
       {children}
       <button
         type="button"
-        className="hit absolute -left-5 top-1/2 -translate-y-1/2 grid place-items-center w-4 h-4 p-0 border-0 bg-transparent t3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute inset-y-0 right-full grid place-items-center w-7 p-0 pl-1 border-0 bg-transparent t3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         aria-label={t("banner.mute")}
         title={t("banner.mute")}
         onClick={onMute}
