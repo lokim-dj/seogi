@@ -1,11 +1,14 @@
 package io.github.lokimdj.seogi.wear
 
+import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -75,5 +78,20 @@ internal suspend fun writeWhileMoving(
         written = true
     } finally {
         watchdog.cancel()
+    }
+}
+
+/**
+ * The task's answer, or null when it took longer than [ms]. One that comes
+ * after all, or after the run was stopped, goes to [late]: a channel opened
+ * then and left open would keep the phone reading from it for nothing.
+ */
+internal suspend fun <T : Any> Task<T>.awaitWithin(ms: Long, late: (T) -> Unit): T? {
+    var got: T? = null
+    try {
+        got = withTimeoutOrNull(ms) { await() }
+        return got
+    } finally {
+        if (got == null) addOnSuccessListener(Runnable::run) { late(it) }
     }
 }

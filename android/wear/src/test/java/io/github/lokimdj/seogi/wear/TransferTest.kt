@@ -1,5 +1,7 @@
 package io.github.lokimdj.seogi.wear
 
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -9,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,6 +68,31 @@ class TransferTest {
         delay(100)
         withTimeout(5_000) { run.cancelAndJoin() }
         assertEquals(0, phone.cut.count)
+    }
+
+    @Test fun anAnswerInTimeIsKept() = runBlocking {
+        val late = mutableListOf<String>()
+        assertEquals("channel", Tasks.forResult("channel").awaitWithin(1_000) { late += it })
+        assertTrue(late.isEmpty())
+    }
+
+    /** Opened after the wait was over: closed, or the phone would go on reading from it. */
+    @Test fun aChannelThatOpensLateIsLetGo() = runBlocking {
+        val late = mutableListOf<String>()
+        val opening = TaskCompletionSource<String>()
+        assertNull(opening.task.awaitWithin(20) { late += it })
+        opening.setResult("channel")
+        assertEquals(listOf("channel"), late)
+    }
+
+    @Test fun soIsOneThatOpensAfterTheRunWasStopped() = runBlocking {
+        val late = mutableListOf<String>()
+        val opening = TaskCompletionSource<String>()
+        val run = launch(Dispatchers.Default) { opening.task.awaitWithin(60_000) { late += it } }
+        delay(50)
+        run.cancelAndJoin()
+        opening.setResult("channel")
+        assertEquals(listOf("channel"), late)
     }
 
     /** However long it takes, a transfer that still moves is never cut. */

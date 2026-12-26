@@ -55,8 +55,8 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val channels = Wearable.getChannelClient(applicationContext)
         val bytes = file.length()
         try {
-            val channel = withTimeoutOrNull(ANSWER_MS) { channels.openChannel(phone.id, Link.recording(startedAt, bytes)).await() }
-                ?: return Result.retry()
+            val channel = channels.openChannel(phone.id, Link.recording(startedAt, bytes))
+                .awaitWithin(ANSWER_MS, late = { channels.close(it) }) ?: return Result.retry()
             try {
                 writeWhileMoving(
                     file, looks = STALL_LOOKS, everyMs = LOOK_MS,
