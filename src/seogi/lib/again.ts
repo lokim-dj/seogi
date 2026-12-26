@@ -5,6 +5,16 @@
 
 import type { Meeting, ReadPart } from "@/bindings";
 
+/** Whether transcribing the recording again can only fail as it did. */
+export function failsAgain(
+  meeting: Pick<Meeting, "status"> & Partial<Pick<Meeting, "error">>,
+): boolean {
+  return (
+    meeting.status === "failed" &&
+    (meeting.error === "too_short" || meeting.error === "cannot_decode")
+  );
+}
+
 /** Which way to try again a meeting with no minutes offers. */
 export function whatAgain(
   meeting: Pick<Meeting, "status" | "transcript"> &
@@ -19,10 +29,10 @@ export function whatAgain(
     meeting.status === "transcribed" ||
     meeting.status === "done";
   if (!settled) return { speech: false, minutes: false };
-  // Under a second of sound (app/recording.rs): transcribing it again only
-  // fails the same way, so there is nothing to offer.
-  if (meeting.status === "failed" && meeting.error === "too_short")
-    return { speech: false, minutes: false };
+  // Under a second of sound (app/recording.rs), or a file nothing here can
+  // read (app/queue.rs): transcribing it again only fails the same way, so
+  // there is nothing to offer.
+  if (failsAgain(meeting)) return { speech: false, minutes: false };
   const heard = (meeting.transcript?.segments.length ?? 0) > 0;
   return { speech: !heard, minutes: heard };
 }
@@ -38,7 +48,8 @@ export function noMinutesWord(
   if (meeting.status === "working") return "rewriting";
   const offer = whatAgain(meeting);
   if (meeting.status === "failed") {
-    if (offer.speech) return "speechFailed";
+    if (offer.speech || meeting.error === "cannot_decode")
+      return "speechFailed";
     if (offer.minutes) return "minutesFailed";
   }
   const gaveUp =
