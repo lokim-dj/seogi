@@ -39,6 +39,10 @@ pub enum Refusal {
     /// The meeting came from another app's text: it has no recording to
     /// play or to transcribe again.
     NoRecording,
+    /// Transcribing again would take away the transcript and minutes there
+    /// are, and nothing on this computer could make them again now: no
+    /// speech model, or no way to write minutes.
+    CannotRedo,
 }
 
 impl Refusal {
@@ -56,6 +60,7 @@ impl Refusal {
             Refusal::TextUnreadable => "text_unreadable",
             Refusal::TextEmpty => "text_empty",
             Refusal::NoRecording => "no_recording",
+            Refusal::CannotRedo => "cannot_redo",
         }
     }
 
@@ -74,6 +79,7 @@ impl Refusal {
             Refusal::TextUnreadable => "the file is not text in UTF-8 or CP949",
             Refusal::TextEmpty => "the file has no words in it",
             Refusal::NoRecording => "the meeting came from text and has no recording",
+            Refusal::CannotRedo => "nothing here could make it again now, so it was kept",
         }
     }
 }

@@ -18,7 +18,7 @@ import {
   doubted,
   faintly,
   reasonsByWeight,
-  sameLine,
+  sameLines,
   settled,
 } from "../../lib/doubts";
 import { clock } from "../../lib/format";
@@ -91,9 +91,10 @@ export function Checks({
   // The line each box is for, wherever that stands by now.
   const boxOf = new Map<Line, Box>();
   const homeless: Box[] = [];
-  for (const box of boxes) {
-    const line = sameLine(all, box);
-    if (line && !boxOf.has(line)) boxOf.set(line, box);
+  const places = sameLines(all, boxes);
+  for (const [at, box] of boxes.entries()) {
+    const line = places[at];
+    if (line) boxOf.set(line, box);
     else if (unsaved(box)) homeless.push(box);
   }
   const everything = showPast || first.length === 0;

@@ -211,6 +211,21 @@ pub fn folder_title(folder: &Path) -> Option<String> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// A line for the log without the names of meetings: a meeting's folder is
+/// written by its time alone, and what is in it by its kind ("2026-11-24 1400
+/// ….json"), whatever error the path came with. The log is what a user sends
+/// when something is wrong, and a meeting is found by its time or id.
+pub fn without_titles(line: &str) -> String {
+    use std::sync::LazyLock;
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(\d{4}-\d{2}-\d{2} \d{4}) [^:\r\n]*?(\.(?:json|md|txt|pdf|png|wav|m4a|mp3|mp4|aac|flac|ogg|opus|webm|3gp|amr|wma|aiff?)\b|[:\r\n]|$)",
+        )
+        .expect("a valid pattern")
+    });
+    NAMED.replace_all(line, "$1 …$2").into_owned()
+}
+
 /// A file's name as a Mac or Windows disk compares it: letter case and the
 /// way Korean letters are put together aside.
 fn name_key(name: &str) -> String {
@@ -1164,7 +1179,7 @@ impl Library {
                 wanted
             }
             Err(e) => {
-                warn!("Could not rename {} ({e})", folder.display());
+                warn!("Could not rename {}: {e}", folder.display());
                 folder.to_path_buf()
             }
         }
@@ -1340,6 +1355,30 @@ mod tests {
         meeting.title = "주간 회의".to_string();
         meeting.duration_ms = 60_000;
         meeting
+    }
+
+    #[test]
+    fn the_log_names_a_meeting_by_its_time() {
+        for (line, want) in [
+            (
+                "Could not recover /가/2026-11-24 1400 한빛 상담 (2): could not read /가/2026-11-24 1400 한빛 상담 (2)/meeting.json: denied",
+                "Could not recover /가/2026-11-24 1400 …: could not read /가/2026-11-24 1400 ….json: denied",
+            ),
+            (
+                r"Could not remove C:\서기\2026-11-24 1400 한빛 상담\회의록 한빛 상담.pdf (in use)",
+                r"Could not remove C:\서기\2026-11-24 1400 ….pdf (in use)",
+            ),
+            (
+                "Renamed the folder of m1 to /가/2026-11-24 1400 한빛 상담",
+                "Renamed the folder of m1 to /가/2026-11-24 1400 …",
+            ),
+            (
+                "[2026-12-27][09:00:00][seogi][INFO] Queued m1 at 2026-11-24 1400",
+                "[2026-12-27][09:00:00][seogi][INFO] Queued m1 at 2026-11-24 1400",
+            ),
+        ] {
+            assert_eq!(without_titles(line), want);
+        }
     }
 
     /// #227: a draft goes where the minutes go while they are written, and

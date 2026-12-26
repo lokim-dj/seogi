@@ -1167,6 +1167,13 @@ pub fn run(cli_args: CliArgs) {
                     .filter(|metadata| {
                         let file_level = FILE_LOG_LEVEL.load(Ordering::Relaxed);
                         metadata.level() <= level_filter_from_u8(file_level)
+                    })
+                    // The file is what a user sends when something is wrong.
+                    .format(|out, line, _record| {
+                        out.finish(format_args!(
+                            "{}",
+                            seogi::store::without_titles(&line.to_string())
+                        ))
                     }),
                     // Stream logs to the webview (via the `log://log` event) so the
                     // debug panel's live log viewer can show them in real time. Only

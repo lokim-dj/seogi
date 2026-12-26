@@ -1160,6 +1160,9 @@ pub struct Readiness {
     /// minutes instead; `None` when the chosen one can, or when nothing can
     /// (then `summary_ready` is false).
     pub summary_fallback: Option<Provider>,
+    /// A signed-in Codex would write the minutes, chosen or standing in, but
+    /// is too old to be asked. Only looked at when it matters.
+    pub codex_old: bool,
     /// The models offered for each signed-in tool, the recommended one
     /// first.
     pub claude_models: Vec<llm::ModelChoice>,
@@ -1227,6 +1230,7 @@ pub async fn seogi_readiness(
         let codex_cli = llm::find_codex_cli().is_some();
         let checks = key_check::Checks::new(secretary.data_dir());
         let summary_key_check = key_of(&config.summary).and_then(|key| checks.get(key));
+        let mut codex_old = false;
         let summary_ready = match &config.summary {
             Provider::Ollama { model, .. } => ollama_models
                 .iter()
@@ -1235,8 +1239,12 @@ pub async fn seogi_readiness(
             Provider::ClaudeCli { .. } => {
                 claude_cli && sign_in::status(Tool::Claude) == SignIn::SignedIn
             }
+            // And of a version that can be asked.
             Provider::CodexCli { .. } => {
-                codex_cli && sign_in::status(Tool::Codex) == SignIn::SignedIn
+                let signed_in = sign_in::status(Tool::Codex) == SignIn::SignedIn;
+                codex_old = signed_in
+                    && llm::find_codex_cli().is_some_and(|path| super::codex::too_old(&path));
+                signed_in && !codex_old
             }
             // A key is needed, and one its company refused, or that could
             // not be checked, is not ready.
@@ -1254,10 +1262,9 @@ pub async fn seogi_readiness(
         let summary_fallback = if summary_ready || key_still_tried {
             None
         } else {
-            llm::Ways::look(&config.summary, &|name| super::secrets::has(name))
-                .to_try(&config.summary)
-                .into_iter()
-                .find(|provider| *provider != config.summary)
+            let (way, gone_past) = secretary.way_to_write_now(&config.summary);
+            codex_old |= gone_past;
+            way.filter(|provider| *provider != config.summary)
         };
 
         let vocabulary_path = config.vocabulary(secretary.data_dir());
@@ -1290,6 +1297,7 @@ pub async fn seogi_readiness(
             summary_key_check,
             summary_model_refused: llm::model_refused(&config.summary),
             summary_fallback,
+            codex_old,
             claude_models: llm::claude_models(),
             codex_models: llm::codex_models(),
             vocabulary_path: vocabulary_path.display().to_string(),
@@ -1332,10 +1340,7 @@ pub async fn seogi_sign_ins(secretary: State<'_, Arc<Secretary>>) -> Result<Sign
     let secretary = secretary.inner().clone();
     off_screen(move || {
         let now = sign_in::statuses();
-        // A sign-in may be the way minutes waiting to be written needed.
-        if now.claude == SignIn::SignedIn || now.codex == SignIn::SignedIn {
-            secretary.minutes_may_go();
-        }
+        secretary.sign_ins_seen(&now);
         Ok(now)
     })
     .await
@@ -1346,8 +1351,18 @@ pub async fn seogi_sign_ins(secretary: State<'_, Arc<Secretary>>) -> Result<Sign
 /// `not_installed` means the tool is not on this computer.
 #[tauri::command]
 #[specta::specta]
-pub async fn seogi_sign_in(tool: Tool, farewell: String) -> Result<(), String> {
-    off_screen(move || sign_in::open_sign_in(tool, &farewell).map_err(text)).await
+pub async fn seogi_sign_in(
+    secretary: State<'_, Arc<Secretary>>,
+    tool: Tool,
+    farewell: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        sign_in::open_sign_in(tool, &farewell).map_err(text)?;
+        secretary.sign_in_opened(tool);
+        Ok(())
+    })
+    .await
 }
 
 /// Where bringing in the phone's recordings from Google Drive stands.

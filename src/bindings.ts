@@ -3807,6 +3807,11 @@ summary_model_refused: boolean;
  */
 summary_fallback: Provider | null; 
 /**
+ * A signed-in Codex would write the minutes, chosen or standing in, but
+ * is too old to be asked. Only looked at when it matters.
+ */
+codex_old: boolean; 
+/**
  * The models offered for each signed-in tool, the recommended one
  * first.
  */

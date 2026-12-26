@@ -81,7 +81,7 @@ export default function SignInRows({
   }, [look]);
 
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting || waiting.again) return;
     const timer = window.setInterval(() => void look(), LOOK_EVERY_MS);
     return () => window.clearInterval(timer);
   }, [waiting, look]);

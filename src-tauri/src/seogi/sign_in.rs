@@ -51,6 +51,52 @@ pub struct SignIns {
     pub codex: SignIn,
 }
 
+/// For how long after a sign-in was opened from Seogi it may be the one a
+/// look finds.
+const SIGNING_IN: Duration = Duration::from_secs(10 * 60);
+
+/// What the last look at the tools found, to tell when one became signed in:
+/// the screen looks every time its window comes to the front.
+#[derive(Default)]
+pub struct Seen {
+    last: Option<SignIns>,
+    /// Signing in again to a tool that says it is signed in: nothing in its
+    /// state tells when that is done.
+    again: Option<(Tool, Instant)>,
+}
+
+impl Seen {
+    /// The sign-in of `tool` was opened.
+    pub fn opened(&mut self, tool: Tool) {
+        if self.last.as_ref().is_some_and(|last| last.has(tool)) {
+            self.again = Some((tool, Instant::now()));
+        }
+    }
+
+    /// Whether a tool is signed in as `now` that was not at the last look, or
+    /// may have been signed in to again since. The first look counts.
+    pub fn signed_in(&mut self, now: &SignIns) -> bool {
+        let last = self.last.replace(now.clone());
+        [Tool::Claude, Tool::Codex].into_iter().any(|tool| {
+            let before = last.as_ref().is_some_and(|last| last.has(tool));
+            let again = self
+                .again
+                .is_some_and(|(which, at)| which == tool && at.elapsed() < SIGNING_IN);
+            now.has(tool) && (!before || again)
+        })
+    }
+}
+
+impl SignIns {
+    fn has(&self, tool: Tool) -> bool {
+        let state = match tool {
+            Tool::Claude => self.claude,
+            Tool::Codex => self.codex,
+        };
+        state == SignIn::SignedIn
+    }
+}
+
 impl Tool {
     fn find(self) -> Option<PathBuf> {
         match self {
@@ -245,6 +291,31 @@ mod tests {
         assert_eq!(Tool::Codex.sign_in_args(), ["login"]);
         assert!(Tool::Claude.install_page().starts_with("https://"));
         assert!(Tool::Codex.install_page().starts_with("https://"));
+    }
+
+    #[test]
+    fn a_look_that_finds_nothing_new_is_no_sign_in() {
+        let tools = |claude, codex| SignIns { claude, codex };
+        let neither = tools(SignIn::SignedOut, SignIn::Missing);
+        let claude = tools(SignIn::SignedIn, SignIn::Missing);
+        let both = tools(SignIn::SignedIn, SignIn::SignedIn);
+        let mut seen = Seen::default();
+        assert!(!seen.signed_in(&neither));
+        seen.opened(Tool::Claude);
+        assert!(!seen.signed_in(&neither));
+        assert!(seen.signed_in(&claude));
+        assert!(!seen.signed_in(&claude));
+        assert!(seen.signed_in(&both));
+        assert!(!seen.signed_in(&both));
+        assert!(!seen.signed_in(&claude));
+        // Signed in to again: the tool said so all along.
+        seen.opened(Tool::Claude);
+        assert!(seen.signed_in(&claude));
+        seen.again = seen.again.map(|(tool, at)| (tool, at - SIGNING_IN));
+        assert!(!seen.signed_in(&claude));
+        // Signed out and in once more.
+        assert!(!seen.signed_in(&neither));
+        assert!(seen.signed_in(&claude));
     }
 
     #[test]

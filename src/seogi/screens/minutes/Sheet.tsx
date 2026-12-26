@@ -95,6 +95,7 @@ export function Sheet({
   const length = useLength();
   const refreshDetail = useSeogi((s) => s.refreshDetail);
   const redoSpeech = useConfirmRedo(meeting);
+  const [redoFailed, setRedoFailed] = useState({ id: "", note: "" });
   // What pressing a key under "no minutes" did, shown only while the meeting
   // is still in the state it describes.
   const [renaming, setRenaming] = useState(false);
@@ -542,12 +543,26 @@ export function Sheet({
                     redoSpeech.ask("speech", () => {
                       void commands
                         .seogiRetranscribe(meeting.id)
-                        .then(() => refreshDetail());
+                        .then((result) => {
+                          setRedoFailed({
+                            id: meeting.id,
+                            note:
+                              result.status === "error"
+                                ? t("failed", { reason: result.error })
+                                : "",
+                          });
+                          return refreshDetail();
+                        });
                     })
                   }
                 >
                   {t("minutes.redoWith", { model: shortModel(redoWith) })}
                 </button>
+                {redoFailed.id === meeting.id && redoFailed.note ? (
+                  <span role="alert" className="block rt">
+                    {redoFailed.note}
+                  </span>
+                ) : null}
               </>
             ) : null}
           </p>

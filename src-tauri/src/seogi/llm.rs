@@ -473,6 +473,24 @@ pub fn next_way(
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
 }
 
+/// The first of `to_try` that would write minutes, going past the ways that
+/// `known` says would only fail (the error each would give), as writing them
+/// goes on after that error ([`next_way`]). `None` when none would.
+pub fn first_to_write<'a>(
+    to_try: &'a [Provider],
+    chosen: &Provider,
+    known: impl Fn(&Provider) -> Option<&'static str>,
+) -> Option<&'a Provider> {
+    let mut index = 0;
+    loop {
+        let way = to_try.get(index)?;
+        let Some(error) = known(way) else {
+            return Some(way);
+        };
+        index = next_way(to_try, index, error, chosen)?;
+    }
+}
+
 /// The furthest ahead a plan's reset is taken to be: a weekly limit's,
 /// with a day to spare. Anything further is read as a mistake.
 pub const MAX_RESET_AHEAD_MS: i64 = 8 * 24 * 3_600_000;
@@ -1620,16 +1638,68 @@ fn image_type(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
-fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
-    let claude = find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
+/// How the files with Claude Code's rules are named: this, and the
+/// [`RULES_RANDOM`] letters and digits `tempfile` ends a name with.
+const RULES_PREFIX: &str = "seogi-claude-";
+const RULES_RANDOM: usize = 6;
+
+/// No request runs this long ([`REQUEST_TIMEOUT`]), of another Seogi either.
+const RULES_LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
+
+/// Removes the files [`claude_command`] left in `dir`, the temporary folder,
+/// when the app was stopped during a request.
+pub(super) fn remove_left_rules(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RULES_PREFIX))
+            .is_some_and(|end| {
+                end.len() == RULES_RANDOM && end.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
+        // Of the entry itself: a link is no file here.
+        let old = || {
+            entry.metadata().is_ok_and(|found| {
+                found.is_file()
+                    && found
+                        .modified()
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > RULES_LEFT_BEHIND))
+            })
+        };
+        if ours && old() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Claude Code asked a plain question: no tools, no project or user settings,
+/// nothing saved, and away from any project folder, so nothing of one is
+/// read. The rules (`system`) may name people, and a command line can be seen
+/// from outside the app: they go in a file only this user may read, which is
+/// removed when the path given back is dropped.
+pub(super) fn claude_command(
+    claude: &std::path::Path,
+    model: &str,
+    system: &str,
+) -> Result<(Command, tempfile::TempPath)> {
+    let mut rules = tempfile::Builder::new()
+        .prefix(RULES_PREFIX)
+        .rand_bytes(RULES_RANDOM)
+        .tempfile()
+        .context("could not make a file for Claude Code")?;
+    rules
+        .write_all(system.as_bytes())
+        .context("could not write the file for Claude Code")?;
+    let rules = rules.into_temp_path();
     let mut command = Command::new(claude);
     command.arg("-p");
     if !model.is_empty() {
         command.args(["--model", model]);
     }
     command
-        // A plain question and answer: no tools, no project or user
-        // settings, nothing saved.
         .args([
             "--tools",
             "",
@@ -1637,10 +1707,17 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
             "--no-session-persistence",
         ])
         .args(["--disable-slash-commands", "--setting-sources", ""])
-        .args(["--system-prompt", request.system])
-        .args(["--json-schema", &request.schema.to_string()])
-        // Away from any project folder, so nothing of one is read.
+        .arg("--system-prompt-file")
+        .arg(&rules)
         .current_dir(std::env::temp_dir());
+    Ok((command, rules))
+}
+
+fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let claude = find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
+    // The file is there until this returns.
+    let (mut command, _rules) = claude_command(&claude, model, request.system)?;
+    command.args(["--json-schema", &request.schema.to_string()]);
     let envelope: Value = if images.is_empty() {
         // Streamed, token by token: a request that stalls goes quiet, and
         // is stopped then (#227). The last record is the result.
@@ -2204,6 +2281,70 @@ mod tests {
         let (story, read, written) = codex_story(&timeline);
         assert_eq!((read, written), (1200, 80));
         assert!(story.contains("turn.completed"), "{story}");
+    }
+
+    /// What others on the computer can see of a request, its command line,
+    /// says nothing of the meeting.
+    #[test]
+    fn claude_is_given_the_rules_in_a_file_only_the_user_can_read() {
+        let system = "이 이름은 적힌 그대로 둔다: 김서윤";
+        let (command, rules) =
+            claude_command(std::path::Path::new("claude"), "sonnet", system).unwrap();
+        let shown: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!shown.join(" ").contains("김서윤"), "{shown:?}");
+        let at = shown.iter().position(|arg| arg == "--system-prompt-file");
+        let file = PathBuf::from(&shown[at.unwrap() + 1]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), system);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        drop(rules);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn only_the_rules_an_old_request_left_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::now() - RULES_LEFT_BEHIND - Duration::from_secs(60);
+        let make = |name: &str, at: std::time::SystemTime| {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        make("seogi-claude-a1B2c3", old);
+        let kept = [
+            "a1B2c3",
+            "my-seogi-claude-a1B2c3",
+            "seogi-claude-a1B2c",
+            "seogi-claude-a1B2c3.txt",
+            "seogi-claude-notes1x",
+            "seogi-claude-한글",
+        ];
+        for name in kept {
+            make(name, old);
+        }
+        make("seogi-claude-Now123", std::time::SystemTime::now());
+        std::fs::create_dir(dir.path().join("seogi-claude-folder")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dir.path().join("a1B2c3"),
+            dir.path().join("seogi-claude-link12"),
+        )
+        .unwrap();
+        // What a request makes has that shape.
+        let (_, rules) = claude_command(std::path::Path::new("claude"), "", "").unwrap();
+        let name = rules.file_name().unwrap().to_str().unwrap().to_string();
+        make(&name, old);
+        let before = std::fs::read_dir(dir.path()).unwrap().count();
+        remove_left_rules(dir.path());
+        assert!(!dir.path().join("seogi-claude-a1B2c3").exists());
+        assert!(!dir.path().join(&name).exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), before - 2);
     }
 
     /// #227: with its events on stdout, Codex's own words for what went
@@ -3174,6 +3315,40 @@ mod tests {
         assert_eq!(next_way(&list, 0, broke, &key), Some(local));
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&key);
         assert_eq!(next_way(&away, 0, broke, &key), None);
+    }
+
+    /// What is known to fail is gone past as writing the minutes would: a
+    /// chosen Codex too old, or a key with no balance, only to a model here.
+    #[test]
+    fn the_way_that_would_write_is_the_one_writing_ends_at() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let old = |way: &Provider| {
+            matches!(way, Provider::CodexCli { .. }).then_some(codex::WRONG_VERSION)
+        };
+        let writes = |ways: Ways, chosen: &Provider| {
+            first_to_write(&ways.to_try(chosen), chosen, old).map(Provider::label)
+        };
+        assert_eq!(writes(ways(true, true, &["openai"], &[]), &codex), None);
+        assert_eq!(
+            writes(ways(true, true, &[], &["gemma3:12b"]), &codex).as_deref(),
+            Some("ollama gemma3:12b")
+        );
+        // Signed out of Claude, an old Codex is gone past to whatever is next.
+        assert_eq!(writes(ways(false, true, &[], &[]), &claude), None);
+        let key = writes(ways(false, true, &["anthropic"], &[]), &claude);
+        assert_eq!(key, key_way("anthropic").map(|way| way.label()));
+
+        let empty = |way: &Provider| way.costs_per_call().then_some("credit balance");
+        let key = key_way("anthropic").unwrap();
+        let to_try = ways(true, true, &["anthropic"], &[]).to_try(&key);
+        assert_eq!(first_to_write(&to_try, &key, empty), None);
+        let to_try = ways(true, true, &["anthropic"], &["gemma3:12b"]).to_try(&key);
+        assert!(first_to_write(&to_try, &key, empty).is_some_and(Provider::is_local));
     }
 
     /// The model on this computer that takes over after a limit is one that
