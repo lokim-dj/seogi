@@ -1655,25 +1655,85 @@ await flow(
 );
 
 await flow(
-  "a recording that cannot be read is not offered again",
+  "a recording that could not be read can be tried again",
   "minutes-failed",
-  async (page) => {
+  async (page, called) => {
     await page.getByText(/이 파일은 읽을 수 없습니다/).waitFor();
     await page.getByRole("button", { name: "더 보기" }).first().click();
-    await page.getByRole("menuitem", { name: "폴더 열기" }).waitFor();
-    expect(
-      (await page.getByText("다시 받아쓰기", { exact: true }).count()) === 0,
-      "transcribing it again is still offered",
-    );
+    await page.getByRole("menuitem", { name: "다시 받아쓰기" }).waitFor();
     await page.keyboard.press("Escape");
     await page.getByText("이번 회의 정보", { exact: true }).click();
-    await page.getByRole("region", { name: "이번 회의 정보" }).waitFor();
+    await page.getByRole("button", { name: "받아쓰기부터 다시" }).waitFor();
+    await page
+      .getByRole("button", { name: "다시 받아쓰기", exact: true })
+      .click();
+    await page.waitForTimeout(300);
+    expect(await called("seogi_retranscribe"), "it was not transcribed again");
+  },
+);
+
+await flow(
+  "a name typed while another is being saved is kept",
+  "minutes",
+  async (page, called) => {
+    await page.getByRole("button", { name: "말한 사람 이름 바꾸기" }).click();
+    const list = page.getByRole("region", { name: "말한 사람 이름 바꾸기" });
+    // Saving takes a while.
+    await page.evaluate(() => {
+      const inside = window.__TAURI_INTERNALS__;
+      const invoke = inside.invoke;
+      inside.invoke = async (command, ...rest) => {
+        if (command === "seogi_name_speaker")
+          await new Promise((done) => setTimeout(done, 1000));
+        return invoke(command, ...rest);
+      };
+    });
+    const box = list.getByRole("textbox", { name: "이름 입력" });
+    await list
+      .getByRole("group", { name: "말한 사람 3 이름 바꾸기" })
+      .getByRole("button", { name: "이서진", exact: true })
+      .click();
+    await box.first().fill("한별");
+    await box.first().press("Enter");
+    expect((await box.first().inputValue()) === "한별", "the name was lost");
+    await list.getByRole("group", { name: "이서진 이름 바꾸기" }).waitFor();
     expect(
-      (await page
-        .getByRole("button", { name: "받아쓰기부터 다시" })
-        .count()) === 0,
-      "it is still offered with the meeting's details",
+      (await box.first().inputValue()) === "한별",
+      "the name was lost once the other was saved",
     );
+    await box.first().press("Enter");
+    await list.getByRole("group", { name: "한별 이름 바꾸기" }).waitFor();
+    expect(
+      await called("seogi_name_speaker", (a) => a.name === "한별"),
+      "the kept name could not be given",
+    );
+  },
+);
+
+await flow(
+  "with one dialog over another, Escape closes only the one on top",
+  "minutes",
+  async (page) => {
+    await page.locator("[data-card-open]").click();
+    const card = page.getByRole("dialog", { name: "한 장 요약" });
+    await card.waitFor();
+    // Behind the card, so not with the mouse.
+    await page
+      .getByRole("button", { name: "더 보기" })
+      .first()
+      .evaluate((key) => key.click());
+    await page
+      .getByRole("menuitem", { name: "휴지통으로 옮기기" })
+      .evaluate((key) => key.click());
+    const dialogs = page.locator('[role="dialog"], [role="alertdialog"]');
+    await page.waitForTimeout(200);
+    expect((await dialogs.count()) === 2, "the second dialog did not open");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    expect((await dialogs.count()) === 1, "Escape did not close just one");
+    expect(await card.isVisible(), "the one underneath was closed");
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
   },
 );
 
@@ -1702,7 +1762,7 @@ await flow(
       .getByRole("button", { name: "바꾸기", exact: true })
       .first()
       .click();
-    await page.getByText("지난 회의는 전 폴더에 그대로 있어요").waitFor();
+    await page.getByText("지난 회의는 전 폴더에 그대로 있고").waitFor();
     expect(
       await called("seogi_set_config", (a) =>
         a.after.library_dir.endsWith("새 회의 보관"),
