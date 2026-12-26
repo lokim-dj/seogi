@@ -493,20 +493,19 @@ export default function Settings() {
             });
   // A key not known to be wrong is still tried first: its own line says
   // what is unknown about it, and no other way is named.
+  const mayWrite = summaryReady || (!!keyTrouble && keyTrouble !== "wrong");
+  const noWay = !mayWrite && !fallback && mode !== "local" && !!readiness;
+  // An old Codex writes again once updated, chosen or standing by.
+  const codexNote =
+    noWay && readiness.codex_old ? t("trouble.summary_codex_old") : null;
   const fallbackNote =
-    summaryReady || (keyTrouble && keyTrouble !== "wrong")
-      ? null
-      : fallback
-        ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
-            way: fallbackWay,
-          })
-        : mode !== "local" && readiness
-          ? t(
-              readiness.codex_old
-                ? "trouble.summary_codex_old"
-                : "settings.noWay",
-            )
-          : null;
+    !mayWrite && fallback
+      ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
+          way: fallbackWay,
+        })
+      : noWay && !(codexNote && config.summary.kind === "codex_cli")
+        ? t("settings.noWay")
+        : null;
 
   const speechPercent = readiness
     ? Math.round(downloads[readiness.speech_model] ?? -1)
@@ -876,6 +875,9 @@ export default function Settings() {
                         <span className={`block ${fallback ? "t2" : "rt"}`}>
                           {fallbackNote}
                         </span>
+                      ) : null}
+                      {codexNote ? (
+                        <span className="block rt">{codexNote}</span>
                       ) : null}
                       {tried && tried !== "asking" ? (
                         <span className={`block ${tried.ok ? "t2" : "rt"}`}>
