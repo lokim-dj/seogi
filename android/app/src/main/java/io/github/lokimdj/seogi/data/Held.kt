@@ -33,5 +33,22 @@ enum class Held {
                 else -> QUEUE
             }
         }
+
+        /**
+         * Whether a tap on [r] tries it again. Not one that goes nowhere
+         * before the first login, nor one whose file is gone: there is
+         * nothing left to send.
+         */
+        fun triesAgain(r: Recording, account: String?): Boolean =
+            r.upload == UploadState.FAILED && r.error != UploadError.MISSING_ON_PHONE &&
+                of(r, account, wifiOnly = false, net = Net.UNMETERED) != ON_PHONE
+
+        /**
+         * Google was out of reach and the queue sits out the wait after that,
+         * though by now it could go: worth trying at once while the user looks.
+         */
+        fun couldGoNow(all: List<Recording>, account: String?, wifiOnly: Boolean, net: Net): Boolean =
+            account != null && net != Net.NONE && !(wifiOnly && net == Net.METERED) &&
+                all.any { it.upload == UploadState.FAILED && it.error == UploadError.OFFLINE }
     }
 }

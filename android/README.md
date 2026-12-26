@@ -76,7 +76,9 @@ secret is in the app.
   200 MB free and stops (saving what it has) when room runs short. If that fails, the ADTS stream itself is
   kept as `.aac`. The app never changes or deletes that file afterwards.
 - Uploads run in one WorkManager queue with Drive's resumable upload, 8 MB at a
-  time; an interrupted upload continues from the last piece. A small JSON with
+  time; an interrupted upload continues from the last piece. One that did not
+  reach Google waits longer each time, but goes at once when Seogi is opened
+  or the network changes while it is open. A small JSON with
   the start time, length, important marks, calendar title, phone and SHA-256
   goes next to each recording.
 

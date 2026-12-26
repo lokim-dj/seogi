@@ -39,11 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
+import io.github.lokimdj.seogi.data.Held
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.Edits
 import io.github.lokimdj.seogi.data.ListEntry
@@ -248,7 +250,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             app.store.tryAgain(r)
-            UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.APPEND)
+            UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.NOW)
         }
     }
 
@@ -520,6 +522,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+        // To the front, or the network changed meanwhile: an upload that only
+        // sits out a wait goes now, so "인터넷 기다림" is never said for nothing.
+        LifecycleResumeEffect(net) {
+            if (Held.couldGoNow(app.store.all.value, settings.email.value, settings.wifiOnly.value, net)) {
+                UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.NOW)
+            }
+            onPauseOrDispose {}
+        }
         // Installed while Seogi stayed open: the line in the settings goes.
         LaunchedEffect(screen == Screen.SETTINGS, watchOffer == null) {
             if (screen == Screen.SETTINGS && watchOffer == null) watches = WatchInstall.missing(this@MainActivity)

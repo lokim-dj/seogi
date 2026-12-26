@@ -18,12 +18,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.Held
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.Net
-import io.github.lokimdj.seogi.data.UploadState
 
 /**
  * Every meeting: the recordings made here with their upload state, and the
@@ -110,7 +110,7 @@ fun UploadsScreen(
                         e.title, l.state, l.sub, l.color, l.quiet, l.progress,
                         onClick = when {
                             e.meeting != null -> ({ onOpen(e) })
-                            r != null && account != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
+                            r != null && Held.triesAgain(r, account) -> ({ onRetry(r) })
                             ComputerSeen.waitsForComputer(e, account, computer) -> onGuide
                             else -> null
                         },

@@ -6,6 +6,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.lokimdj.seogi.SeogiApp
 import java.util.concurrent.TimeUnit
@@ -19,9 +20,19 @@ object UploadQueue {
         APPEND,
         /** The network setting changed: start over with the new rule (uploads resume). */
         REPLACE,
+        /** Asked for, or possible again: after what is running, else at once, not after the wait a failure left behind. */
+        NOW,
     }
 
     fun enqueue(context: Context, mode: Mode) {
+        if (mode == Mode.NOW) {
+            val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(NAME)
+            infos.addListener({
+                val running = try { infos.get().any { it.state == WorkInfo.State.RUNNING } } catch (_: Exception) { true }
+                enqueue(context, if (running) Mode.APPEND else Mode.REPLACE)
+            }, Runnable::run)
+            return
+        }
         val app = context.applicationContext as SeogiApp
         val network = if (app.settings.wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED
         val work = OneTimeWorkRequestBuilder<UploadWorker>()
@@ -31,7 +42,7 @@ object UploadQueue {
         val policy = when (mode) {
             Mode.KEEP -> ExistingWorkPolicy.KEEP
             Mode.APPEND -> ExistingWorkPolicy.APPEND_OR_REPLACE
-            Mode.REPLACE -> ExistingWorkPolicy.REPLACE
+            Mode.REPLACE, Mode.NOW -> ExistingWorkPolicy.REPLACE
         }
         WorkManager.getInstance(context).enqueueUniqueWork(NAME, policy, work)
     }

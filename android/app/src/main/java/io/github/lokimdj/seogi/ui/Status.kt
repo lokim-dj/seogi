@@ -89,7 +89,9 @@ fun lineText(
         UploadState.WAITING, UploadState.FAILED -> {
             val why = reason(r.error)
             val auto = r.error?.retriesByItself ?: true
-            if (detailed) {
+            if (!Held.triesAgain(r, account)) {
+                LineText(why, p.rt, false, base, null)
+            } else if (detailed) {
                 val sub = stringResource(if (auto) R.string.sub_failed_auto else R.string.sub_failed, why)
                 LineText(stringResource(R.string.st_retry_now), p.rt, false, "$base · $sub", null)
             } else {

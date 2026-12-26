@@ -5,7 +5,9 @@ import io.github.lokimdj.seogi.data.Net
 import io.github.lokimdj.seogi.data.UploadError
 import io.github.lokimdj.seogi.data.UploadState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HeldTest {
@@ -34,6 +36,29 @@ class HeldTest {
         assertEquals(Held.QUEUE, held(waiting, wifiOnly = true))
         assertEquals("cut off half way, tried again by itself", Held.INTERNET, held(failed(UploadError.OFFLINE)))
         assertEquals(Held.WIFI, held(failed(UploadError.OFFLINE), wifiOnly = true, net = Net.METERED))
+    }
+
+    @Test fun aTapTriesAgainOnlyWhatCanStillGo() {
+        val me = "me@example.com"
+        listOf(UploadError.SERVER, UploadError.DRIVE_FULL, UploadError.OFFLINE, UploadError.NEED_LOGIN).forEach {
+            assertTrue("$it", Held.triesAgain(failed(it), me))
+        }
+        assertTrue("a red line without a login leads to the login", Held.triesAgain(failed(UploadError.SERVER), null))
+        assertFalse("never signed in: calm, the login line is above", Held.triesAgain(failed(UploadError.NEED_LOGIN), null))
+        listOf(me, null).forEach { assertFalse("the file is gone", Held.triesAgain(failed(UploadError.MISSING_ON_PHONE), it)) }
+        assertFalse(Held.triesAgain(waiting, me))
+    }
+
+    @Test fun goesAtOnceWhenTheInternetIsBack() {
+        fun now(vararg r: io.github.lokimdj.seogi.data.Recording, account: String? = "", wifiOnly: Boolean = false, net: Net = Net.METERED) =
+            Held.couldGoNow(r.toList(), account, wifiOnly, net)
+        val offline = failed(UploadError.OFFLINE)
+        assertTrue(now(waiting, offline))
+        assertTrue(now(offline, wifiOnly = true, net = Net.UNMETERED))
+        assertFalse(now(offline, net = Net.NONE))
+        assertFalse("its rule holds it, not the wait", now(offline, wifiOnly = true))
+        assertFalse(now(offline, account = null))
+        assertFalse(now(waiting, failed(UploadError.SERVER), failed(UploadError.DRIVE_FULL)))
     }
 
     @Test fun realFailuresStayFailures() {
