@@ -205,8 +205,9 @@ export function TalkShare({
  * speaker's lines to hear, one at a time, each given a name or "모르겠어요";
  * when four agree the whole speaker becomes that person on a press, and the
  * lines given someone else go to that one. What was just done can be put
- * back once. Opened from the line "N명에 이름이 없어요" for the unnamed, or
- * from "말한 사람 이름 바꾸기" for everyone.
+ * back once. Opened from the line "N명에 이름이 없어요" for the unnamed.
+ * "말한 사람 이름 바꾸기" lists everyone to be given a name directly, with
+ * the listening one press away.
  */
 export function NameSpeakers({
   meeting,
@@ -219,8 +220,9 @@ export function NameSpeakers({
 }) {
   const { t } = useTranslation(NS);
   const refreshDetail = useSeogi((s) => s.refreshDetail);
-  // Who is being asked about: the unnamed only, or everyone.
-  const [open, setOpen] = useState<false | "unnamed" | "all">(false);
+  // Who is being asked about, the unnamed only or everyone; or everyone
+  // listed to be renamed directly.
+  const [open, setOpen] = useState<false | "unnamed" | "all" | "list">(false);
   // Speakers seen this round (named or skipped), and those there when it
   // began (a speaker made by moving a line is not asked about).
   const [seen, setSeen] = useState<number[]>([]);
@@ -235,7 +237,7 @@ export function NameSpeakers({
     now: Naming;
     said: string;
     speaker: number;
-    who: "unnamed" | "all";
+    who: "unnamed" | "all" | "list";
   } | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [said, setSaid] = useState("");
@@ -254,12 +256,13 @@ export function NameSpeakers({
 
   const everyone = speakerQueue(speakers, share, "all", isUnnamed, [], null);
   const unnamed = speakerQueue(speakers, share, "unnamed", isUnnamed, [], null);
-  const queue = open
-    ? speakerQueue(speakers, share, open, isUnnamed, seen, from)
-    : [];
+  const queue =
+    open && open !== "list"
+      ? speakerQueue(speakers, share, open, isUnnamed, seen, from)
+      : [];
   const current = queue[0];
 
-  const begin = (who: "unnamed" | "all") => {
+  const begin = (who: "unnamed" | "all" | "list") => {
     setSeen([]);
     setFrom(speakers.map((s) => s.id));
     setTyped([]);
@@ -340,6 +343,25 @@ export function NameSpeakers({
       </div>
     ) : null;
 
+  if (open === "list") {
+    return (
+      <>
+        {undoLine}
+        <SpeakerList
+          meeting={meeting}
+          speakers={everyone}
+          share={share}
+          onNamed={(id, kept, now, text) => settled(id, kept, now, text, false)}
+          onListen={() => begin("all")}
+          onClose={() => {
+            setUndo(null);
+            setSaid("");
+            setOpen(false);
+          }}
+        />
+      </>
+    );
+  }
   if (!current) {
     const loud = unnamed.filter((s) => (share[s.id] ?? 0) >= QUIET_SHARE);
     const rename =
@@ -347,7 +369,7 @@ export function NameSpeakers({
         <button
           type="button"
           className={`lnk text-[13.5px] ${unnamed.length > 0 ? "ml-auto" : "mt-1.5"}`}
-          onClick={() => begin("all")}
+          onClick={() => begin("list")}
         >
           {t("names.renameSpeakers")}
         </button>
@@ -400,6 +422,124 @@ export function NameSpeakers({
         }}
       />
     </>
+  );
+}
+
+/** Everyone who spoke, each with the names to give them: one pressed or
+ *  typed is given at once, to the whole meeting. */
+function SpeakerList({
+  meeting,
+  speakers,
+  share,
+  onNamed,
+  onListen,
+  onClose,
+}: {
+  meeting: Meeting;
+  speakers: { id: number; name: string }[];
+  share: Record<number, number>;
+  /** A speaker was named: who said what before it and just after, and what
+   *  to say of it. */
+  onNamed: (id: number, kept: Naming, now: Naming | null, said: string) => void;
+  /** Finding out whose voice it is by listening, one speaker at a time. */
+  onListen: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(NS);
+  const speakerName = useSpeakerName();
+  const refreshDetail = useSeogi((s) => s.refreshDetail);
+  const [working, setWorking] = useState(false);
+  const [trouble, setTrouble] = useState("");
+  const transcript = meeting.transcript;
+  if (!transcript) return null;
+  const tones = tonesOf(transcript);
+
+  const give = async (speaker: { id: number; name: string }, name: string) => {
+    if (working) return;
+    const kept = keptNaming(transcript, meeting.minutes ?? []);
+    setWorking(true);
+    setTrouble("");
+    const result = await commands.seogiNameSpeaker(
+      meeting.id,
+      speaker.id,
+      name,
+      "all",
+      0,
+      0,
+    );
+    await refreshDetail();
+    setWorking(false);
+    if (result.status === "error") {
+      setTrouble(t("failed", { reason: result.error }));
+      return;
+    }
+    const fresh = useSeogi.getState().detail;
+    onNamed(
+      speaker.id,
+      kept,
+      fresh?.id === meeting.id && fresh.transcript
+        ? keptNaming(fresh.transcript, fresh.minutes ?? [])
+        : null,
+      t("names.settled", {
+        speaker: speakerName(speaker.name),
+        nameRo: withRo(name),
+      }),
+    );
+  };
+
+  return (
+    <section
+      aria-label={t("names.title")}
+      className="mt-3 py-2.5 px-4 rounded-[10px] bg-s1 text-[13.5px]"
+    >
+      <div className="flex gap-3 text-[13px]">
+        <button
+          type="button"
+          className="lnk text-[13px]"
+          disabled={working}
+          onClick={onListen}
+        >
+          {t("names.start")}
+        </button>
+        <button
+          type="button"
+          className="lnk ml-auto text-[13px] !text-t3"
+          disabled={working}
+          onClick={onClose}
+        >
+          {t("names.cancel")}
+        </button>
+      </div>
+      {speakers.map((speaker) => (
+        <div
+          key={speaker.id}
+          role="group"
+          aria-label={t("names.change", { name: speakerName(speaker.name) })}
+          className="grid grid-cols-[minmax(0,150px)_minmax(0,1fr)] items-center gap-3 mt-2 pt-2 border-t border-line"
+        >
+          <span className="flex items-center gap-1 min-w-0">
+            <span
+              className="inline-flex"
+              style={{ color: `var(--sp${tones.get(speaker.id) ?? 1})` }}
+            >
+              <Mark size={10} tight color="currentColor" className="block" />
+            </span>
+            <span className="truncate">{speakerName(speaker.name)}</span>
+            <span className="tab t3">{`${Math.round(share[speaker.id] ?? 0)}%`}</span>
+          </span>
+          <NamePicker
+            meeting={meeting}
+            current={speaker.name}
+            onPick={(name) => void give(speaker, name)}
+          />
+        </div>
+      ))}
+      {trouble ? (
+        <p role="alert" className="m-0 mt-1.5 text-[13px] rt">
+          {trouble}
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -855,7 +995,7 @@ export function SpeakerNamer({
             type="button"
             aria-pressed={scope === option}
             onClick={() => setScope(option)}
-            className={`p-0 border-0 bg-transparent ${
+            className={`hit p-0 border-0 bg-transparent ${
               scope === option ? "t1 underline underline-offset-4" : "t3"
             }`}
           >
