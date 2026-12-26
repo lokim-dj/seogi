@@ -11,6 +11,9 @@ const CAN_FOCUS =
  *  keyboard back to that key, as the menu itself is gone by then. */
 const MENU_KEY = '[aria-haspopup="menu"][aria-expanded="true"]';
 
+/** The dialogs open now, the last on top: only that one takes the keys. */
+const open: symbol[] = [];
+
 /** For the dialog's own component: `panel` is the box Tab stays in. */
 export function useModal(
   panel: RefObject<HTMLElement | null>,
@@ -25,11 +28,15 @@ export function useModal(
   close.current = onClose;
 
   useEffect(() => {
+    const me = Symbol();
+    open.push(me);
     const onKey = (event: KeyboardEvent) => {
+      if (open[open.length - 1] !== me) return;
       // A Korean syllable still being put together takes the key itself.
       if (event.isComposing) return;
       if (event.key === "Escape") {
-        event.stopPropagation();
+        // Nor the dialog under this one, which listens in the same place.
+        event.stopImmediatePropagation();
         close.current();
       }
       const box = panel.current;
@@ -50,7 +57,10 @@ export function useModal(
       keys[event.shiftKey ? keys.length - 1 : 0]?.focus();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => {
+      open.splice(open.indexOf(me), 1);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [panel]);
 
   useEffect(
