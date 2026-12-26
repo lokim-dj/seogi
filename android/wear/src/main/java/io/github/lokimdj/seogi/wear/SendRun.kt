@@ -70,10 +70,17 @@ class SendRun(
         /**
          * Android ended the run because a background job may take no longer,
          * not because the transfer stood still: it goes across only with the
-         * app on the screen. Not when a day's share of background work was
-         * used up, which can hit a short recording just as well.
+         * app on the screen. A day's share of background work that is used up
+         * can hit a short recording just as well, so then only a transfer
+         * that had gone on for long ([ranMs]) counts.
          */
-        fun cutByLimit(stopReason: Int, held: Boolean): Boolean =
-            !held && stopReason == WorkInfo.STOP_REASON_TIMEOUT
+        fun cutByLimit(stopReason: Int, held: Boolean, ranMs: Long): Boolean = !held && when (stopReason) {
+            WorkInfo.STOP_REASON_TIMEOUT -> true
+            WorkInfo.STOP_REASON_QUOTA -> ranMs >= LONG_MS
+            else -> false
+        }
+
+        /** Close to the ten minutes a run gets: the next one would hardly fare better. */
+        private const val LONG_MS = 8 * 60_000L
     }
 }

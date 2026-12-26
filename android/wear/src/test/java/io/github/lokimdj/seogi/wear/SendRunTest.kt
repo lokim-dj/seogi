@@ -163,10 +163,19 @@ class SendRunTest {
     @Test fun nothingWaiting() = assertEquals(After.Nothing, run())
 
     @Test fun onlyAndroidsLimitAsksForTheScreen() {
-        assertTrue(SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, held = false))
-        assertFalse("a short one can be hit by it", SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, held = false))
-        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, held = true))
-        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_CANCELLED_BY_APP, held = false))
-        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_NOT_STOPPED, held = false))
+        fun cut(why: Int, held: Boolean = false) = SendRun.cutByLimit(why, held, ranMs = 9 * 60_000)
+        assertTrue(cut(WorkInfo.STOP_REASON_TIMEOUT))
+        assertTrue("however little of it was the transfer", SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, false, 0))
+        assertFalse(cut(WorkInfo.STOP_REASON_TIMEOUT, held = true))
+        assertFalse(cut(WorkInfo.STOP_REASON_QUOTA, held = true))
+        assertFalse(cut(WorkInfo.STOP_REASON_CANCELLED_BY_APP))
+        assertFalse(cut(WorkInfo.STOP_REASON_NOT_STOPPED))
+    }
+
+    /** The day's share of background work can end any recording: only one that had gone on for long is too long. */
+    @Test fun aUsedUpQuotaNotesALongTransferOnly() {
+        assertTrue(SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, false, 8 * 60_000))
+        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, false, 8 * 60_000 - 1))
+        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, false, 0))
     }
 }

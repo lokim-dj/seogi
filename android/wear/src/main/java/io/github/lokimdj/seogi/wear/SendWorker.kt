@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
@@ -87,9 +88,11 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private suspend fun send(phone: String, startedAt: Long, file: File): Boolean {
         holdForeground()
         val channels = Wearable.getChannelClient(applicationContext)
+        var began: Long? = null
         try {
             val channel = channels.openChannel(phone, Link.recording(startedAt, file.length()))
                 .awaitWithin(ANSWER_MS, late = { channels.close(it) }) ?: return false
+            began = SystemClock.elapsedRealtime()
             try {
                 writeWhileMoving(
                     file, looks = STALL_LOOKS, everyMs = LOOK_MS,
@@ -104,7 +107,7 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         } catch (e: Exception) {
             if (!currentCoroutineContext().isActive) {
-                if (SendRun.cutByLimit(stopReason, held)) outbox.cut(startedAt)
+                if (SendRun.cutByLimit(stopReason, held, ranMs = began?.let { SystemClock.elapsedRealtime() - it } ?: 0)) outbox.cut(startedAt)
                 throw e
             }
         }
