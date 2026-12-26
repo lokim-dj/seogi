@@ -113,6 +113,17 @@ pub fn ask<T>(codex: &Path, run: impl Fn(Command) -> Result<T>) -> Result<T> {
     }
 }
 
+/// Whether the Codex here is still the one that `error` says cannot be
+/// asked: it says the same version now.
+pub fn still_refused(codex: &Path, error: &str) -> bool {
+    version(codex).is_ok_and(|said| {
+        let refused = format!("{WRONG_VERSION} ({}", said.trim());
+        error
+            .split_once(&refused)
+            .is_some_and(|(_, rest)| rest.starts_with([')', ',']))
+    })
+}
+
 /// What `codex exec` is started with, the features in `gone` not named.
 fn arguments(gone: &[&str]) -> Vec<&'static str> {
     let mut arguments = vec!["exec"];
@@ -238,6 +249,12 @@ mod tests {
         let error = format!("{:#}", ask(&codex, run).unwrap_err());
         assert!(error.contains(WRONG_VERSION), "{error}");
         assert!(!old.path().join("asked").exists(), "it was asked");
+        assert!(still_refused(&codex, &error));
+        let updated = tempfile::tempdir().unwrap();
+        for version in ["0.180.0", "0.146.0-beta", "0.14"] {
+            let codex = stand_in(updated.path(), version, "none");
+            assert!(!still_refused(&codex, &error), "{version}");
+        }
 
         let new = tempfile::tempdir().unwrap();
         let codex = stand_in(new.path(), "0.200.0", "view_image");
@@ -256,5 +273,6 @@ mod tests {
         assert!(error.contains(WRONG_VERSION), "{error}");
         let asked = std::fs::read_to_string(newer.path().join("asked")).unwrap();
         assert_eq!(asked.lines().count(), 1, "{asked}");
+        assert!(still_refused(&codex, &error));
     }
 }

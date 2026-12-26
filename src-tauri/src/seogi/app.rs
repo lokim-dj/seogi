@@ -232,9 +232,6 @@ struct Trouble {
     /// When a signed-in plan's limit resets, in milliseconds, for minutes
     /// that wait it out ([`wait_out_limit`]).
     resets_at_ms: Option<i64>,
-    /// Whether a model on this computer was tried too, for minutes that
-    /// wait for Codex to be updated ([`wait_for_codex`]).
-    ran_here: bool,
 }
 
 impl Trouble {
@@ -244,7 +241,6 @@ impl Trouble {
             detail: format!("{error:#}"),
             retry,
             resets_at_ms: None,
-            ran_here: false,
         }
     }
 }
@@ -285,6 +281,9 @@ pub struct Secretary {
     /// The reset last told of for minutes waiting out a plan's limit, so
     /// meetings waiting for the same reset are told of once.
     limit_told: Mutex<i64>,
+    /// The meetings waiting for Codex to be updated, each with the ways
+    /// that failed when they were last tried.
+    codex_waits: Mutex<HashMap<String, Vec<Provider>>>,
     /// The meeting shortcuts the system holds now; also held for the whole
     /// of a shortcut change.
     shortcuts: Mutex<recording::HeldShortcuts>,
@@ -365,19 +364,13 @@ fn wait_out_limit(meeting: &mut Meeting, resets_at_ms: i64, told: &mut i64) -> b
 /// Minutes that Codex would write, but the one here is too old to be asked
 /// (`codex::ask`), wait for it to be updated and are written then: nothing
 /// was sent, so no try is used up, and looking again only asks Codex its
-/// version. With `ran_here` a model on this computer works through the
-/// meeting again each time as well, so it looks only every half hour.
-/// Returns whether to tell the user: once a meeting.
-fn wait_for_codex(meeting: &mut Meeting, ran_here: bool, now: i64) -> bool {
+/// version ([`Secretary::still_waits_for_codex`]). Returns whether to tell
+/// the user: once a meeting.
+fn wait_for_codex(meeting: &mut Meeting, now: i64) -> bool {
     let already_waiting = meeting.error == CODEX_OLD;
     meeting.minutes_attempts = meeting.minutes_attempts.saturating_sub(1);
     meeting.error = CODEX_OLD.to_string();
-    meeting.retry_at_ms = now
-        + if ran_here {
-            backoff_ms(u32::MAX)
-        } else {
-            LOOK_FOR_A_WAY_MS
-        };
+    meeting.retry_at_ms = now + LOOK_FOR_A_WAY_MS;
     !already_waiting
 }
 
@@ -499,7 +492,7 @@ fn minutes_failed(
         };
     }
     if trouble.code == CODEX_OLD {
-        let tell = wait_for_codex(meeting, trouble.ran_here, now);
+        let tell = wait_for_codex(meeting, now);
         return AfterFailure {
             parked: false,
             notice: tell.then_some(MinutesNotice::CodexOld),
@@ -551,6 +544,7 @@ impl Secretary {
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
             limit_told: Mutex::new(0),
+            codex_waits: Mutex::default(),
             shortcuts: Mutex::new(Default::default()),
             quiet,
         });
@@ -1029,7 +1023,6 @@ mod tests {
             detail: "it broke".to_string(),
             retry: true,
             resets_at_ms: None,
-            ran_here: false,
         }
     }
 
@@ -1051,11 +1044,6 @@ mod tests {
             assert_eq!(meeting.error, "summary_codex_old");
             assert_eq!(meeting.retry_at_ms, now + LOOK_FOR_A_WAY_MS);
         }
-        // A model here that failed after it is not run every five minutes.
-        let mut trouble = a_failure(CODEX_OLD);
-        trouble.ran_here = true;
-        minutes_failed(&mut meeting, trouble, 0, &mut 0);
-        assert_eq!(meeting.retry_at_ms, 30 * 60_000);
     }
 
     /// What the queue writes when the minutes fail (#140): the cause is

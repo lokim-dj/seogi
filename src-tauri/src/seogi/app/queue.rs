@@ -250,6 +250,12 @@ impl Secretary {
             if to_try.is_empty() {
                 return self.wait_for_a_way(&mut meeting, &folder);
             }
+            if self.still_waits_for_codex(&meeting, &to_try) {
+                if let Some(slot) = lock(&self.slots).get_mut(id) {
+                    slot.retry_at_ms = now_ms() + LOOK_FOR_A_WAY_MS;
+                }
+                return Ok(());
+            }
             let minutes_started = Instant::now();
             self.save_queue_fields(&mut meeting, &folder, |meeting| {
                 meeting.status = Status::Working;
@@ -275,6 +281,9 @@ impl Secretary {
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
+                    if trouble.code == CODEX_OLD {
+                        lock(&self.codex_waits).insert(meeting.id.clone(), to_try);
+                    }
                     let mut after = None;
                     self.save_queue_fields(&mut meeting, &folder, |meeting| {
                         after = Some(minutes_failed(
@@ -588,6 +597,20 @@ impl Secretary {
         self.save(meeting, folder)
     }
 
+    /// Whether minutes waiting for Codex to be updated would only fail
+    /// again: the same Codex is here and there is no other way than those
+    /// that failed. A model on this computer is then not put through the
+    /// whole meeting once more for each look.
+    fn still_waits_for_codex(&self, meeting: &Meeting, to_try: &[Provider]) -> bool {
+        meeting.error == CODEX_OLD
+            && lock(&self.codex_waits)
+                .get(&meeting.id)
+                .is_some_and(|failed| failed == to_try)
+            && llm::find_codex_cli().is_some_and(|codex| {
+                crate::seogi::codex::still_refused(&codex, &meeting.error_detail)
+            })
+    }
+
     /// Minutes that nothing on this computer can write: no key, no
     /// signed-in plan, no model here. They wait without using up their tries
     /// and are written as soon as a way appears; the user hears of it once.
@@ -633,6 +656,7 @@ impl Secretary {
     /// their tries: minutes that used them all up and stopped still wait for
     /// the user; those waiting out a plan's limit are tried now too.
     pub fn minutes_may_go(&self) {
+        lock(&self.codex_waits).clear();
         let mut any = false;
         for slot in lock(&self.slots).values_mut() {
             if slot.summary.status == Status::Transcribed
@@ -662,55 +686,11 @@ impl Secretary {
         to_try: &[Provider],
         cancel: &AtomicBool,
     ) -> Result<bool, Trouble> {
-        // A plan that hit its limit: the minutes wait for it whatever a
-        // model here does after it, since the plan is the way chosen.
-        let mut limited: Option<(anyhow::Error, i64)> = None;
-        let mut codex_old: Option<anyhow::Error> = None;
         let chosen = self.config().summary;
-        let mut index = 0;
-        let last = loop {
-            let Some(provider) = to_try.get(index) else {
-                break anyhow!("there is no way to write minutes");
-            };
-            let e = match self.write_minutes_with(meeting, folder, provider, cancel) {
-                Ok(written) => return Ok(written),
-                Err(e) => e,
-            };
-            let error = format!("{e:#}");
-            // Waited out only when nothing tried so far costs per call:
-            // otherwise each reset would pay again for a key's calls (#140).
-            if limited.is_none()
-                && llm::hit_limit(&error)
-                && llm::waits_out_limit(&to_try[..=index])
-            {
-                let resets_at_ms = llm::limit_resets_at(&error, chrono::Local::now())
-                    .filter(|&at| at > now_ms())
-                    .unwrap_or_else(|| now_ms() + LIMIT_UNSAID_MS);
-                warn!(
-                    "Minutes for {}: {} hit its limit; it resets at {resets_at_ms}",
-                    meeting.id,
-                    provider.label()
-                );
-                limited = Some((anyhow!(error.clone()), resets_at_ms));
-            }
-            if llm::codex_too_old(&error) {
-                codex_old = Some(anyhow!(error.clone()));
-            }
-            match llm::next_way(to_try, index, &error, &chosen) {
-                Some(next) => {
-                    warn!(
-                        "Minutes for {} could not be written with {} ({error}); trying {}",
-                        meeting.id,
-                        provider.label(),
-                        to_try[next].label()
-                    );
-                    index = next;
-                }
-                None => break e,
-            }
-        };
-        let tried = to_try.get(..=index).unwrap_or(to_try);
-        Err(nothing_wrote(last, limited, codex_old, tried))
+        let id = meeting.id.clone();
+        with_first_that_writes(to_try, &chosen, &id, |provider| {
+            self.write_minutes_with(meeting, folder, provider, cancel)
+        })
     }
 
     fn write_minutes_with(
@@ -925,6 +905,64 @@ impl Monitor for JobMonitor<'_> {
     }
 }
 
+/// Has `write` write the minutes of meeting `id` with the first of `to_try`
+/// that can; what each does, and what comes of it when none can, is said at
+/// [`Secretary::write_minutes`].
+fn with_first_that_writes(
+    to_try: &[Provider],
+    chosen: &Provider,
+    id: &str,
+    mut write: impl FnMut(&Provider) -> Result<bool>,
+) -> Result<bool, Trouble> {
+    // A plan that hit its limit: the minutes wait for it whatever a
+    // model here does after it, since the plan is the way chosen.
+    let mut limited: Option<(anyhow::Error, i64)> = None;
+    let mut codex_old: Option<anyhow::Error> = None;
+    // The ways really asked: `next_way` may pass over some.
+    let mut tried: Vec<Provider> = Vec::new();
+    let mut index = 0;
+    let last = loop {
+        let Some(provider) = to_try.get(index) else {
+            break anyhow!("there is no way to write minutes");
+        };
+        tried.push(provider.clone());
+        let e = match write(provider) {
+            Ok(written) => return Ok(written),
+            Err(e) => e,
+        };
+        let error = format!("{e:#}");
+        // Waited out only when nothing tried so far costs per call:
+        // otherwise each reset would pay again for a key's calls (#140).
+        if limited.is_none() && llm::hit_limit(&error) && llm::waits_out_limit(&tried) {
+            let resets_at_ms = llm::limit_resets_at(&error, chrono::Local::now())
+                .filter(|&at| at > now_ms())
+                .unwrap_or_else(|| now_ms() + LIMIT_UNSAID_MS);
+            warn!(
+                "Minutes for {}: {} hit its limit; it resets at {resets_at_ms}",
+                id,
+                provider.label()
+            );
+            limited = Some((anyhow!(error.clone()), resets_at_ms));
+        }
+        if llm::codex_too_old(&error) {
+            codex_old = Some(anyhow!(error.clone()));
+        }
+        match llm::next_way(to_try, index, &error, chosen) {
+            Some(next) => {
+                warn!(
+                    "Minutes for {} could not be written with {} ({error}); trying {}",
+                    id,
+                    provider.label(),
+                    to_try[next].label()
+                );
+                index = next;
+            }
+            None => break e,
+        }
+    };
+    Err(nothing_wrote(last, limited, codex_old, &tried))
+}
+
 /// Why no way in `tried` wrote the minutes, from what the `last` one said:
 /// a plan's limit met on the way there comes first (with when it resets),
 /// then a Codex that wants updating, since a model here that failed after
@@ -942,11 +980,7 @@ fn nothing_wrote(
         return trouble;
     }
     match codex_old {
-        Some(e) if !tried.iter().any(Provider::costs_per_call) => {
-            let mut trouble = Trouble::new(CODEX_OLD, e, true);
-            trouble.ran_here = tried.iter().any(Provider::is_local);
-            trouble
-        }
+        Some(e) if !tried.iter().any(Provider::costs_per_call) => Trouble::new(CODEX_OLD, e, true),
         _ => Trouble::new(llm::trouble_code(&format!("{last:#}")), last, true),
     }
 }
@@ -1027,10 +1061,8 @@ mod tests {
 
         let trouble = nothing_wrote(broke(), None, Some(old()), &[codex.clone(), here.clone()]);
         assert_eq!(trouble.code, CODEX_OLD);
-        assert!(trouble.ran_here);
         let trouble = nothing_wrote(old(), None, Some(old()), std::slice::from_ref(&codex));
         assert_eq!(trouble.code, CODEX_OLD);
-        assert!(!trouble.ran_here);
 
         let trouble = nothing_wrote(broke(), None, Some(old()), &[codex.clone(), key]);
         assert_eq!(trouble.code, "summary_model");
@@ -1039,5 +1071,38 @@ mod tests {
             (trouble.code, trouble.resets_at_ms),
             ("summary_limit", Some(7))
         );
+    }
+
+    /// The ways a Codex too old passes over are not ways that were tried: a
+    /// key never asked cost nothing, so the minutes still wait for Codex.
+    #[test]
+    fn a_key_passed_over_does_not_count_as_tried() {
+        let chosen = Provider::CodexCli {
+            model: String::new(),
+        };
+        let ways = Ways {
+            claude: false,
+            codex: true,
+            keys: vec!["anthropic".into()],
+            ollama: vec!["gemma3:12b".into()],
+            ollama_here: true,
+            ollama_remote: Vec::new(),
+        };
+        let to_try = ways.to_try(&chosen);
+        assert!(to_try.iter().any(Provider::costs_per_call), "{to_try:?}");
+        let mut asked = Vec::new();
+        let trouble = with_first_that_writes(&to_try, &chosen, "m", |provider| {
+            asked.push(provider.clone());
+            Err(if provider.is_local() {
+                anyhow!("Ollama ran out of memory")
+            } else {
+                anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION)
+            })
+        })
+        .err()
+        .expect("nothing wrote them");
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(!asked.iter().any(Provider::costs_per_call), "{asked:?}");
+        assert_eq!(trouble.code, CODEX_OLD);
     }
 }
