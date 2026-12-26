@@ -56,25 +56,30 @@ interface Placed {
 const apart = ({ reasons, owner, due }: Entry) =>
   JSON.stringify([reasons ?? [], owner ?? "", due ?? ""]);
 
-/** Where the line that read as `began` stands among `lines` now, if it is
- *  still there: by its id, or, as the minutes that take a draft's place give
- *  every line a new one, by its section, words and moments: of more than one, the
- *  one doubted for the same things, with the same person and time. */
-export const sameLine = <T extends Placed>(
+/** Where the lines that read as `began` stand among `lines` now, each if it
+ *  is still there: by its id, or, as the minutes that take a draft's place
+ *  give every line a new one, by its section, words and moments. No line is
+ *  given twice, and the surer match goes first: the same id, then doubted for
+ *  the same things with the same person and time, then alike at all. */
+export const sameLines = <T extends Placed>(
   lines: T[],
-  began: Placed,
-): T | undefined => {
-  const itself = lines.find(
-    ({ entry }) => entry.id && entry.id === began.entry.id,
-  );
-  if (itself) return itself;
-  const alike = lines.filter(
-    ({ section, entry }) =>
-      section.key === began.section.key &&
-      entry.text === began.entry.text &&
-      JSON.stringify(entry.sources) === JSON.stringify(began.entry.sources),
-  );
-  return (
-    alike.find(({ entry }) => apart(entry) === apart(began.entry)) ?? alike[0]
-  );
+  began: Placed[],
+): (T | undefined)[] => {
+  const alike = (a: Placed, b: Placed) =>
+    a.section.key === b.section.key &&
+    a.entry.text === b.entry.text &&
+    JSON.stringify(a.entry.sources) === JSON.stringify(b.entry.sources);
+  const surest: ((a: Placed, b: Placed) => boolean)[] = [
+    (a, b) => !!a.entry.id && a.entry.id === b.entry.id,
+    (a, b) => alike(a, b) && apart(a.entry) === apart(b.entry),
+    alike,
+  ];
+  const found = began.map((): T | undefined => undefined);
+  for (const same of surest)
+    began.forEach((one, at) => {
+      found[at] ??= lines.find(
+        (line) => !found.includes(line) && same(line, one),
+      );
+    });
+  return found;
 };

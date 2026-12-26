@@ -10,7 +10,7 @@ import {
   doubted,
   faintly,
   reasonsByWeight,
-  sameLine,
+  sameLines,
   settled,
 } from "./doubts";
 
@@ -57,6 +57,8 @@ const line = (id: string, text: string, ms: number, key = "decisions") => ({
   section: { key },
   entry: { id, text, sources: [{ ms, quote: "" }] } as unknown as Entry,
 });
+const sameLine = (lines: ReturnType<typeof line>[], one: typeof began) =>
+  sameLines(lines, [one])[0];
 const began = line("a", "가", 1);
 const moved = [line("b", "가", 1), line("a", "나", 1)];
 assert.equal(sameLine(moved, began), moved[1]);
@@ -88,5 +90,20 @@ for (const at of [0, 1, 2, 3]) {
   const rest = twins.filter((_, index) => index !== at);
   assert.equal(sameLine(rest, before), rest[0]);
 }
+// Of several being fixed, one that is only like a line does not take it from
+// the one that is it, whichever was opened first.
+const gone = {
+  ...twins[1],
+  entry: { ...twins[1].entry, id: "old", due: "내일" },
+};
+assert.deepEqual(sameLines([twins[0]], [gone, twins[0]]), [
+  undefined,
+  twins[0],
+]);
+const renamed = { ...twins[2], entry: { ...twins[2].entry, id: "old" } };
+assert.deepEqual(sameLines([twins[2], twins[3]], [gone, renamed]), [
+  twins[3],
+  twins[2],
+]);
 
 console.log("doubts: ok");
