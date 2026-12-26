@@ -21,9 +21,9 @@ const OTHER: &str = "?";
 
 /// What is counted, besides the units [`numbers`] knows.
 const COUNTED: &[&str] = &[
-    "천", "백", "십", "만", "억", "조", "짝", "칸", "줄", "켤레", "세트", "박스", "통", "포", "벌",
-    "채", "자루", "판", "롤", "단", "묶음", "팀", "집", "차례", "건", "쌍", "병", "봉", "주", "해",
-    "틀", "면", "겹", "톤", "바퀴", "사람", "자리", "나절", "구", "등", "말", "방",
+    "짝", "칸", "줄", "켤레", "세트", "박스", "통", "포", "벌", "채", "자루", "판", "롤", "단",
+    "묶음", "팀", "집", "차례", "건", "쌍", "병", "봉", "주", "해", "틀", "면", "겹", "톤", "바퀴",
+    "사람", "자리", "나절", "구", "등", "말", "방",
 ];
 
 /// The same, where they would make too many words of their own written onto
@@ -397,6 +397,10 @@ fn figure_unit(text: &str) -> String {
 /// unit only when it is that word ("2 장을"), not where a longer one begins
 /// ("600 주문", "1203 도면").
 fn unit(text: &str, apart: bool) -> Option<String> {
+    let places = places(text);
+    if !places.is_empty() {
+        return Some(places);
+    }
     let word = text.trim_start();
     let spaced = word.len() < text.len();
     let end = word
@@ -409,12 +413,31 @@ fn unit(text: &str, apart: bool) -> Option<String> {
         .filter(|unit| word.starts_with(unit))
         .max_by_key(|unit| unit.len())?;
     let rest = &word[unit.len()..];
-    let whole = !spaced
-        || unit.chars().nth(1).is_some()
-        || numbers::ends_a_unit(unit, rest)
-        // "5 만원"
-        || ("천백십만억조".contains(unit) && rest.starts_with('원'));
+    let whole = !spaced || unit.chars().nth(1).is_some() || numbers::ends_a_unit(unit, rest);
     whole.then(|| unit.to_string())
+}
+
+/// The whole of the places a figure is in ("천만" of "3천만원" and of
+/// "3천 만 원"), by the rule of [`unit`]; "" when it is in none.
+fn places(text: &str) -> String {
+    let word = text.trim_start();
+    let run: String = word
+        .chars()
+        .take_while(|&c| "십백천만억조".contains(c))
+        .collect();
+    let after = &word[run.len()..];
+    let end = after
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(after.len());
+    let rest = &after[..end];
+    let spaced = word.len() < text.len();
+    if run.is_empty() || (spaced && !rest.starts_with('원') && !numbers::ends_a_unit(&run, rest)) {
+        String::new()
+    } else if rest.is_empty() {
+        run + &places(after)
+    } else {
+        run
+    }
 }
 
 /// Whether two amounts are the same one, as far as is known: the number, and
@@ -551,6 +574,7 @@ mod tests {
             ("철물 5kg 주문", "철물 5킬로 주문"),
             ("계약금 3000만원 받기", "계약금 3000 받기"),
             ("계약금 삼백 받기", "계약금 300만 원 받기"),
+            ("계약금 3천만원 받기", "계약금 3 천만 원 받기"),
             ("도면 3 보내기", "도면 3번 보내기"),
             ("2차 도면 보내기", "2번째 도면 보내기"),
             ("할인 30프로 확인", "할인 30% 확인"),
@@ -578,6 +602,9 @@ mod tests {
             ("공사 3개월 연장", "공사 3주 연장"),
             ("공사 3월 시작", "공사 3개월 시작"),
             ("계약금 3000만원 받기", "계약금 3000원 받기"),
+            ("계약금 3천원 받기", "계약금 3천만원 받기"),
+            ("계약금 3백원 받기", "계약금 3백만원 받기"),
+            ("계약금 3천원 받기", "계약금 3천 만 원 받기"),
             ("발표 5분 준비하기", "발표 6분 준비하기"),
             ("30분 회의 잡기", "30명 회의 잡기"),
             ("2분 뒤 전화하기", "2명 뒤 전화하기"),
