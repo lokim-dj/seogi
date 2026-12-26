@@ -207,7 +207,8 @@ export const useSeogi = create<Seogi>((set, get) => ({
   },
 
   refreshToday: async () => {
-    set({ today: await commands.seogiToday() });
+    const result = await commands.seogiToday();
+    if (result.status === "ok") set({ today: result.data });
   },
 
   refreshRecording: async () => {

@@ -1546,9 +1546,9 @@ function MutedEvents({ uids }: { uids: string[] }) {
     let current = true;
     // The next three months of the calendars, to put a title to each id.
     void commands.seogiUpcoming(24 * 90).then((events) => {
-      if (!current) return;
+      if (!current || events.status !== "ok") return;
       const found: Record<string, string> = {};
-      for (const event of events) found[event.uid] ??= event.title;
+      for (const event of events.data) found[event.uid] ??= event.title;
       setTitles(found);
     });
     return () => {

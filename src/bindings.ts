@@ -1582,8 +1582,13 @@ async seogiBannerAction(action: string) : Promise<Result<null, string>> {
 /**
  * Today's calendar events that have not ended.
  */
-async seogiToday() : Promise<Upcoming[]> {
-    return await TAURI_INVOKE("seogi_today");
+async seogiToday() : Promise<Result<Upcoming[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_today") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Whether a calendar address can be read, before it is saved.
@@ -1645,8 +1650,13 @@ async seogiRemoveKey(name: string) : Promise<Result<null, string>> {
 /**
  * The calendar's events in the next `hours` hours.
  */
-async seogiUpcoming(hours: number) : Promise<Event[]> {
-    return await TAURI_INVOKE("seogi_upcoming", { hours });
+async seogiUpcoming(hours: number) : Promise<Result<Event[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_upcoming", { hours }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Reads the calendars again now.
