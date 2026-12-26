@@ -18,6 +18,7 @@ import { isDocument } from "./components/DocumentWords";
 import { TrashedNote } from "./components/DeleteMeeting";
 import { useUpdates } from "./components/UpdateNotice";
 import { useSeogi } from "./store";
+import { allReady } from "./lib/missing";
 import { downloadEnded, downloadProgressed } from "./lib/speech";
 import "./seogi.css";
 
@@ -118,8 +119,13 @@ export default function SeogiApp() {
       },
     );
     const complete = listen<string>("model-download-complete", (event) => {
-      useSeogi.setState((state) => downloadEnded(state, event.payload, false));
-      void refreshSetup();
+      // What is ready is read first: the key to download it must not show
+      // again for the moment in between.
+      void refreshSetup().finally(() =>
+        useSeogi.setState((state) =>
+          downloadEnded(state, event.payload, false),
+        ),
+      );
     });
     const failed = listen<{ model_id: string }>(
       "model-download-failed",
@@ -136,6 +142,21 @@ export default function SeogiApp() {
       void failed.then((off) => off());
     };
   }, [refreshSetup]);
+
+  // Coming back to the window, what was missing may have been set up in the
+  // browser or a terminal meanwhile, and what was ready may be signed out.
+  useEffect(() => {
+    let looked = Date.now();
+    const back = () => {
+      const { readiness, refreshReadiness } = useSeogi.getState();
+      if (!readiness || (allReady(readiness) && Date.now() - looked < 600_000))
+        return;
+      looked = Date.now();
+      void refreshReadiness();
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
 
   // The menu bar's items that move about the app (macOS).
   useEffect(() => {

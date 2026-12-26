@@ -1,0 +1,185 @@
+// Run with: bun src/seogi/lib/missing.test.ts
+
+import assert from "node:assert/strict";
+import type { Meeting, Readiness, SignIns } from "@/bindings";
+import {
+  minutesWait,
+  missingNow,
+  nothingWrites,
+  PUT_OFF_MS,
+  SPEAKER_MODEL,
+  SPEAKER_MODEL_MISSING,
+  speakersMissed,
+} from "./missing";
+
+const ready = {
+  speech_model: "qwen",
+  speech_model_ready: true,
+  speech_model_stand_in: null,
+  diarizer_ready: true,
+  summary_ready: true,
+  summary_fallback: null,
+  summary_key_check: null,
+  ollama_running: true,
+  ollama_models: ["gemma3:12b"],
+} as unknown as Readiness;
+const noSpeech = { ...ready, speech_model_ready: false };
+const standIn = { ...noSpeech, speech_model_stand_in: "turbo" };
+const noAi = { ...ready, summary_ready: false };
+const noSpeakers = { ...ready, diarizer_ready: false };
+
+type Asked = Parameters<typeof missingNow>[0];
+const now = 1_800_000_000_000;
+const ask = (over: Partial<Asked>) =>
+  missingNow({
+    config: { set_up: true, diarize: true },
+    readiness: ready,
+    downloads: {},
+    downloadHere: null,
+    putOff: {},
+    now,
+    ...over,
+  });
+
+// Nothing missing, nothing said; each missing thing alone is said.
+assert.equal(ask({}), null);
+assert.equal(ask({ readiness: noSpeech }), "speech");
+assert.equal(ask({ readiness: noAi }), "summary");
+assert.equal(ask({ readiness: noSpeakers }), "speakers");
+assert.equal(ask({ readiness: standIn }), "betterSpeech");
+
+// Several at once: only the worst.
+const nothing = { ...noSpeech, summary_ready: false, diarizer_ready: false };
+assert.equal(ask({ readiness: nothing }), "speech");
+assert.equal(
+  ask({ readiness: { ...nothing, speech_model_stand_in: "turbo" } }),
+  "summary",
+);
+assert.equal(
+  ask({ readiness: { ...standIn, diarizer_ready: false } }),
+  "speakers",
+);
+
+// Not before it is known, nor before set-up.
+assert.equal(ask({ readiness: null }), null);
+assert.equal(ask({ config: null, readiness: nothing }), null);
+assert.equal(
+  ask({ config: { set_up: false, diarize: true }, readiness: nothing }),
+  null,
+);
+
+// Telling speakers apart turned off: its model is not missed.
+assert.equal(
+  ask({ config: { set_up: true, diarize: false }, readiness: noSpeakers }),
+  null,
+);
+
+// Downloading elsewhere it is quiet; from the line itself it stays, for the
+// progress. Another missing thing is still said meanwhile.
+const downloads = { [SPEAKER_MODEL]: 0 };
+assert.equal(ask({ readiness: noSpeakers, downloads }), null);
+assert.equal(
+  ask({ readiness: noSpeakers, downloads, downloadHere: SPEAKER_MODEL }),
+  "speakers",
+);
+assert.equal(
+  ask({ readiness: { ...noSpeakers, summary_ready: false }, downloads }),
+  "summary",
+);
+assert.equal(ask({ readiness: noSpeech, downloads: { qwen: 40 } }), null);
+
+// Put off, it gives way to the next and comes back a day later.
+const both = { ...noSpeakers, summary_ready: false };
+assert.equal(ask({ readiness: both, putOff: { summary: now } }), "speakers");
+assert.equal(
+  ask({ readiness: both, putOff: { summary: now, speakers: now } }),
+  null,
+);
+assert.equal(
+  ask({ readiness: both, putOff: { summary: now - PUT_OFF_MS + 1 } }),
+  "speakers",
+);
+assert.equal(
+  ask({ readiness: both, putOff: { summary: now - PUT_OFF_MS } }),
+  "summary",
+);
+
+// Another way writes the minutes, or the key may well be right: no line.
+assert.equal(
+  nothingWrites({
+    ...noAi,
+    summary_fallback: { kind: "claude_cli", model: "" },
+  }),
+  false,
+);
+assert.equal(nothingWrites({ ...noAi, summary_key_check: "unchecked" }), false);
+assert.equal(nothingWrites({ ...noAi, summary_key_check: "no_credit" }), true);
+
+// Minutes made without the speaker model.
+const unsplit = {
+  status: "done",
+  template_id: "",
+  stats: { diarize_skipped: SPEAKER_MODEL_MISSING },
+  transcript: { model: "qwen", segments: [{}] },
+  minutes: [{ template_id: "memo" }],
+} as unknown as Meeting;
+const on = { diarize: true };
+assert.equal(speakersMissed(unsplit, on, noSpeakers), "download");
+assert.equal(speakersMissed(unsplit, on, ready), "again");
+// Transcribing again takes the old minutes away: not while none can come.
+assert.equal(speakersMissed(unsplit, on, noAi), "");
+assert.equal(speakersMissed({ ...unsplit, minutes: [] }, on, noAi), "again");
+assert.equal(speakersMissed(unsplit, on, null), "");
+assert.equal(speakersMissed(unsplit, { diarize: false }, noSpeakers), "");
+const quiet: Partial<Meeting>[] = [
+  // Splitting was off when it was transcribed, or failed for another reason.
+  { stats: { ...unsplit.stats!, diarize_skipped: null } },
+  { stats: { ...unsplit.stats!, diarize_skipped: "it crashed" } },
+  { stats: null },
+  { transcript: { ...unsplit.transcript!, model: "text:timed" } },
+  { transcript: { ...unsplit.transcript!, segments: [] } },
+  { transcript: null },
+  { template_id: "memo" },
+  { status: "queued" },
+  { status: "working" },
+];
+for (const change of quiet)
+  assert.equal(speakersMissed({ ...unsplit, ...change }, on, noSpeakers), "");
+
+// The first run: whether minutes would wait with the way in the table.
+const out: SignIns = { claude: "missing", codex: "signed_out" };
+const noOllama = { ollama_running: false, ollama_models: [] };
+const wait = (over: Partial<Parameters<typeof minutesWait>[0]>) =>
+  minutesWait({
+    mode: "local",
+    hasKey: false,
+    readiness: noOllama,
+    signIns: out,
+    ...over,
+  });
+assert.equal(wait({}), true);
+assert.equal(
+  wait({ readiness: { ollama_running: true, ollama_models: [] } }),
+  true,
+);
+assert.equal(wait({ readiness: ready }), false);
+// Chosen to stay on this computer, a signed-in plan does not stand in.
+assert.equal(
+  wait({ signIns: { claude: "signed_in", codex: "missing" } }),
+  true,
+);
+assert.equal(wait({ mode: "login" }), true);
+assert.equal(wait({ mode: "key" }), true);
+assert.equal(wait({ mode: "key", hasKey: true }), false);
+for (const mode of ["login", "key"] as const) {
+  assert.equal(
+    wait({ mode, signIns: { claude: "missing", codex: "signed_in" } }),
+    false,
+  );
+  assert.equal(wait({ mode, readiness: ready }), false);
+}
+// Not known yet: nothing is said.
+assert.equal(wait({ readiness: null }), false);
+assert.equal(wait({ mode: "login", signIns: null }), false);
+
+console.log("missing: ok");

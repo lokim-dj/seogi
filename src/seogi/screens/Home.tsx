@@ -27,8 +27,8 @@ import {
   SlidersIcon,
 } from "../components/icons";
 import UpdateNotice from "../components/UpdateNotice";
+import MissingNotice from "../components/MissingNotice";
 import PermissionNotice from "../components/PermissionNotice";
-import SpeechModelNotice from "../components/SpeechModelNotice";
 import { ConfirmDelete, busy } from "../components/DeleteMeeting";
 import { TitleField } from "../components/RenameMeeting";
 import { NS } from "../i18n";
@@ -191,7 +191,7 @@ export default function Home() {
         <RecordLine onNote={warn} />
         <UpdateNotice />
         <PermissionNotice />
-        <SpeechModelNotice />
+        <MissingNotice />
         {note ? (
           <p
             role={bad ? "alert" : "status"}

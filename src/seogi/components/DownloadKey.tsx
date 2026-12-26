@@ -1,6 +1,5 @@
 // A key that downloads a model in one long request (the minutes model
-// through Ollama, the model that tells speakers apart): it says it is
-// working and cannot be pressed again until the request ends, and when it
+// through Ollama): it says it is working and cannot be pressed again until the request ends, and when it
 // fails it says so with a key to try again. The download is shared
 // (lib/downloads.ts), so coming back to the settings, or opening them from
 // the first-run screen mid-download, still shows it under way.

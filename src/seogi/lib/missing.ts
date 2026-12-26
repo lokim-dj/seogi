@@ -1,0 +1,177 @@
+// What a meeting needs and this computer does not have yet, so that it is
+// said before a meeting is spoiled by it: the home's one line, the line on
+// minutes made without the model that tells speakers apart, and the first
+// run's line about who writes the minutes.
+
+import type { Config, Meeting, Provider, Readiness, SignIns } from "@/bindings";
+import { fromText } from "./sound";
+import { LOCAL, type Mode } from "./summary";
+
+/** The id downloads of the model that tells speakers apart go by
+ *  (`DIARIZER_ID` in src-tauri/src/managers/model.rs). */
+export const SPEAKER_MODEL = "speaker-diarizer";
+
+/** What a meeting's `diarize_skipped` says when that model was missing
+ *  (`DIARIZER_MISSING` in src-tauri/src/seogi/pipeline.rs). */
+export const SPEAKER_MODEL_MISSING = "the speaker model is not installed";
+
+/** What can be missing, the one that hurts a meeting most first: with no
+ *  speech model at all nothing is even transcribed; with no AI there are no
+ *  minutes; without the speaker model the minutes do not say who does what;
+ *  and with another speech model standing in, a few more words are wrong. */
+export const MISSING = [
+  "speech",
+  "summary",
+  "speakers",
+  "betterSpeech",
+] as const;
+export type Missing = (typeof MISSING)[number];
+
+/** How long "나중에" puts a line off. It also comes back when the app is
+ *  started again; Seogi stays open for weeks, so that alone would be
+ *  nearly never. */
+export const PUT_OFF_MS = 24 * 60 * 60 * 1000;
+
+/** The model whose download solves it; `null` when a download does not. */
+export function modelFor(
+  missing: Missing,
+  readiness: Pick<Readiness, "speech_model">,
+): string | null {
+  if (missing === "summary") return null;
+  return missing === "speakers" ? SPEAKER_MODEL : readiness.speech_model;
+}
+
+/** Whether nothing can write the minutes now, as far as is known: the way
+ *  chosen is not ready and no other stands in. A key that could not be
+ *  checked (no internet) may well be right, so nothing is said of it. */
+export function nothingWrites(
+  readiness: Pick<
+    Readiness,
+    "summary_ready" | "summary_fallback" | "summary_key_check"
+  >,
+): boolean {
+  return (
+    !readiness.summary_ready &&
+    !readiness.summary_fallback &&
+    readiness.summary_key_check !== "unchecked"
+  );
+}
+
+/** Whether nothing a meeting needs is missing, whatever the settings. */
+export function allReady(readiness: Readiness): boolean {
+  return (
+    readiness.speech_model_ready &&
+    readiness.summary_ready &&
+    readiness.diarizer_ready
+  );
+}
+
+/** What the home says is missing: the worst one, or nothing. */
+export function missingNow({
+  config,
+  readiness,
+  downloads,
+  downloadHere,
+  putOff,
+  now,
+}: {
+  config: Pick<Config, "set_up" | "diarize"> | null;
+  /** `null` until it was read once: nothing is said on a guess. */
+  readiness: Readiness | null;
+  /** The downloads under way, by model id. */
+  downloads: Record<string, number>;
+  /** The model whose download was started from the line itself: only that
+   *  one keeps its line, to show how far it is. */
+  downloadHere: string | null;
+  /** When each was put off. */
+  putOff: Partial<Record<Missing, number>>;
+  now: number;
+}): Missing | null {
+  if (!config?.set_up || !readiness) return null;
+  const isMissing: Record<Missing, boolean> = {
+    speech: !readiness.speech_model_ready && !readiness.speech_model_stand_in,
+    summary: nothingWrites(readiness),
+    speakers: config.diarize && !readiness.diarizer_ready,
+    betterSpeech:
+      !readiness.speech_model_ready && !!readiness.speech_model_stand_in,
+  };
+  const shown = MISSING.find((name) => {
+    if (!isMissing[name]) return false;
+    const since = putOff[name];
+    if (since !== undefined && now - since < PUT_OFF_MS) return false;
+    const model = modelFor(name, readiness);
+    return !model || downloads[model] === undefined || model === downloadHere;
+  });
+  return shown ?? null;
+}
+
+/** What minutes made without the speaker model offer: getting it, or, once
+ *  it is here, transcribing the meeting again. "" when there is nothing to
+ *  say: speakers were not asked for (then or now), the meeting came as text,
+ *  it is a memo by choice, or it is on its way again already. Nor is
+ *  transcribing again offered while nothing can write minutes: it takes the
+ *  old ones away at once, and no new ones would come. */
+export function speakersMissed(
+  meeting: Pick<
+    Meeting,
+    "stats" | "status" | "template_id" | "transcript" | "minutes"
+  >,
+  config: Pick<Config, "diarize"> | null,
+  readiness: Readiness | null,
+): "" | "download" | "again" {
+  if (
+    meeting.stats?.diarize_skipped !== SPEAKER_MODEL_MISSING ||
+    !meeting.transcript?.segments.length ||
+    fromText(meeting) ||
+    // The user, a folder's or a calendar's rule chose it. One the minutes
+    // settled on by themselves is kept apart (`minutes.template_id`), and
+    // may be a memo only because no speakers were heard (#263).
+    meeting.template_id === "memo" ||
+    meeting.status === "queued" ||
+    meeting.status === "working" ||
+    !config?.diarize ||
+    !readiness
+  )
+    return "";
+  if (!readiness.diarizer_ready) return "download";
+  return meeting.minutes?.length && nothingWrites(readiness) ? "" : "again";
+}
+
+/** Whether the model `provider` names is in Ollama's list. */
+function hasModel(models: string[], provider: Provider): boolean {
+  return (
+    models.includes(provider.model) ||
+    models.includes(`${provider.model}:latest`)
+  );
+}
+
+/** On the first run: whether minutes would not be written with the way in
+ *  the table as things stand. The same ways stand in as in the backend
+ *  (`Ways::to_try` in src-tauri/src/seogi/llm.rs): nothing for '내 컴퓨터',
+ *  whose text stays here; for the others a signed-in plan, a saved key or a
+ *  model here. False while that is not known yet. */
+export function minutesWait({
+  mode,
+  hasKey,
+  readiness,
+  signIns,
+}: {
+  mode: Mode;
+  /** A key is saved, or is in the field for the way chosen. */
+  hasKey: boolean;
+  readiness: Pick<Readiness, "ollama_running" | "ollama_models"> | null;
+  signIns: SignIns | null;
+}): boolean {
+  if (!readiness) return false;
+  if (mode === "local")
+    return (
+      !readiness.ollama_running || !hasModel(readiness.ollama_models, LOCAL)
+    );
+  if (!signIns) return false;
+  return !(
+    signIns.claude === "signed_in" ||
+    signIns.codex === "signed_in" ||
+    hasKey ||
+    readiness.ollama_models.length > 0
+  );
+}

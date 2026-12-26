@@ -42,7 +42,7 @@ import {
   useGapText,
   useGoToSpot,
 } from "./Parts";
-import { NameSpeakers, TalkShare, useTalk } from "./Speakers";
+import { NameSpeakers, SpeakersMissed, TalkShare, useTalk } from "./Speakers";
 import { TidySpeakers } from "./Tidy";
 import { NoTasksAdd, TaskGroup } from "./Tasks";
 import { Transcript } from "./Transcript";
@@ -246,6 +246,12 @@ export function Sheet({
           mark={spot?.at === "people" ? words : ""}
         />
       </div>
+      <SpeakersMissed
+        key={meeting.id}
+        meeting={meeting}
+        ask={redoSpeech.ask}
+        onChanged={refreshDetail}
+      />
       <TalkShare meeting={meeting} talk={talk} />
       <TidySpeakers meeting={meeting} player={player} />
       <NameSpeakers meeting={meeting} player={player} talk={talk} />

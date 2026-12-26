@@ -30,6 +30,7 @@ import { BackIcon, RightIcon } from "../components/icons";
 import DownloadKey from "../components/DownloadKey";
 import DictationSettings from "./DictationSettings";
 import Permissions from "../components/Permissions";
+import OllamaKey from "../components/OllamaKey";
 import PhoneRow from "../components/PhoneRow";
 import PolishSetting from "../components/PolishSetting";
 import VocabularyWords from "../components/VocabularyWords";
@@ -43,6 +44,7 @@ import {
   shortModel,
 } from "../lib/format";
 import { gigabytes, minutesToDownload, speechAbout } from "../lib/speech";
+import { SPEAKER_MODEL } from "../lib/missing";
 import { keyChoices, MEETING_KEYS, sameKeys } from "../lib/keys";
 import SpeechDownload from "../components/SpeechDownload";
 import {
@@ -905,6 +907,11 @@ export default function Settings() {
                         onDone={() => void refreshSetup()}
                       />
                     ) : null}
+                    {mode === "local" &&
+                    readiness &&
+                    !readiness.ollama_running ? (
+                      <OllamaKey />
+                    ) : null}
                   </div>
                 </div>
               </>
@@ -938,12 +945,7 @@ export default function Settings() {
                   </div>
                   <div className="v">
                     {readiness && !readiness.diarizer_ready ? (
-                      <DownloadKey
-                        name="diarizer"
-                        label={t("settings.download")}
-                        run={commands.seogiDownloadDiarizer}
-                        onDone={() => void refreshSetup()}
-                      />
+                      <SpeechDownload model={SPEAKER_MODEL} />
                     ) : null}
                     <input
                       type="checkbox"
