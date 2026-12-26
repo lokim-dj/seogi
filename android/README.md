@@ -64,6 +64,12 @@ secret is in the app.
   ADTS stream in the app's own storage, so a crash or a kill keeps everything
   up to the last frame. The next start finishes such a recording and marks it
   "되살림".
+- When a call or another app takes the microphone, Android gives Seogi silence
+  without an error. Seogi hears about it from its own recorder's
+  `AudioRecordingCallback` (`isClientSilenced`), keeps recording, says so on
+  the screen and in the notification at once, nudges once, and clears it when
+  the sound returns. Where there was no sound is kept with the recording
+  (`silences_ms` in its JSON), and its line in the lists says how long.
 - On stop, the same AAC frames are moved, not re-encoded, straight into an
   `.m4a` in `Recordings/서기/` (MediaStore). A recording starts only with
   200 MB free and stops (saving what it has) when room runs short. If that fails, the ADTS stream itself is
@@ -85,6 +91,10 @@ background (a phone in a pocket) start its microphone because a watch asked.
   ongoing-activity mark on the watch face. The tile opens the screen and the
   recording starts there, since a microphone may only start with the app in
   front.
+- When a call or another app takes the microphone, the watch goes on
+  recording, says so in red, and buzzes once; after stopping, its screen says
+  how long there was no sound. The phone is not told: the channel's path has
+  no room for it.
 - When it stops, the watch opens a Data Layer channel to the phone that
   declares the `seogi_phone` capability and writes the whole stream. The phone
   (`app/.../watch/`) writes it beside its recording folder, moves it in only

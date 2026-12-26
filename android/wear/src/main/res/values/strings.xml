@@ -8,6 +8,12 @@
     <string name="channel_recording">녹음 중</string>
     <string name="need_mic">마이크 허락이 필요해요</string>
     <string name="cannot_record">녹음을 시작하지 못했어요</string>
+    <!-- a call or another app has the microphone: the recording goes on, without sound -->
+    <string name="mic_silenced">다른 앱이 마이크를 써서\n소리가 안 들어가요</string>
+    <!-- after stopping: how long that was -->
+    <string name="was_silent">%1$s 동안\n소리가 안 들어갔어요</string>
+    <string name="seconds">%1$d초</string>
+    <string name="minutes">%1$d분</string>
     <string name="account_none">폰 서기에서\n구글 계정을 연결해 주세요</string>
     <string name="account_unknown_address">연결된 구글 계정</string>
     <string name="waiting_for_phone">폰으로 보낼 녹음 %1$d개</string>

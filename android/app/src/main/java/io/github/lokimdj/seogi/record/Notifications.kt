@@ -20,6 +20,7 @@ object Notifications {
     const val ID_RECORDING = 1
     const val ID_UPLOAD = 2
     const val ID_NOTICE = 3
+    private const val ID_SILENCED = 4
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -44,6 +45,7 @@ object Notifications {
             .setColor(context.getColor(R.color.seal_red))
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setWhen(startedAtWall)
             .setShowWhen(true)
             .setUsesChronometer(true)
@@ -57,7 +59,7 @@ object Notifications {
 
     /**
      * The notification while recording: the meeting title in the shade, and
-     * for the lock screen a version without it ("서기 · 녹음 중" and the time).
+     * for the lock screen a version without it ("서기 · 녹음 중", or [lockScreenText], and the time).
      */
     fun recordingWithLockScreen(
         context: Context,
@@ -66,12 +68,13 @@ object Notifications {
         startedAtWall: Long,
         mark: PendingIntent,
         stop: PendingIntent,
+        lockScreenText: String = context.getString(R.string.notif_recording),
     ): android.app.Notification {
         fun NotificationCompat.Builder.actions() = this
             .addAction(0, context.getString(R.string.action_mark), mark)
             .addAction(0, context.getString(R.string.action_stop), stop)
         val lockScreen = recording(
-            context, context.getString(R.string.notif_public_title), context.getString(R.string.notif_recording), startedAtWall,
+            context, context.getString(R.string.notif_public_title), lockScreenText, startedAtWall,
         ).actions().build()
         return recording(context, title, text, startedAtWall).actions()
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -91,7 +94,13 @@ object Notifications {
     /** The recording stopped on its own (no space, the microphone failed); what was recorded is saved. */
     fun recordingStopped(context: Context, why: Int) = notice(context, R.string.notice_recording_stopped, context.getString(why))
 
-    private fun notice(context: Context, title: Int, text: String) {
+    /** Another app took the microphone while recording: one nudge, gone again when the sound comes back or the recording ends. */
+    fun micSilenced(context: Context) =
+        notice(context, R.string.notice_mic_silenced, context.getString(R.string.mic_silenced), ID_SILENCED)
+
+    fun clearMicSilenced(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID_SILENCED)
+
+    private fun notice(context: Context, title: Int, text: String, id: Int = ID_NOTICE) {
         val n = NotificationCompat.Builder(context, CH_NOTICE)
             .setSmallIcon(R.drawable.ic_mark)
             .setColor(context.getColor(R.color.seal_red))
@@ -102,7 +111,7 @@ object Notifications {
             .setAutoCancel(true)
             .build()
         try {
-            context.getSystemService(NotificationManager::class.java).notify(ID_NOTICE, n)
+            context.getSystemService(NotificationManager::class.java).notify(id, n)
         } catch (e: SecurityException) {
             // Notifications not allowed: the home still shows it.
         }

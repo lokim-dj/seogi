@@ -7,11 +7,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.wear.ongoing.OngoingActivity
@@ -24,7 +29,12 @@ import java.io.File
 /** What the watch's recorder is doing, for the screen and the tile. */
 sealed interface WatchState {
     data object Idle : WatchState
-    data class Recording(val startedAt: Long, val startedElapsed: Long) : WatchState
+    data class Recording(
+        val startedAt: Long,
+        val startedElapsed: Long,
+        /** Another app or a call has the microphone: the recording goes on without sound. */
+        val silenced: Boolean = false,
+    ) : WatchState
 }
 
 /**
@@ -36,6 +46,14 @@ sealed interface WatchState {
 class WatchRecorder : Service() {
     private var recorder: MediaRecorder? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var silence = SilenceLog()
+
+    /** Android tells a recorder's own callback about that recorder only, so other apps' recordings never count. */
+    private val micChanged = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            configs.firstOrNull()?.let { heard(it.isClientSilenced) }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -90,10 +108,35 @@ class WatchRecorder : Service() {
             .apply { acquire(MAX_WAKE_MS) }
         _state.value = WatchState.Recording(startedAt, SystemClock.elapsedRealtime())
         refreshTile(this)
+        silence = SilenceLog()
+        _wasSilentMs.value = 0
+        try {
+            recorder?.registerAudioRecordingCallback(mainExecutor, micChanged)
+            // Silenced from the start (a call already going): no change will come to say so.
+            recorder?.activeRecordingConfiguration?.let { heard(it.isClientSilenced) }
+        } catch (_: Exception) { /* the recording matters more than knowing this */ }
+    }
+
+    /** Android silenced the watch's microphone, or gave it back: shown, and one short buzz about it. */
+    private fun heard(silenced: Boolean) {
+        val s = _state.value as? WatchState.Recording ?: return
+        val nudge = silence.hear(silenced, SystemClock.elapsedRealtime() - s.startedElapsed) ?: return
+        _state.value = s.copy(silenced = silenced)
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(silenced))
+        } catch (_: SecurityException) {}
+        if (nudge) {
+            getSystemService(Vibrator::class.java)?.vibrate(
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK),
+                VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION),
+            )
+        }
     }
 
     private fun finish() {
         val s = _state.value as? WatchState.Recording ?: return
+        try { recorder?.unregisterAudioRecordingCallback(micChanged) } catch (_: Exception) {}
+        _wasSilentMs.value = silence.totalMs(SystemClock.elapsedRealtime() - s.startedElapsed)
         try { recorder?.stop() } catch (_: Exception) { /* too short: the stream may be empty */ }
         recorder?.release()
         recorder = null
@@ -122,7 +165,7 @@ class WatchRecorder : Service() {
         super.onDestroy()
     }
 
-    private fun notification(): android.app.Notification {
+    private fun notification(silenced: Boolean = false): android.app.Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_recording), NotificationManager.IMPORTANCE_LOW),
@@ -135,7 +178,7 @@ class WatchRecorder : Service() {
             .setSmallIcon(R.drawable.ic_mark)
             .setColor(getColor(R.color.seal_red))
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(R.string.recording))
+            .setContentText(getString(if (silenced) R.string.mic_silenced else R.string.recording).replace("\n", " "))
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
@@ -168,6 +211,11 @@ class WatchRecorder : Service() {
         /** The last start did not work (microphone busy, no room); the screen shows it once. */
         val failed: StateFlow<Boolean> = _failed.asStateFlow()
         fun clearFailed() { _failed.value = false }
+
+        private val _wasSilentMs = MutableStateFlow(0L)
+        /** How long the recording that just ended had no sound; the screen says it once. */
+        val wasSilentMs: StateFlow<Long> = _wasSilentMs.asStateFlow()
+        fun clearWasSilent() { _wasSilentMs.value = 0 }
 
         fun outbox(context: Context) = Outbox(File(context.filesDir, "recordings"))
 

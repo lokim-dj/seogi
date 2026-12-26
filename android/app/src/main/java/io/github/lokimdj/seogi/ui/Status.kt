@@ -23,6 +23,7 @@ import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.UploadError
 import io.github.lokimdj.seogi.data.UploadState
+import io.github.lokimdj.seogi.record.totalMs
 import java.time.ZoneId
 
 /** How one recording's upload reads on a list line. */
@@ -51,6 +52,7 @@ fun lineText(
         add(Format.day(r.startedAt, now, zone, stringResource(R.string.today), stringResource(R.string.yesterday)))
         add(Format.length(r.durationMs))
         if (r.recovered) add(stringResource(R.string.sub_recovered))
+        r.silences.totalMs().takeIf { it >= 1000 }?.let { add(stringResource(R.string.sub_silent, Format.length(it))) }
     }.joinToString(" · ")
     return when (r.upload) {
         UploadState.UPLOADING -> LineText(

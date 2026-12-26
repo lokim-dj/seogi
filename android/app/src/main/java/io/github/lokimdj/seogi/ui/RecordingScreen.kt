@@ -40,7 +40,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -107,7 +109,14 @@ fun RecordingScreen(
             val recordingNow = stringResource(R.string.recording_now)
             Row(Modifier.padding(top = 26.dp), verticalAlignment = Alignment.CenterVertically) {
                 RecMark(44.dp, Modifier.semantics { contentDescription = recordingNow })
-                if (r.fromCalendar) {
+                if (r.silenced) {
+                    // Beside the mark, so it is in sight on a small phone too.
+                    Spacer(Modifier.width(8.dp))
+                    T(
+                        stringResource(R.string.mic_silenced), size = 13.5.sp, color = pal.rt,
+                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                } else if (r.fromCalendar) {
                     Spacer(Modifier.width(8.dp))
                     T(stringResource(R.string.from_calendar), size = 12.5.sp, color = pal.t3, quiet = true)
                 }

@@ -9,6 +9,9 @@
     <string name="notif_recording">녹음 중</string>
     <string name="notif_recording_marks">녹음 중 · 중요 %1$d</string>
     <string name="notif_sub_recording">녹음 중</string>
+    <!-- a call or another app has the microphone: the recording goes on, without sound -->
+    <string name="mic_silenced">다른 앱이 마이크를 쓰고 있어 지금은 소리가 안 들어가요</string>
+    <string name="notice_mic_silenced">녹음에 소리가 안 들어가요</string>
     <string name="action_mark">중요 표시</string>
     <string name="action_stop">끝내기</string>
     <string name="notice_upload_stopped">녹음을 올리지 못했어요</string>
@@ -113,6 +116,7 @@
     <string name="sub_failed">실패 · %1$s</string>
     <string name="sub_after_previous">앞 파일 다음</string>
     <string name="sub_recovered">되살림</string>
+    <string name="sub_silent">소리 없음 %1$s</string>
     <string name="today">오늘</string>
     <string name="yesterday">어제</string>
 

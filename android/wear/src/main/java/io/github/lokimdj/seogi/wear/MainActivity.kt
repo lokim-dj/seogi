@@ -95,6 +95,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) { SendWorker.nudge(this@MainActivity) }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Said once, right after stopping; back later, the screen is its usual self.
+        WatchRecorder.clearWasSilent()
+    }
+
     private fun toggle() {
         if (WatchRecorder.state.value is WatchState.Recording) WatchRecorder.stop(this) else start()
     }
@@ -131,6 +137,7 @@ private val Ground = Color(0xFF161311)
 private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
     val state by WatchRecorder.state.collectAsStateWithLifecycle()
     val failed by WatchRecorder.failed.collectAsStateWithLifecycle()
+    val wasSilent by WatchRecorder.wasSilentMs.collectAsStateWithLifecycle()
     val recording = state as? WatchState.Recording
     val context = androidx.compose.ui.platform.LocalContext.current
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -178,6 +185,8 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
                 val (line, lineColor) = when {
                     micRefused -> stringResource(R.string.need_mic) to Red
                     failed -> stringResource(R.string.cannot_record) to Red
+                    recording?.silenced == true -> stringResource(R.string.mic_silenced) to Red
+                    recording == null && wasSilent >= 1000 -> stringResource(R.string.was_silent, length(wasSilent)) to Paper.copy(alpha = 0.6f)
                     else -> when (val a = account) {
                         is Account.Known.SignedIn -> (a.email.ifEmpty { stringResource(R.string.account_unknown_address) }) to Paper.copy(alpha = 0.6f)
                         Account.Known.SignedOut -> stringResource(R.string.account_none) to Red
@@ -208,6 +217,13 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
             }
         }
     }
+}
+
+/** `45초`, `3분`. */
+@Composable
+private fun length(ms: Long): String {
+    val s = (ms / 1000).toInt()
+    return if (s < 60) stringResource(R.string.seconds, s) else stringResource(R.string.minutes, s / 60)
 }
 
 private fun clock(ms: Long): String {

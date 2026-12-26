@@ -91,7 +91,9 @@ fun HomeScreen(
             }
         }
     }
+    val silenced = (rec as? RecState.Recording)?.silenced == true
     val hint = when {
+        silenced -> R.string.mic_silenced
         rec is RecState.Recording -> R.string.record_hint_running
         rec is RecState.Saving -> R.string.record_hint_saving
         // Only when a recording now would really take the event's name (#143).
@@ -102,7 +104,7 @@ fun HomeScreen(
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             RecordKey(rec, onRecord, size, Modifier.padding(top = 14.dp))
             T(
-                stringResource(hint), size = 12.5.sp, color = pal.t3, quiet = true, align = TextAlign.Center,
+                stringResource(hint), size = 12.5.sp, color = if (silenced) pal.rt else pal.t3, quiet = !silenced, align = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

@@ -77,6 +77,10 @@ meetings still tell the phone that one is connected.
     회의.json                       what the apps read (below)
 ```
 
+- A phone recording's JSON may have `silences_ms`, a list of `[start, end]`
+  in milliseconds into the recording: where Android gave the microphone to a
+  call or another app, so the file holds silence there. Left out when there
+  are none; the computer does not use it yet and ignores it.
 - A meeting's folder is named like the meeting's folder on the computer and
   carries the marker `appProperties` `seogi_meeting=<meeting id>`. It is
   renamed when the computer's folder is.
