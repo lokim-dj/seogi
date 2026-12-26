@@ -1892,6 +1892,18 @@ async seogiKeyModels(provider: Provider) : Promise<Result<string[], string>> {
 }
 },
 /**
+ * Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+ * every few seconds while Ollama is being installed.
+ */
+async seogiOllamaAnswers() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_ollama_answers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Whether Claude Code and Codex are installed and signed in. Quick: each
  * tool answers from what it has stored, so the screen may ask every few
  * seconds while a sign-in is open.
@@ -3738,7 +3750,12 @@ ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli
 /**
  * The model that writes minutes, and whether it can be reached.
  */
-summary: string; summary_ready: boolean; 
+summary: string; 
+/**
+ * The way all of this was read for: another may have been chosen
+ * since.
+ */
+summary_way: Provider; summary_ready: boolean; 
 /**
  * What checking the chosen way's key said; `None` when the way uses no
  * key, or its key was saved before keys were checked.

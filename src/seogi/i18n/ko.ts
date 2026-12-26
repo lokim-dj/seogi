@@ -81,6 +81,8 @@ const ko = {
     retranscribe: "받아쓰기부터 다시",
     againHint:
       "받아쓰기에도 반영하려면 '받아쓰기부터 다시'를 누릅니다. 원본 녹음은 그대로 둡니다.",
+    againNotReady:
+      "받아쓰기 모델과 회의록을 쓸 AI가 준비되면 '받아쓰기부터 다시'를 누를 수 있어요.",
     queued: "다시 하도록 줄을 세웠습니다.",
   },
   documents: {
@@ -328,6 +330,13 @@ const ko = {
     waiting: "끝나면 설치하고 다시 켜요",
     restarting: "다시 켜는 중",
     failed: "설치하지 못했어요. 다시 눌러 주세요.",
+  },
+  missing: {
+    speech: "받아쓰기 모델이 없어, 받을 때까지 녹음이 차례를 기다려요",
+    summary: "회의록을 쓸 AI가 준비되지 않아, 지금은 받아쓰기까지만 돼요",
+    summaryNoCredit: "회의록을 쓰는 API 키의 잔액이나 사용 한도가 다 됐어요",
+    speakers: "말한 사람을 나누는 모델이 없어, 누가 말했는지 적지 못해요",
+    openSettings: "설정 열기",
   },
   speechNotice: {
     title: "더 정확한 받아쓰기 모델이 있어요: {{model}}",
@@ -633,6 +642,9 @@ const ko = {
     notSplitNoModel:
       "말한 사람 나누기 모델이 없어 말한 사람을 나누지 못함 (설정에서 받을 수 있어요)",
     notSplit: "말한 사람 나누기가 실패해 나누지 못함",
+    speakersMissed:
+      "말한 사람을 나누는 모델이 없어, 누가 말했는지 적지 못했어요.",
+    speakersAgain: "누가 말했는지 빠져 있어요. 이제 다시 받아쓰면 나눠 적어요.",
   },
   polish: {
     title: "받아쓴 글 다듬기",
@@ -670,6 +682,7 @@ const ko = {
     lostChanged: "고친 할 일 {{n}}개",
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
+    lostDone: "체크한 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",
     lostWill: "{{what}}{{what, 이가}} 처음 모습으로 돌아가요.",
     keepsLines: "고친 받아쓴 글은 그대로 두고, 그 글로 다시 써요.",
@@ -830,7 +843,7 @@ const ko = {
     need: {
       localReady: "없음. 컴퓨터를 켜 두면 알아서 끝내 놓아요.",
       localNoOllama:
-        "Ollama가 필요합니다. ollama.com 에서 받아 한 번 실행해 주세요.",
+        "정리용 프로그램(Ollama)이 필요해요. 받아서 한 번 실행해 주세요.",
       localNoModel: "정리용 모델(8 GB)을 한 번 내려받아야 합니다.",
       pull: "모델 내려받기",
       pulling: "내려받는 중입니다. 몇 분 걸려요.",
@@ -838,6 +851,8 @@ const ko = {
       loginMissing: "Claude나 ChatGPT 구독으로 한 번 로그인해요.",
       key: "키를 한 번 붙여 넣기",
     },
+    minutesWait:
+      "이대로 시작하면 받아쓰기까지만 하고, 회의록은 위의 준비를 마친 뒤부터 써요.",
     loginWith: "쓸 구독",
     keyFor: "어느 회사 키",
     keyField: "API 키 붙여 넣기",

@@ -12,6 +12,7 @@ import { commands, type CalendarCheck, type SignIns } from "@/bindings";
 import { NS } from "../i18n";
 import { friendlyPath, keysLabel, shortModel } from "../lib/format";
 import { downloading, startDownload } from "../lib/downloads";
+import { minutesWait, SPEAKER_MODEL } from "../lib/missing";
 import { gigabytes, gigabytesShort, minutesToDownload } from "../lib/speech";
 import {
   KEY_OWNERS,
@@ -22,6 +23,7 @@ import {
   type LoginTool,
   type Mode,
 } from "../lib/summary";
+import OllamaKey from "../components/OllamaKey";
 import Permissions, { useTypingPermission } from "../components/Permissions";
 import SignInRows from "../components/SignInRows";
 import { useSeogi } from "../store";
@@ -44,7 +46,7 @@ export default function Onboarding() {
   const downloadMinutesLeft = useSeogi((s) => s.downloadMinutesLeft);
   const downloadFailed = useSeogi((s) => s.downloadFailed);
   const downloadShort = useSeogi((s) => s.downloadShort);
-  const downloadSpeechModel = useSeogi((s) => s.downloadSpeechModel);
+  const downloadModel = useSeogi((s) => s.downloadModel);
   const saveConfig = useSeogi((s) => s.saveConfig);
   const refreshSetup = useSeogi((s) => s.refreshSetup);
 
@@ -58,6 +60,8 @@ export default function Onboarding() {
   );
   const [owner, setOwner] = useState<KeyOwner>("anthropic");
   const [key, setKey] = useState("");
+  // Whether a key was saved before, for this or another company.
+  const [savedKey, setSavedKey] = useState(false);
   const [pulling, setPulling] = useState(() => !!downloading("summary"));
   const [url, setUrl] = useState("");
   const [checking, setChecking] = useState(false);
@@ -164,6 +168,14 @@ export default function Onboarding() {
     });
   }, [followSignIns]);
 
+  useEffect(() => {
+    void Promise.all(
+      KEY_OWNERS.map((item) => commands.seogiHasKey(item.id)),
+    ).then((results) =>
+      setSavedKey(results.some((r) => r.status === "ok" && r.data)),
+    );
+  }, []);
+
   if (!config) return null;
   // Each person's own Google Drive: the accounts found on this computer,
   // or a folder of their choosing, or one in the home folder when there is
@@ -192,6 +204,13 @@ export default function Onboarding() {
     readiness.ollama_running &&
     !readiness.ollama_models.includes("gemma3:12b");
   const loginFound = signIns?.[tool] === "signed_in";
+  // Said, not asked: going on is fine, and the recordings are kept.
+  const waits = minutesWait({
+    mode,
+    hasKey: savedKey || (mode === "key" && key.trim() !== ""),
+    readiness,
+    signIns,
+  });
 
   // A pull started before this screen opened: wait for it here too.
   useEffect(() => {
@@ -296,19 +315,21 @@ export default function Onboarding() {
     }
     const error = await saveConfig(config, next);
     if (error) setTrouble(error);
+    // Transcribing needs its models whichever way it ends. Asked for before
+    // anything else is waited for: the home shows from here on, and would
+    // say they are missing.
+    if (readiness && !readiness.speech_model_ready) {
+      void downloadModel(readiness.speech_model);
+    }
+    if (readiness && !readiness.diarizer_ready) {
+      void downloadModel(SPEAKER_MODEL);
+    }
+    // Dictation's own model too; it uses the meetings' model until then.
+    void commands.seogiDownloadDictationModel();
     if (connect && inboxPath) {
       const watched = await commands.seogiWatchFolder(inboxPath);
       if (watched.status === "error") setTrouble(watched.error);
     }
-    // Transcribing needs its models whichever way it ends.
-    if (readiness && !readiness.speech_model_ready) {
-      void downloadSpeechModel(readiness.speech_model);
-    }
-    if (readiness && !readiness.diarizer_ready) {
-      void commands.seogiDownloadDiarizer();
-    }
-    // Dictation's own model too; it uses the meetings' model until then.
-    void commands.seogiDownloadDictationModel();
     await refreshSetup();
     setBusy(false);
   };
@@ -472,6 +493,11 @@ export default function Onboarding() {
                     </th>
                     <td className={column("local")}>
                       {localNeed()}
+                      {readiness && !readiness.ollama_running ? (
+                        <div className="mt-2">
+                          <OllamaKey compact />
+                        </div>
+                      ) : null}
                       {localNeedsPull ? (
                         <div className="mt-2">
                           {pulling ? (
@@ -569,6 +595,11 @@ export default function Onboarding() {
                 </tbody>
               </table>
             </div>
+            {waits ? (
+              <p role="status" className="mt-4 mb-0 text-[13.5px] t2">
+                {t("onboarding.minutesWait")}
+              </p>
+            ) : null}
           </div>
 
           <div hidden={step !== 1}>

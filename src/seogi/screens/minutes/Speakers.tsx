@@ -16,10 +16,13 @@ import {
   useLength,
   useSpeakerName,
 } from "../../components/common";
+import { type Redo } from "../../components/Edit";
 import { NamePicker, PeopleLine } from "../../components/People";
+import SpeechDownload from "../../components/SpeechDownload";
 import { pieces } from "../../lib/wordfix";
 import { NS } from "../../i18n";
 import { clock } from "../../lib/format";
+import { SPEAKER_MODEL, speakersMissed } from "../../lib/missing";
 import { type Player } from "../../lib/player";
 import { maybeSamePerson, shareBar, speakerTones } from "../../lib/speakers";
 import {
@@ -71,6 +74,56 @@ export function useTalk(meeting: Meeting): TalkStats | null {
     });
   }, [meeting.id, shape, heard]);
   return heard ? talk : null;
+}
+
+/** Says that the model that tells speakers apart was missing when this
+ *  meeting was transcribed, where the speakers would be, with the key to
+ *  get it and then to transcribe the meeting again. */
+export function SpeakersMissed({
+  meeting,
+  ask,
+  onChanged,
+}: {
+  meeting: Meeting;
+  /** Asks first when the user's changes would go (`useConfirmRedo`). */
+  ask: (redo: Redo, go: () => void) => void;
+  onChanged: () => Promise<void>;
+}) {
+  const { t } = useTranslation(NS);
+  const config = useSeogi((s) => s.config);
+  const readiness = useSeogi((s) => s.readiness);
+  const [failed, setFailed] = useState("");
+  const offer = speakersMissed(meeting, config, readiness);
+  if (!offer) return null;
+  const again = async () => {
+    const result = await commands.seogiRetranscribe(meeting.id);
+    setFailed(
+      result.status === "error" ? t("failed", { reason: result.error }) : "",
+    );
+    await onChanged();
+  };
+  return (
+    <p
+      role="status"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 mb-0 text-[13px] t2"
+    >
+      {t(
+        offer === "again" ? "minutes.speakersAgain" : "minutes.speakersMissed",
+      )}
+      {offer === "again" ? (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => ask("speech", () => void again())}
+        >
+          {t("minutes.retranscribe")}
+        </button>
+      ) : (
+        <SpeechDownload model={SPEAKER_MODEL} />
+      )}
+      {failed ? <span className="rt">{failed}</span> : null}
+    </p>
+  );
 }
 
 /**

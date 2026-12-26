@@ -2,6 +2,7 @@
 //! again later when a step fails.
 
 use super::*;
+use crate::seogi::key_check::{key_of, Checks};
 
 impl Slot {
     /// Whether the queue may take this meeting up now: waiting its turn,
@@ -691,7 +692,15 @@ impl Secretary {
         let chosen = self.config().summary;
         let id = meeting.id.clone();
         with_first_that_writes(to_try, &chosen, &id, |provider| {
-            self.write_minutes_with(meeting, folder, provider, cancel)
+            // The key it starts with: one saved while the minutes are
+            // written has its own check.
+            let checks = Checks::new(&self.data_dir);
+            let key = key_of(provider).map(|name| (name, checks.key_now(name)));
+            let written = self.write_minutes_with(meeting, folder, provider, cancel)?;
+            if let (true, Some((name, asked))) = (written, key) {
+                checks.wrote_with(name, asked);
+            }
+            Ok(written)
         })
     }
 

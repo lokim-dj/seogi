@@ -85,6 +85,8 @@ const en: Strings = {
     retranscribe: "Transcribe again",
     againHint:
       "For the transcript to use it too, press 'Transcribe again'. The original recording stays as it is.",
+    againNotReady:
+      "'Transcribe again' can be pressed once the speech model and an AI for the minutes are ready.",
     queued: "Queued to be done again.",
   },
   documents: {
@@ -333,6 +335,16 @@ const en: Strings = {
     waiting: "Installs and restarts when done",
     restarting: "Restarting",
     failed: "It could not be installed. Press again.",
+  },
+  missing: {
+    speech: "The speech model is missing, so recordings wait until it is here",
+    summary:
+      "No AI is ready to write minutes, so meetings are only transcribed",
+    summaryNoCredit:
+      "The API key that writes the minutes has no balance or quota left",
+    speakers:
+      "The model that tells speakers apart is missing, so who spoke is not noted",
+    openSettings: "Open settings",
   },
   speechNotice: {
     title: "A more accurate speech model, {{model}}, is ready to download",
@@ -640,6 +652,10 @@ const en: Strings = {
     stoodIn: " (in place of {{wanted}}, not downloaded yet)",
     transcribedBy: "Transcribed by {{speech}}",
     redoWith: "Transcribe again with {{model}}",
+    speakersMissed:
+      "The model that tells speakers apart was missing, so who spoke is not noted.",
+    speakersAgain:
+      "Who spoke is missing here. Transcribed again, the meeting will say.",
     notSplitNoModel:
       "Speakers not told apart: the model for it is missing (get it in Settings)",
     notSplit: "Telling speakers apart failed",
@@ -681,6 +697,7 @@ const en: Strings = {
     lostChanged: "{{n}} changed task(s)",
     lostAdded: "{{n}} added task(s)",
     lostRemoved: "{{n}} removed task(s)",
+    lostDone: "{{n}} ticked task(s)",
     lostLines: "{{n}} fixed transcript line(s)",
     lostWill: "{{what}} will go back to how they first were.",
     keepsLines:
@@ -847,7 +864,7 @@ const en: Strings = {
     need: {
       localReady: "Nothing. Leave the computer on and it gets done.",
       localNoOllama:
-        "Ollama is needed. Get it from ollama.com and run it once.",
+        "The program that writes minutes here (Ollama) is needed. Get it and run it once.",
       localNoModel: "The model (8 GB) has to be downloaded once.",
       pull: "Download the model",
       pulling: "Downloading. This takes a few minutes.",
@@ -855,6 +872,8 @@ const en: Strings = {
       loginMissing: "Sign in once with a Claude or ChatGPT subscription.",
       key: "Paste a key once",
     },
+    minutesWait:
+      "Started like this, meetings are only transcribed; minutes are written once the above is ready.",
     loginWith: "Subscription",
     keyFor: "Whose key",
     keyField: "Paste the API key",
