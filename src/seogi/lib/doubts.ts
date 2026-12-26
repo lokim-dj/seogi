@@ -52,17 +52,29 @@ interface Placed {
   entry: Entry;
 }
 
+/** What tells two lines alike in words and moments apart. */
+const apart = ({ reasons, owner, due }: Entry) =>
+  JSON.stringify([reasons ?? [], owner ?? "", due ?? ""]);
+
 /** Where the line that read as `began` stands among `lines` now, if it is
  *  still there: by its id, or, as the minutes that take a draft's place give
- *  every line a new one, by its section, words and moments. */
+ *  every line a new one, by its section, words and moments: of more than one, the
+ *  one doubted for the same things, with the same person and time. */
 export const sameLine = <T extends Placed>(
   lines: T[],
   began: Placed,
-): T | undefined =>
-  lines.find(({ entry }) => entry.id && entry.id === began.entry.id) ??
-  lines.find(
+): T | undefined => {
+  const itself = lines.find(
+    ({ entry }) => entry.id && entry.id === began.entry.id,
+  );
+  if (itself) return itself;
+  const alike = lines.filter(
     ({ section, entry }) =>
       section.key === began.section.key &&
       entry.text === began.entry.text &&
       JSON.stringify(entry.sources) === JSON.stringify(began.entry.sources),
   );
+  return (
+    alike.find(({ entry }) => apart(entry) === apart(began.entry)) ?? alike[0]
+  );
+};

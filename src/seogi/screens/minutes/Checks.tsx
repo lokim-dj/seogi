@@ -92,8 +92,9 @@ export function Checks({
   const boxOf = new Map<Line, Box>();
   const homeless: Box[] = [];
   for (const box of boxes) {
-    const line = sameLine(all, box);
-    if (line && !boxOf.has(line)) boxOf.set(line, box);
+    const free = all.filter((line) => !boxOf.has(line));
+    const line = sameLine(free, box);
+    if (line) boxOf.set(line, box);
     else if (unsaved(box)) homeless.push(box);
   }
   const everything = showPast || first.length === 0;

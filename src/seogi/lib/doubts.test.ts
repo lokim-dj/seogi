@@ -70,5 +70,23 @@ assert.equal(sameLine(renewed, began), renewed[2]);
 assert.equal(sameLine([renewed[0], renewed[1], renewed[3]], began), undefined);
 const old = [line("", "나", 1), line("", "가", 1)];
 assert.equal(sameLine(old, line("", "가", 1)), old[1]);
+// Two told alike on the same moment: the one doubted for the same things, for
+// the same person and time, else the first that is there.
+const twin = (id: string, over: Partial<Entry>) => {
+  const { section, entry } = line(id, "가", 1);
+  return { section, entry: { ...entry, reasons: ["due_unclear"], ...over } };
+};
+const twins = [
+  twin("g", { reasons: ["loose_quote"] }),
+  twin("h", { owner: "김서윤" }),
+  twin("i", { due: "금요일" }),
+  twin("j", {}),
+] as ReturnType<typeof line>[];
+for (const at of [0, 1, 2, 3]) {
+  const before = { ...twins[at], entry: { ...twins[at].entry, id: "old" } };
+  assert.equal(sameLine(twins, before), twins[at]);
+  const rest = twins.filter((_, index) => index !== at);
+  assert.equal(sameLine(rest, before), rest[0]);
+}
 
 console.log("doubts: ok");
