@@ -1119,7 +1119,7 @@ const en: Strings = {
     libraryHint:
       "Each meeting gets a folder with its original recording and minutes.",
     libraryMoved:
-      "Earlier meetings stay in the folder before. The meeting box shows only the new folder's; change back to see them again.",
+      "Earlier meetings stay in the previous folder, and minutes still to be written wait there. Change back to see them and carry on.",
     change: "Change",
     inbox: "Watched folders",
     inboxMakeIn: "Make the folder in the {{account}} Drive",
