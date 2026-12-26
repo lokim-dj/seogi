@@ -83,6 +83,8 @@ const en: Strings = {
     retranscribe: "Transcribe again",
     againHint:
       "For the transcript to use it too, press 'Transcribe again'. The original recording stays as it is.",
+    againNotReady:
+      "'Transcribe again' can be pressed once the speech model and an AI for the minutes are ready.",
     queued: "Queued to be done again.",
   },
   documents: {

@@ -9,7 +9,9 @@ import { commands, type Meeting, type MeetingInfo } from "@/bindings";
 import { NS } from "../i18n";
 import { useConfirmRedo } from "./Edit";
 import { PeopleLine } from "./People";
+import { mayTranscribeAgain } from "../lib/missing";
 import { hasRecording } from "../lib/sound";
+import { useSeogi } from "../store";
 
 const NOTHING: MeetingInfo = {
   title: null,
@@ -62,6 +64,11 @@ export default function MeetingContext({
     setNote(error ? t("failed", { reason: error }) : t("context.saved"));
     await onChanged();
   };
+
+  // Transcribing again takes the transcript and the minutes away at once, so
+  // not while nothing here could write them again.
+  const readiness = useSeogi((s) => s.readiness);
+  const nothingBack = !!readiness && !mayTranscribeAgain(meeting, readiness);
 
   // Asks first when writing again would undo what the user changed.
   const redo = useConfirmRedo(meeting);
@@ -181,14 +188,17 @@ export default function MeetingContext({
           <button
             type="button"
             className="key key-small"
-            disabled={working || meeting.status === "recording"}
+            disabled={working || meeting.status === "recording" || nothingBack}
             onClick={() => again(true)}
           >
             {t("context.retranscribe")}
           </button>
         ) : null}
         <span role="status" className="text-[14px] text-dim">
-          {note || (hasRecording(meeting) ? t("context.againHint") : "")}
+          {note ||
+            (hasRecording(meeting)
+              ? t(nothingBack ? "context.againNotReady" : "context.againHint")
+              : "")}
         </span>
       </div>
       {redo.dialog}

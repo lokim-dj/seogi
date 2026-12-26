@@ -79,6 +79,8 @@ const ko = {
     retranscribe: "받아쓰기부터 다시",
     againHint:
       "받아쓰기에도 반영하려면 '받아쓰기부터 다시'를 누릅니다. 원본 녹음은 그대로 둡니다.",
+    againNotReady:
+      "받아쓰기 모델과 회의록을 쓸 AI가 준비되면 '받아쓰기부터 다시'를 누를 수 있어요.",
     queued: "다시 하도록 줄을 세웠습니다.",
   },
   documents: {
