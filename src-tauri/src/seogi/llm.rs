@@ -1620,16 +1620,30 @@ fn image_type(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
-fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
-    let claude = find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
+/// Claude Code asked a plain question: no tools, no project or user settings,
+/// nothing saved, and away from any project folder, so nothing of one is
+/// read. The rules (`system`) may name people, and a command line can be seen
+/// from outside the app: they go in a file only this user may read, which is
+/// removed when the path given back is dropped.
+pub(super) fn claude_command(
+    claude: &std::path::Path,
+    model: &str,
+    system: &str,
+) -> Result<(Command, tempfile::TempPath)> {
+    let mut rules = tempfile::Builder::new()
+        .prefix("seogi-claude-")
+        .tempfile()
+        .context("could not make a file for Claude Code")?;
+    rules
+        .write_all(system.as_bytes())
+        .context("could not write the file for Claude Code")?;
+    let rules = rules.into_temp_path();
     let mut command = Command::new(claude);
     command.arg("-p");
     if !model.is_empty() {
         command.args(["--model", model]);
     }
     command
-        // A plain question and answer: no tools, no project or user
-        // settings, nothing saved.
         .args([
             "--tools",
             "",
@@ -1637,10 +1651,17 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
             "--no-session-persistence",
         ])
         .args(["--disable-slash-commands", "--setting-sources", ""])
-        .args(["--system-prompt", request.system])
-        .args(["--json-schema", &request.schema.to_string()])
-        // Away from any project folder, so nothing of one is read.
+        .arg("--system-prompt-file")
+        .arg(&rules)
         .current_dir(std::env::temp_dir());
+    Ok((command, rules))
+}
+
+fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let claude = find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
+    // The file is there until this returns.
+    let (mut command, _rules) = claude_command(&claude, model, request.system)?;
+    command.args(["--json-schema", &request.schema.to_string()]);
     let envelope: Value = if images.is_empty() {
         // Streamed, token by token: a request that stalls goes quiet, and
         // is stopped then (#227). The last record is the result.
@@ -2210,6 +2231,31 @@ mod tests {
     /// wrong are what the error says, so a plan run out or a refused model
     /// is told as such.
     #[cfg(unix)]
+    /// What others on the computer can see of a request, its command line,
+    /// says nothing of the meeting.
+    #[test]
+    fn claude_is_given_the_rules_in_a_file_only_the_user_can_read() {
+        let system = "이 이름은 적힌 그대로 둔다: 김서윤";
+        let (command, rules) =
+            claude_command(std::path::Path::new("claude"), "sonnet", system).unwrap();
+        let shown: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!shown.join(" ").contains("김서윤"), "{shown:?}");
+        let at = shown.iter().position(|arg| arg == "--system-prompt-file");
+        let file = PathBuf::from(&shown[at.unwrap() + 1]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), system);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        drop(rules);
+        assert!(!file.exists());
+    }
+
     #[test]
     fn a_tool_that_fails_in_its_events_says_why() {
         let mut fails = Command::new("sh");
