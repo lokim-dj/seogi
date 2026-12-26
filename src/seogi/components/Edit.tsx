@@ -212,8 +212,12 @@ export function lostBy(meeting: Meeting, redo: Redo) {
   };
   return {
     changed: entries.filter((entry) => entry.original && !entry.added).length,
-    // Answered under "확인 필요". Transcribing again starts from no minutes.
-    settled: redo === "speech" ? entries.filter(settled).length : 0,
+    // Answered under "확인 필요", but for those put right there, which are
+    // among the changed. Transcribing again starts from no minutes.
+    settled:
+      redo === "speech"
+        ? entries.filter((e) => settled(e) && !(e.original && !e.added)).length
+        : 0,
     added: entries.filter((entry) => entry.added).length,
     removed: sections.reduce((n, s) => n + (s.removed ?? []).length, 0),
     lines:

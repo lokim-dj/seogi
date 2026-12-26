@@ -32,6 +32,17 @@ interface Line {
   entry: Entry;
 }
 
+/** A line being changed, as it was shown when that began: should it read
+ *  otherwise by the time the words are kept, the change is refused, not
+ *  misplaced. */
+interface Box {
+  n: number;
+  section: { key: string };
+  entry: Entry;
+  /** Refused once for that: the line's words now are shown too. */
+  moved: boolean;
+}
+
 type Done = { status: "ok" } | { status: "error"; error: string };
 
 export function Checks({
@@ -48,16 +59,12 @@ export function Checks({
 }) {
   const { t } = useTranslation(NS);
   const hasAudio = useHasAudio();
-  const box = useRef<HTMLDivElement>(null);
-  // The line being changed, as it was shown when that began: should it read
-  // otherwise by the time the words are kept, the change is refused, not
-  // misplaced. `moved` once that happened: its words now are shown too.
-  const [editing, setEditing] = useState<{
-    entry: Entry;
-    moved: boolean;
-  } | null>(null);
-  // What is typed in the box, which outlives the box itself.
-  const typed = useRef("");
+  const list = useRef<HTMLDivElement>(null);
+  // More than one is open only while each holds words not kept yet.
+  const [boxes, setBoxes] = useState<Box[]>([]);
+  // What is typed in each, which outlives the box itself.
+  const typed = useRef(new Map<number, string>());
+  const nextBox = useRef(0);
   const [showPast, setShowPast] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
   const [trouble, setTrouble] = useState("");
@@ -77,22 +84,39 @@ export function Checks({
   // here when asked for or when the first are all answered.
   const first = all.filter(({ entry }) => !faintly(entry));
   const past = all.filter(({ entry }) => faintly(entry));
-  const shown = showPast || first.length === 0 ? [...first, ...past] : first;
-  const open = editing ? sameLine(all, editing.entry) : undefined;
+  const words = (box: Box) => typed.current.get(box.n) ?? "";
+  const unsaved = (box: Box) => words(box).trim() !== box.entry.text.trim();
+  const close = (box: Box) =>
+    setBoxes((open) => open.filter(({ n }) => n !== box.n));
+  // The line each box is for, wherever that stands by now.
+  const boxOf = new Map<Line, Box>();
+  const homeless: Box[] = [];
+  for (const box of boxes) {
+    const line = sameLine(all, box);
+    if (line && !boxOf.has(line)) boxOf.set(line, box);
+    else if (unsaved(box)) homeless.push(box);
+  }
+  const everything = showPast || first.length === 0;
+  // A faint one stays here while it is changed.
+  const shown = [
+    ...first,
+    ...past.filter((line) => everything || boxOf.has(line)),
+  ];
 
-  if (all.length === 0 && answered.length === 0 && !editing) return null;
+  if (all.length === 0 && answered.length === 0 && homeless.length === 0)
+    return null;
 
   /** Puts the keyboard on the key called `name` nearest to place `at`, or on
    *  the fold's own line: the key it was on has just gone. */
   const focusNear = (name: string, at: number) =>
     requestAnimationFrame(() => {
-      const keys = box.current?.querySelectorAll<HTMLElement>(
+      const keys = list.current?.querySelectorAll<HTMLElement>(
         `[data-check="${name}"]`,
       );
       const key = keys?.[Math.min(at, keys.length - 1)];
       (
         key ??
-        box.current?.closest("details")?.querySelector<HTMLElement>("summary")
+        list.current?.closest("details")?.querySelector<HTMLElement>("summary")
       )?.focus({ preventScroll: key === undefined });
     });
 
@@ -114,6 +138,7 @@ export function Checks({
   /** Keeps the words typed for a line; the error, or "". */
   const fix = async (
     { section, index }: Line,
+    box: Box,
     entry: Entry,
     words: string,
     at: number,
@@ -126,10 +151,12 @@ export function Checks({
       words,
     );
     if (result.status === "ok") {
-      setEditing(null);
+      close(box);
       setTrouble("");
     } else {
-      setEditing({ entry, moved: true });
+      setBoxes((open) =>
+        open.map((b) => (b.n === box.n ? { ...b, entry, moved: true } : b)),
+      );
     }
     await onChanged();
     if (result.status === "error") return result.error;
@@ -145,7 +172,7 @@ export function Checks({
       countRed
     >
       <div
-        ref={box}
+        ref={list}
         onKeyDown={(event) => {
           // One press answers one line: held down, Enter would go on to
           // answer the next, which nobody has looked at.
@@ -168,10 +195,10 @@ export function Checks({
           const { key, section, index, entry } = line;
           const source = entry.sources[0];
           const item = { item: entry.text };
-          const began = open === line ? editing : null;
+          const began = boxOf.get(line);
           const facts = [section.title, entry.owner, entry.due].filter(Boolean);
           return (
-            <div key={key} className="check">
+            <div key={began ? `box-${began.n}` : key} className="check">
               {began?.moved && entry.text !== began.entry.text ? (
                 <span className="block text-[13px] rt">
                   {t("minutes.checkChanged")}
@@ -183,21 +210,27 @@ export function Checks({
               {began ? (
                 <TextEdit
                   initial={began.moved ? entry.text : began.entry.text}
-                  typed={typed.current}
+                  typed={words(began)}
                   onType={(text) => {
-                    typed.current = text;
+                    typed.current.set(began.n, text);
                   }}
                   label={t("minutes.checkFixOf", item)}
                   multiline
                   needsWords
                   onCancel={() => {
-                    setEditing(null);
+                    close(began);
                     focusNear("fix", at);
                   }}
-                  onKeep={(words) =>
+                  onKeep={(text) =>
                     // Once refused, the line is shown as it reads now, so
                     // the words are for that.
-                    fix(line, began.moved ? entry : began.entry, words, at)
+                    fix(
+                      line,
+                      began,
+                      began.moved ? entry : began.entry,
+                      text,
+                      at,
+                    )
                   }
                 />
               ) : null}
@@ -241,10 +274,13 @@ export function Checks({
                         data-check="fix"
                         aria-label={t("minutes.checkFixOf", item)}
                         onClick={() => {
-                          typed.current = entry.text;
-                          setEditing({ entry, moved: false });
-                          // A faint one stays here while it is changed.
-                          if (faintly(entry)) setShowPast(true);
+                          const n = nextBox.current++;
+                          typed.current.set(n, entry.text);
+                          // Words not kept yet stay where they are.
+                          setBoxes([
+                            ...boxes.filter(unsaved),
+                            { n, section, entry, moved: false },
+                          ]);
                           setTrouble("");
                         }}
                       >
@@ -276,13 +312,13 @@ export function Checks({
         })}
         {shown.length < all.length ? (
           <p className="mt-2 mb-0 text-[13.5px] t3">
-            {t("minutes.checkPast", { n: past.length })}{" "}
+            {t("minutes.checkPast", { n: all.length - shown.length })}{" "}
             <button
               type="button"
               className="lnk"
               onClick={() => {
                 setShowPast(true);
-                focusNear("ok", first.length);
+                focusNear("ok", shown.length);
               }}
             >
               {t("minutes.checkPastShow")}
@@ -326,35 +362,33 @@ export function Checks({
               : null}
           </div>
         ) : null}
-        {editing && !open && typed.current !== editing.entry.text ? (
+        {homeless.map((box) => (
           // Its line is not here any more: the words typed are not lost.
-          <div role="alert" className="check">
+          <div key={box.n} role="alert" className="check">
             <span className="block text-[13px] rt">
               {t("minutes.checkGone")}
             </span>
-            <span className="block mt-1">{typed.current}</span>
+            <span className="block mt-1">{words(box)}</span>
             <div className="check-foot">
               <span className="check-keys">
                 <button
                   type="button"
                   className="lnk"
-                  onClick={() =>
-                    void navigator.clipboard.writeText(typed.current)
-                  }
+                  onClick={() => void navigator.clipboard.writeText(words(box))}
                 >
                   {t("minutes.checkCopy")}
                 </button>
                 <button
                   type="button"
                   className="lnk"
-                  onClick={() => setEditing(null)}
+                  onClick={() => close(box)}
                 >
                   {t("minutes.checkClose")}
                 </button>
               </span>
             </div>
           </div>
-        ) : null}
+        ))}
         {trouble ? (
           <p role="alert" className="mt-2 mb-0 text-[13px] rt">
             {trouble}

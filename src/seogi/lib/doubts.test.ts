@@ -50,18 +50,25 @@ assert.deepEqual(
   ["numbers_differ", "conflicting", "unsure_speech", "loose_quote"],
 );
 
-// A line being fixed is found again by its id, wherever it stands; one that
-// went is not taken for another in its place.
-const line = (id: string, text: string, ms: number) => ({
+// A line being fixed is found again by its id, wherever it stands. The
+// minutes that take a draft's place give every line a new id: then it is the
+// one of the same section, words and moments. No other is taken for it.
+const line = (id: string, text: string, ms: number, key = "decisions") => ({
+  section: { key },
   entry: { id, text, sources: [{ ms, quote: "" }] } as unknown as Entry,
 });
-const began = line("a", "가", 1).entry;
+const began = line("a", "가", 1);
 const moved = [line("b", "가", 1), line("a", "나", 1)];
 assert.equal(sameLine(moved, began), moved[1]);
-assert.equal(sameLine([moved[0]], began), undefined);
-const old = line("", "가", 1).entry;
-const alike = [line("", "가", 2), line("", "가", 1), line("", "나", 1)];
-assert.equal(sameLine(alike, old), alike[1]);
-assert.equal(sameLine([alike[0], alike[2]], old), undefined);
+const renewed = [
+  line("c", "가", 2),
+  line("d", "가", 1, "budget"),
+  line("e", "가", 1),
+  line("f", "나", 1),
+];
+assert.equal(sameLine(renewed, began), renewed[2]);
+assert.equal(sameLine([renewed[0], renewed[1], renewed[3]], began), undefined);
+const old = [line("", "나", 1), line("", "가", 1)];
+assert.equal(sameLine(old, line("", "가", 1)), old[1]);
 
 console.log("doubts: ok");

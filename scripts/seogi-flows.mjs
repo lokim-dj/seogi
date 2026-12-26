@@ -519,6 +519,76 @@ await flow(
 );
 
 await flow(
+  "a line being fixed while the draft grows, and is replaced",
+  "minutes-checks",
+  async (page) => {
+    const fold = page.locator("#check-fold");
+    await unfold(page, "확인 필요");
+    // Another part of the draft came, or the minutes did: more lines, and a
+    // new id for each.
+    const grow = async (gone = "") => {
+      await page.evaluate(async (gone) => {
+        const { sections } = window.__meeting.minutes[0];
+        for (const section of sections) {
+          section.entries = section.entries.filter(
+            (entry) => !gone || !entry.text.startsWith(gone),
+          );
+          section.entries.unshift({
+            ...structuredClone(section.entries[0]),
+            text: `새로 읽은 줄 ${crypto.randomUUID()}`,
+            reasons: ["unsure_speech"],
+            faint: false,
+          });
+          for (const entry of section.entries) entry.id = crypto.randomUUID();
+        }
+        await window.__changed();
+      }, gone);
+      await page.waitForTimeout(300);
+    };
+    const fix = (words) =>
+      fold.getByRole("button", { name: new RegExp(`^${words}.*고치기$`) });
+    const box = (words) =>
+      fold.getByRole("textbox", { name: new RegExp(`^${words}`) });
+    const holds = async (words, text, when) =>
+      expect(
+        (await box(words).count()) === 1 &&
+          (await box(words).inputValue()) === text,
+        `the words typed were lost ${when}`,
+      );
+
+    await fix("계약금은").click();
+    await box("계약금은").fill("계약금은 총액의 1.5%이다.");
+    await grow();
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "as the draft grew");
+    expect(
+      await box("계약금은").evaluate((e) => e === document.activeElement),
+      "the box lost the keyboard as the draft grew",
+    );
+
+    // Another line is changed meanwhile: neither takes the other's words.
+    await fix("붙박이장은").click();
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "to another line");
+    await box("붙박이장은").fill("붙박이장은 미닫이로 하기로 했다.");
+    await grow();
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "with two open");
+    await holds("붙박이장은", "붙박이장은 미닫이로 하기로 했다.", "beside it");
+    await box("붙박이장은").press("Enter");
+    await fold.getByText("확인한 것 1").waitFor({ timeout: 2000 });
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "as another was kept");
+
+    // The line itself went: its words stay, whatever is opened next. A box
+    // nobody typed in makes room for the next.
+    await grow("계약금은");
+    const kept = fold.getByText("계약금은 총액의 1.5%이다.");
+    await kept.waitFor({ timeout: 2000 });
+    await fix("아트월은").click();
+    await fix("고객이").click();
+    expect((await fold.getByRole("textbox").count()) === 1, "two empty boxes");
+    expect((await kept.count()) === 1, "the words kept were dropped");
+  },
+);
+
+await flow(
   "hearing five seconds of a doubtful line",
   "minutes",
   async (page, called) => {

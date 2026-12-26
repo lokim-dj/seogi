@@ -46,17 +46,23 @@ export const reasonsByWeight = (entry: Entry): CheckReason[] => {
   ];
 };
 
+/** A line and the section it stands in. */
+interface Placed {
+  section: { key: string };
+  entry: Entry;
+}
+
 /** Where the line that read as `began` stands among `lines` now, if it is
- *  still there: by its id, or by its words for one saved before ids. */
-export const sameLine = <T extends { entry: Entry }>(
+ *  still there: by its id, or, as the minutes that take a draft's place give
+ *  every line a new one, by its section, words and moments. */
+export const sameLine = <T extends Placed>(
   lines: T[],
-  began: Entry,
+  began: Placed,
 ): T | undefined =>
-  began.id
-    ? lines.find(({ entry }) => entry.id === began.id)
-    : (lines.find(({ entry }) => entry === began) ??
-      lines.find(
-        ({ entry }) =>
-          entry.text === began.text &&
-          JSON.stringify(entry.sources) === JSON.stringify(began.sources),
-      ));
+  lines.find(({ entry }) => entry.id && entry.id === began.entry.id) ??
+  lines.find(
+    ({ section, entry }) =>
+      section.key === began.section.key &&
+      entry.text === began.entry.text &&
+      JSON.stringify(entry.sources) === JSON.stringify(began.entry.sources),
+  );

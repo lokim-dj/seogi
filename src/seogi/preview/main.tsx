@@ -313,7 +313,10 @@ if (screen === "minutes-checks") {
   const several = doubt("decisions", 1, "unsure_speech");
   several?.reasons.push("weak_support", "conflicting", "numbers_differ");
   // For the flows: the backend's record moves on while the screen is open.
-  Object.assign(window, { __meeting: done });
+  Object.assign(window, {
+    __meeting: done,
+    __changed: () => emit("meeting-changed", { id: done.id }),
+  });
   doubt("budget", 4, "number_not_in_source");
   const nowhere = doubt("customer_tasks", 0, "owner_unclear");
   if (nowhere) nowhere.sources = [];
