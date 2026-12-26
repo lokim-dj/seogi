@@ -46,18 +46,17 @@ assert.deepEqual(whatAgain(meeting("done", 0)), {
   speech: true,
   minutes: false,
 });
-// Too short to hold speech, or a file that cannot be read: transcribing it
-// again would only fail again.
-for (const error of ["too_short", "cannot_decode"]) {
-  assert.deepEqual(whatAgain({ ...meeting("failed", null), error }), {
-    speech: false,
-    minutes: false,
-  });
-}
-// Any other trouble may pass.
-assert.equal(
-  whatAgain({ ...meeting("failed", null), error: "speech_model" }).speech,
-  true,
+// Too short to hold speech: transcribing it again would only fail again.
+assert.deepEqual(
+  whatAgain({ ...meeting("failed", null), error: "too_short" }),
+  { speech: false, minutes: false },
+);
+// A file that could not be read may be read later (still being downloaded,
+// locked, a full disk, ffmpeg installed since), and nothing tries it again
+// by itself: the key is the only way on.
+assert.deepEqual(
+  whatAgain({ ...meeting("failed", null), error: "cannot_decode" }),
+  { speech: true, minutes: false },
 );
 // Under way: nothing to offer, it is coming.
 for (const status of ["recording", "queued", "working"] as const) {

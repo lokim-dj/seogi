@@ -9,7 +9,6 @@ import { commands, type Meeting, type MeetingInfo } from "@/bindings";
 import { NS } from "../i18n";
 import { useConfirmRedo } from "./Edit";
 import { PeopleLine } from "./People";
-import { failsAgain } from "../lib/again";
 import { mayTranscribeAgain } from "../lib/missing";
 import { hasRecording } from "../lib/sound";
 import { useSeogi } from "../store";
@@ -71,7 +70,6 @@ export default function MeetingContext({
   const config = useSeogi((s) => s.config);
   const readiness = useSeogi((s) => s.readiness);
   const mayAgain = mayTranscribeAgain(meeting, config, readiness);
-  const speech = hasRecording(meeting) && !failsAgain(meeting);
 
   // Asks first when writing again would undo what the user changed.
   const redo = useConfirmRedo(meeting);
@@ -187,7 +185,7 @@ export default function MeetingContext({
             {t("context.rewrite")}
           </button>
         ) : null}
-        {speech ? (
+        {hasRecording(meeting) ? (
           <button
             type="button"
             className="key key-small"
@@ -199,7 +197,7 @@ export default function MeetingContext({
         ) : null}
         <span role="status" className="text-[14px] text-dim">
           {note ||
-            (speech
+            (hasRecording(meeting)
               ? t(
                   mayAgain === false
                     ? "context.againNotReady"
