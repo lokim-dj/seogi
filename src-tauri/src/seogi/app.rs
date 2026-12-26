@@ -76,6 +76,8 @@ const MAX_MINUTES_ATTEMPTS: u32 = 12;
 /// sign-in, a saved key, a model on this computer). Waiting does not use up
 /// their tries.
 const LOOK_FOR_A_WAY_MS: i64 = 5 * 60_000;
+/// The code of minutes whose Codex is too old (`llm::trouble_code`).
+const CODEX_OLD: &str = "summary_codex_old";
 /// How often watched folders are looked at.
 const WATCH_EVERY: Duration = Duration::from_secs(10);
 
@@ -356,6 +358,18 @@ fn wait_out_limit(meeting: &mut Meeting, resets_at_ms: i64, told: &mut i64) -> b
     true
 }
 
+/// Minutes that Codex would write, but the one here is too old to be asked
+/// (`codex::ask`), wait for it to be updated and are written then: nothing
+/// was sent, so no try is used up, and looking again only asks Codex its
+/// version. Returns whether to tell the user: once a meeting.
+fn wait_for_codex(meeting: &mut Meeting, now: i64) -> bool {
+    let already_waiting = meeting.error == CODEX_OLD;
+    meeting.minutes_attempts = meeting.minutes_attempts.saturating_sub(1);
+    meeting.error = CODEX_OLD.to_string();
+    meeting.retry_at_ms = now + LOOK_FOR_A_WAY_MS;
+    !already_waiting
+}
+
 /// The one notice for minutes waiting out a plan's limit, saying when
 /// they are written: "구독 한도가 차서 오후 4시에 다시 써요", with the day
 /// when it is not today.
@@ -435,6 +449,8 @@ enum MinutesNotice {
     /// A plan's limit holds them: they are written after it resets, at
     /// this time (ADR 0002, 4).
     WaitingForReset(i64),
+    /// They wait for the user to update Codex ([`wait_for_codex`]).
+    CodexOld,
     /// Nothing tries again until the user asks.
     Stopped,
 }
@@ -452,7 +468,8 @@ struct AfterFailure {
 /// why; minutes that stopped are told by their state alone: transcribed,
 /// an error, and `retry_at_ms` 0 (#140). A plan's limit (`resets_at_ms`)
 /// waits for the reset without using up a try and is told of once
-/// ([`wait_out_limit`], `told`); anything else uses a try and, when they
+/// ([`wait_out_limit`], `told`), and a Codex too old waits to be updated
+/// ([`wait_for_codex`]); anything else uses a try and, when they
 /// stop, is told of then.
 fn minutes_failed(
     meeting: &mut Meeting,
@@ -468,6 +485,13 @@ fn minutes_failed(
         return AfterFailure {
             parked: false,
             notice: tell.then_some(MinutesNotice::WaitingForReset(resets_at_ms)),
+        };
+    }
+    if trouble.code == CODEX_OLD {
+        let tell = wait_for_codex(meeting, now);
+        return AfterFailure {
+            parked: false,
+            notice: tell.then_some(MinutesNotice::CodexOld),
         };
     }
     meeting.error = trouble.code.to_string();
@@ -994,6 +1018,26 @@ mod tests {
             detail: "it broke".to_string(),
             retry: true,
             resets_at_ms: None,
+        }
+    }
+
+    /// A Codex too old to be asked: the minutes wait for the update without
+    /// using a try, however long it takes, and the user is told once.
+    #[test]
+    fn minutes_wait_for_codex_to_be_updated() {
+        let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+        for round in 0..40 {
+            let now = round * LOOK_FOR_A_WAY_MS;
+            meeting.minutes_attempts += 1;
+            let after = minutes_failed(&mut meeting, a_failure(CODEX_OLD), now, &mut 0);
+            assert!(!after.parked);
+            assert_eq!(
+                after.notice,
+                (round == 0).then_some(MinutesNotice::CodexOld)
+            );
+            assert_eq!(meeting.minutes_attempts, 0);
+            assert_eq!(meeting.error, "summary_codex_old");
+            assert_eq!(meeting.retry_at_ms, now + LOOK_FOR_A_WAY_MS);
         }
     }
 

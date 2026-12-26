@@ -362,7 +362,7 @@ pub struct Meeting {
     /// `summary_model`, `summary_model_refused`, `summary_limit`,
     /// `summary_cut_off`, `summary_login`, `summary_key`, `summary_credit`,
     /// `summary_rate_limit`, `summary_offline`, `summary_unavailable`,
-    /// `no_speech`, `too_short`.
+    /// `summary_codex_old`, `no_speech`, `too_short`.
     /// Minutes that failed keep theirs; with `retry_at_ms` 0 nothing
     /// tries them again.
     #[serde(default)]

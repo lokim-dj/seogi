@@ -13,6 +13,7 @@ export const TROUBLE_CODES = [
   "no_way",
   "no_answer",
   "here_no_answer",
+  "codex_old",
   "busy",
   "changed",
   "not_transcribed",

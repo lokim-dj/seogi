@@ -301,6 +301,18 @@ impl Secretary {
                             ),
                             &limit_notice(is_korean(&self.app), resets_at_ms, now_ms()),
                         ),
+                        Some(MinutesNotice::CodexOld) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 아직 쓰지 못했습니다",
+                                "The minutes are not written yet",
+                            ),
+                            say(
+                                &self.app,
+                                "이 컴퓨터의 Codex가 오래돼 안전하게 쓸 수 없습니다. Codex를 업데이트하면 알아서 씁니다.",
+                                "The Codex on this computer is too old to use safely. Update Codex and the minutes are written by themselves.",
+                            ),
+                        ),
                         Some(MinutesNotice::Stopped) => self.notify(
                             say(
                                 &self.app,

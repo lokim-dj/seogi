@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
+use super::codex;
 use super::platform::{find_program, hide_console};
 
 /// How long one request may take before it is given up on.
@@ -400,6 +401,12 @@ pub fn refuses_model(error: &str) -> bool {
         .any(|sign| error.contains(sign))
 }
 
+/// Whether an error says the Codex here is too old to be asked with its
+/// tools off ([`codex::ask`]): nothing was sent, and updating it helps.
+pub fn codex_too_old(error: &str) -> bool {
+    error.contains(codex::TOO_OLD)
+}
+
 /// Whether an error says the user's plan has run out for now.
 pub fn hit_limit(error: &str) -> bool {
     let error = error.to_lowercase();
@@ -415,10 +422,10 @@ pub fn hit_limit(error: &str) -> bool {
 }
 
 /// Whether an error says this way cannot write minutes now at all, so the
-/// next way should: no key, no tool, not signed in, a key or sign-in that is
-/// refused, or a plan or key that has run out.
+/// next way should: no key, no tool or one too old, not signed in, a key or
+/// sign-in that is refused, or a plan or key that has run out.
 pub fn cannot_use(error: &str) -> bool {
-    if hit_limit(error) {
+    if hit_limit(error) || codex_too_old(error) {
         return true;
     }
     let error = error.to_lowercase();
@@ -447,10 +454,11 @@ pub fn cannot_use(error: &str) -> bool {
 /// A limit (a plan's usage limit, a key's quota or rate limit) moves only
 /// to a model on this computer: never to another plan or key, not even the
 /// same company's (ADR 0002, 4). The user chose which company sees the
-/// text, and a plan running out is not consent to send it elsewhere. Any
-/// other reason this way cannot be used ([`cannot_use`]) moves to the next.
+/// text, and a plan running out is not consent to send it elsewhere. Nor is
+/// a Codex that wants updating ([`codex_too_old`]). Any other reason this
+/// way cannot be used ([`cannot_use`]) moves to the next.
 pub fn next_way(to_try: &[Provider], index: usize, error: &str) -> Option<usize> {
-    if hit_limit(error) || out_of_credit(error) {
+    if hit_limit(error) || out_of_credit(error) || codex_too_old(error) {
         return (index + 1..to_try.len()).find(|&next| to_try[next].is_local());
     }
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
@@ -945,6 +953,8 @@ pub fn trouble_code(error: &str) -> &'static str {
     if error.contains(CUT_OFF) {
         // The model was reached; its answer was longer than it may be.
         "summary_cut_off"
+    } else if codex_too_old(error) {
+        "summary_codex_old"
     } else if signed_out(error) {
         "summary_login"
     } else if wrong_key(error) {
@@ -1379,7 +1389,7 @@ fn text_models(names: Vec<String>) -> Vec<String> {
 /// Runs a command-line tool with `input` on its stdin and returns its
 /// stdout. The tool is killed if it runs past the request timeout, or the
 /// limits [`within`] set.
-fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
+pub(super) fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
     run_tool_watched(command, input, name, None).map(|(stdout, _)| stdout)
 }
 
@@ -1721,43 +1731,6 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
         .ok_or_else(|| anyhow!("Claude Code's answer has no text"))
 }
 
-/// Set once Codex said it does not know the options that keep its
-/// requests light (an old Codex): it is asked the plain way from then on.
-static PLAIN_CODEX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The options that keep a request of the minutes light (#227): the
-/// user's own Codex settings (the tools and servers they connected for
-/// their own work, which every request would start) are not read, the
-/// session is not saved, and the events are printed as they come, so a
-/// request that stalls is seen and the log tells where the time went.
-/// Codex still signs in from its own folder.
-const LIGHT_CODEX: [&str; 5] = [
-    "--ignore-user-config",
-    "--ephemeral",
-    "--json",
-    "-c",
-    "model_reasoning_summary=\"auto\"",
-];
-
-fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
-    let plain = PLAIN_CODEX.load(std::sync::atomic::Ordering::Acquire);
-    match codex_cli_as(model, request, images, !plain) {
-        Err(e) if !plain && is_unknown_option(&format!("{e:#}")) => {
-            warn!(
-                "Codex does not know the options of a light request ({e:#}); asking the plain way"
-            );
-            PLAIN_CODEX.store(true, std::sync::atomic::Ordering::Release);
-            codex_cli_as(model, request, images, false)
-        }
-        other => other,
-    }
-}
-
-/// Whether a tool's error says it was given an option it does not know.
-fn is_unknown_option(error: &str) -> bool {
-    error.contains("unexpected argument") || error.contains("unrecognized")
-}
-
 /// Whether a line of `codex exec --json` shows Codex at work: any event
 /// but one that says it lost the connection and is trying again.
 fn codex_works(line: &str) -> bool {
@@ -1826,13 +1799,11 @@ fn codex_story(timeline: &Timeline) -> (String, u64, u64) {
     (story, read, written)
 }
 
-fn codex_cli_as(
-    model: &str,
-    request: &Request<'_>,
-    images: &[PathBuf],
-    light: bool,
-) -> Result<String> {
-    let codex = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
+/// Asks Codex, with its tools off ([`codex::ask`]). Its events are printed
+/// as they come, so a request that stalls is seen and the log tells where
+/// the time went (#227). Codex signs in from its own folder.
+fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let path = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
     // Requests may run side by side: each needs a folder of its own.
     static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let scratch = std::env::temp_dir().join(format!(
@@ -1846,38 +1817,34 @@ fn codex_cli_as(
     std::fs::create_dir_all(&scratch).context("could not create a scratch folder")?;
     let schema_path = scratch.join("schema.json");
     let answer_path = scratch.join("answer.txt");
+    let prompt = format!("{}\n\n{}", request.system, request.user);
     let result = (|| {
         std::fs::write(&schema_path, request.schema.to_string())?;
-        let mut command = Command::new(codex);
-        command.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"]);
-        if light {
-            command.args(LIGHT_CODEX);
-        }
-        command
-            .arg("--output-schema")
-            .arg(&schema_path)
-            .arg("--output-last-message")
-            .arg(&answer_path)
-            .current_dir(&scratch);
-        if !model.is_empty() {
-            command.args(["--model", model]);
-        }
-        for image in images {
-            command.arg("--image").arg(image);
-        }
-        command.arg("-");
-        let prompt = format!("{}\n\n{}", request.system, request.user);
-        // Watched for quiet only when its events are printed.
-        let work: Option<fn(&str) -> bool> = if light { Some(codex_works) } else { None };
-        let (stdout, timeline) = run_tool_watched(command, &prompt, "Codex", work)?;
-        if light {
-            let (story, read, written) = codex_story(&timeline);
-            count(|tally| {
-                tally.tokens_in += read;
-                tally.tokens_out += written;
-            });
-            info!("Codex: {story}");
-        }
+        let (stdout, timeline) = codex::ask(&path, |mut command| {
+            command.args(["--json", "-c", "model_reasoning_summary=\"auto\""]);
+            // Before another option: `--image` takes every word up to the
+            // next one, the `-` at the end too.
+            for image in images {
+                command.arg("--image").arg(image);
+            }
+            command
+                .arg("--output-schema")
+                .arg(&schema_path)
+                .arg("--output-last-message")
+                .arg(&answer_path)
+                .current_dir(&scratch);
+            if !model.is_empty() {
+                command.args(["--model", model]);
+            }
+            command.arg("-");
+            run_tool_watched(command, &prompt, "Codex", Some(codex_works))
+        })?;
+        let (story, read, written) = codex_story(&timeline);
+        count(|tally| {
+            tally.tokens_in += read;
+            tally.tokens_out += written;
+        });
+        info!("Codex: {story}");
         match std::fs::read_to_string(&answer_path) {
             Ok(answer) => Ok(answer),
             // What Codex said went wrong, so a plan run out or a refused
@@ -2251,11 +2218,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_codex_is_told_by_its_unknown_option() {
-        assert!(is_unknown_option(
-            "Codex failed: error: unexpected argument '--ignore-user-config' found"
-        ));
-        assert!(!is_unknown_option("Codex failed: stream disconnected"));
+    fn only_real_work_counts_as_work() {
         assert!(!codex_works(
             "{\"type\":\"error\",\"message\":\"Reconnecting... 2/5\"}"
         ));
@@ -3165,6 +3128,12 @@ mod tests {
             ),
             Some(local)
         );
+
+        // Nor does a Codex that wants updating: only to a model here.
+        let old = format!("{} (codex-cli 0.98.0)", codex::TOO_OLD);
+        assert_eq!(next_way(&list, 0, &old), Some(local));
+        assert!(cannot_use(&old));
+        assert_eq!(trouble_code(&old), "summary_codex_old");
 
         // Other reasons to move on are as they were: the next way.
         assert_eq!(
