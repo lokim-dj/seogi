@@ -532,10 +532,24 @@ const en: Strings = {
     notSaid: "Not set (it was not said in the meeting)",
     checkTitle: "{{n}} to check",
     checkLead:
-      "Where people disagreed or left it vague. Five seconds of listening settles each.",
+      "Where people disagreed or left it vague. Listen for five seconds, then press 'Right' or 'Edit'.",
     checkLeadText:
-      "Where people disagreed or left it vague. Reading the line settles each.",
+      "Where people disagreed or left it vague. Read the line, then press 'Right' or 'Edit'.",
     checkPast: "{{n}} more are marked 'check' in the minutes, shown faintly.",
+    checkPastShow: "Show them here",
+    checkNone: "All checked.",
+    checkOk: "Right",
+    checkOkOf: "Right: {{item}}",
+    checkFixOf: "Edit: {{item}}",
+    checkListenOf: "Hear 5 seconds from {{time}}: {{item}}",
+    checkChanged: "This line changed while you were writing. It now reads:",
+    checkGone:
+      "The line you were fixing has changed or gone, so it was not saved. Your words are kept here.",
+    checkCopy: "Copy",
+    checkClose: "Close",
+    checkSettled: "{{n}} checked",
+    checkUndo: "Undo",
+    checkUndoOf: "Undo: {{item}}",
     listen5: "Hear 5 s",
     listen5From: "Hear 5 seconds from {{time}}",
     reason: {
@@ -694,7 +708,8 @@ const en: Strings = {
     showEdited: "Show with my changes",
     originalLead:
       "This is the transcript as first written, before any changes. The original recording and the first transcript are kept as they were.",
-    lostChanged: "{{n}} changed task(s)",
+    lostChanged: "{{n}} changed line(s)",
+    lostSettled: "{{n}} checked line(s)",
     lostAdded: "{{n}} added task(s)",
     lostRemoved: "{{n}} removed task(s)",
     lostDone: "{{n}} ticked task(s)",

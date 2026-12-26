@@ -251,6 +251,34 @@ const bare = (text: string) => text.replace(/[\s.,·!?~]/g, "");
   assert.equal(card.checks?.lines.length, 7);
 }
 
+// Once the user settled them, no line is to be checked, faint or not, with
+// or without a moment behind it: they stand among the rest, as decided.
+{
+  const meeting = base();
+  const settle = (entry: Entry) => {
+    entry.reasons = ["unsure_speech"];
+    entry.settled = entry.text;
+  };
+  for (const part of meeting.minutes![0].sections)
+    for (const entry of part.entries)
+      if ((entry.reasons ?? []).length > 0) settle(entry);
+  const decided = section(meeting, "decisions").entries[0];
+  settle(decided);
+  decided.faint = true;
+  const task = section(meeting, "our_tasks").entries[0];
+  settle(task);
+  task.sources = [];
+  const card = cardOf(meeting, talk, words);
+  assert.equal(card.checkCount, 0);
+  assert.equal(card.checks, null);
+  assert.ok(card.tasks[0].lines.every((line) => !line.flagged));
+  assert.ok(
+    itemsOf(card).some(
+      (item) => decided.text.startsWith(item.text) && !item.flagged,
+    ),
+  );
+}
+
 // A line the minutes show faintly stays, marked, and is not counted as
 // settled; a faint budget is not drawn large.
 {

@@ -117,6 +117,30 @@ pub enum Banner {
     },
 }
 
+impl Banner {
+    /// Counts again on "the minutes are ready" of the meeting `now` is of,
+    /// which was changed since. Not while it is written again: minutes that
+    /// are not there have nothing left to check. Returns whether it reads
+    /// otherwise.
+    fn recount(&mut self, now: &MeetingSummary) -> bool {
+        match self {
+            Banner::Ready {
+                id,
+                actions,
+                to_check,
+                ..
+            } if *id == now.id
+                && now.status == Status::Done
+                && (*actions, *to_check) != (now.actions, now.to_check) =>
+            {
+                (*actions, *to_check) = (now.actions, now.to_check);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The banner has something new to show, or nothing any more.
 #[derive(Clone, Debug, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct BannerChanged {}
@@ -791,6 +815,30 @@ fn say<'a>(app: &AppHandle, korean: &'a str, english: &'a str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "The minutes are ready" counts what is left to check as lines are
+    /// answered, of its own meeting only.
+    #[test]
+    fn the_ready_banner_counts_again_when_its_meeting_changes() {
+        let meeting = Meeting::new(1_800_000_000_000, Origin::Recorded, "a.wav");
+        let mut now = meeting.summary(Path::new("/nowhere"));
+        (now.actions, now.to_check, now.status) = (4, 1, Status::Done);
+        let mut banner = Banner::Ready {
+            id: now.id.clone(),
+            title: "상담".into(),
+            actions: 4,
+            to_check: 2,
+        };
+        assert!(banner.recount(&now));
+        assert!(matches!(banner, Banner::Ready { to_check: 1, .. }));
+        assert!(!banner.recount(&now));
+        now.to_check = 0;
+        now.status = Status::Transcribed;
+        assert!(!banner.recount(&now));
+        now.status = Status::Done;
+        now.id = "another".into();
+        assert!(!banner.recount(&now));
+    }
 
     /// Minutes that wait out a plan's limit wait until it resets without
     /// using up a try, and the user hears of it once: not again at each

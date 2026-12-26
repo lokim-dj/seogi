@@ -10,7 +10,8 @@
 //            indicator-nowhere | card | card-empty | minutes-edited |
 //            minutes-editing | minutes-fixed | settings-vocabulary |
 //            minutes-polished | settings-polish | minutes-failed |
-//            minutes-unwritten | minutes-text | minutes-plaintext
+//            minutes-unwritten | minutes-text | minutes-plaintext |
+//            minutes-checks
 //   &claude=missing|signed_out|signed_in&codex=… sets where the two
 //   subscription tools stand (settings, onboarding).
 //   &summary=key starts on '내 API 키' (Anthropic); &key=anthropic has its
@@ -42,6 +43,8 @@
 //   minutes-text is a meeting brought in as another app's transcript with
 //   speakers and times (Clova Note's export, #216): no recording, the times
 //   shown alone; minutes-plaintext the same from text without times.
+//   minutes-checks has several lines to check, in tasks and other parts, one
+//   long, one doubted for several things, and three more marked faintly; &audio=none has no recording.
 //   card opens the one-page summary of the made-up consultation; card-empty
 //   the same meeting with no decisions, no numbers, nothing to check and a
 //   long title. What the card's save keys would write is kept in
@@ -56,10 +59,12 @@ import {
   mockWindows,
 } from "@tauri-apps/api/mocks";
 import type {
+  CheckReason,
   Config,
   Dictation,
   DictationStatus,
   DriveStatus,
+  Entry,
   Found,
   FoundPlace,
   KeyCheck,
@@ -83,6 +88,7 @@ import type {
 import call from "../../../src-tauri/src/seogi/templates/call.json";
 import consult from "../../../src-tauri/src/seogi/templates/consult.json";
 import meetingTemplate from "../../../src-tauri/src/seogi/templates/meeting.json";
+import { doubtCount, doubted } from "../lib/doubts";
 import { SPEAKER_MODEL, SPEAKER_MODEL_MISSING } from "../lib/missing";
 import { isCloudModel } from "../lib/summary";
 import memo from "../../../src-tauri/src/seogi/templates/memo.json";
@@ -301,6 +307,49 @@ if (screen === "minutes-split" || screen === "minutes-split-recorded") {
     if (done.transcript) done.transcript.model = "text:timed";
   } else {
     done.people = ["김서윤", "이서진"];
+  }
+}
+if (screen === "minutes-checks") {
+  // Doubts in tasks and in other parts, a long one, one with no moment
+  // behind it, and faint ones past those put first
+  // (src-tauri/src/seogi/minutes/tasks.rs, keep_checks).
+  const doubt = (
+    key: string,
+    index: number,
+    reason: CheckReason,
+    faint = false,
+  ) => {
+    const entry = done.minutes?.[0]?.sections.find((s) => s.key === key)
+      ?.entries[index];
+    if (entry) Object.assign(entry, { reasons: [reason], faint });
+    return entry;
+  };
+  for (const section of done.minutes?.[0]?.sections ?? [])
+    section.entries.forEach((entry, index) => {
+      entry.id = `${section.key}-${index}`;
+    });
+  const long = doubt("our_tasks", 1, "due_unclear");
+  if (long)
+    long.text =
+      "박도현 소장이 주방 가구 견적을 두 곳에서 받아 상부장이 있는 안과 없는 안으로 나누고, 키 큰 장과 냉장고장 치수를 고친 도면과 함께 다음 주 안에 고객에게 전달하기로 했다.";
+  // Doubted for more than one thing, the lightest said first.
+  const several = doubt("decisions", 1, "unsure_speech");
+  several?.reasons.push("weak_support", "conflicting", "numbers_differ");
+  // For the flows: the backend's record moves on while the screen is open.
+  Object.assign(window, {
+    __meeting: done,
+    __changed: () => emit("meeting-changed", { id: done.id }),
+  });
+  doubt("budget", 4, "number_not_in_source");
+  const nowhere = doubt("customer_tasks", 0, "owner_unclear");
+  if (nowhere) nowhere.sources = [];
+  doubt("materials", 1, "unsure_speech", true);
+  doubt("materials", 4, "loose_quote", true);
+  doubt("site", 1, "unsure_speech", true);
+  if (new URLSearchParams(window.location.search).get("audio") === "none") {
+    done.audio_file = "한빛아파트 상담.txt";
+    done.stats = null;
+    if (done.transcript) done.transcript.model = "text:timed";
   }
 }
 if (screen === "card-empty") {
@@ -803,6 +852,28 @@ const recordingMeeting: Meeting = {
 };
 
 /** A section of the made-up minutes, by its key. */
+/** Gives an entry the user's words, as `Entry::rewrite` does. */
+const rewrite = (entry: Entry, words: string) => {
+  const text = words.trim();
+  const written = entry.original ?? entry.text;
+  entry.original = written !== text && !entry.added ? written : null;
+  if (typeof entry.settled === "string") entry.settled = text;
+  entry.text = text;
+};
+
+/** Whether an entry is still what the screen showed, as `Entry::reads_as`. */
+const readsAs = (entry: Entry, shown: Entry) =>
+  (["text", "owner", "due", "reasons", "sources"] as const).every(
+    (part) => JSON.stringify(entry[part]) === JSON.stringify(shown[part]),
+  );
+
+/** Takes the user's word on an entry, as `Entry::settle` does. */
+const settle = (entry: Entry, words: string | null) => {
+  const before = entry.text;
+  if (words !== null) rewrite(entry, words);
+  if (doubted(entry)) entry.settled = before;
+};
+
 const taskSection = (key: unknown) =>
   done.minutes?.[0]?.sections.find((section) => section.key === key);
 
@@ -1418,12 +1489,21 @@ mockIPC(
       }
       case "seogi_edit_task": {
         const entry = taskSection(args.section)?.entries[Number(args.index)];
-        if (entry) {
-          const text = String(args.text).trim();
-          const written = entry.original ?? entry.text;
-          entry.original = written !== text && !entry.added ? written : null;
-          entry.text = text;
+        if (entry) rewrite(entry, String(args.text));
+        return null;
+      }
+      case "seogi_settle_check":
+      case "seogi_reopen_check": {
+        const entry = taskSection(args.section)?.entries[Number(args.index)];
+        if (!entry || !readsAs(entry, args.shown as Entry))
+          return Promise.reject("[seogi:changed]");
+        if (command === "seogi_settle_check") {
+          settle(entry, args.text === null ? null : String(args.text));
+        } else if (typeof entry.settled === "string") {
+          rewrite(entry, entry.settled);
+          entry.settled = null;
         }
+        void emit("meeting-changed", { id: done.id });
         return null;
       }
       case "seogi_remove_task": {
@@ -1665,6 +1745,8 @@ mockIPC(
       case "seogi_readiness":
         return { ...readinessNow(), summary_way: { ...config.summary } };
       case "seogi_meetings":
+        // The home counts what is left to check, as the backend does.
+        meetings[0].to_check = doubtCount(done.minutes?.[0]?.sections ?? []);
         return isRecording
           ? [
               summary({

@@ -5,7 +5,14 @@
 
 import assert from "node:assert/strict";
 import type { Entry } from "@/bindings";
-import { doubtCount } from "./doubts";
+import {
+  doubtCount,
+  doubted,
+  faintly,
+  reasonsByWeight,
+  sameLine,
+  settled,
+} from "./doubts";
 
 const entry = (reasons: Entry["reasons"], faint = false) =>
   ({ reasons, faint }) as Entry;
@@ -25,5 +32,43 @@ const sections = [
 // left (the old shape) that is not a doubt.
 assert.equal(doubtCount(sections), 3);
 assert.equal(doubtCount([]), 0);
+
+// One the user answered is no doubt any more, nor faint; one never doubted
+// is not among the answered.
+sections[0].entries[1].settled = "가";
+assert.equal(doubtCount(sections), 2);
+assert.equal(doubted(sections[0].entries[1]), false);
+assert.equal(faintly(sections[0].entries[1]), false);
+assert.equal(settled(sections[0].entries[1]), true);
+assert.equal(settled(sections[0].entries[2]), false);
+
+// Every reason is shown, those about amounts, dates and conflicts first.
+assert.deepEqual(
+  reasonsByWeight(
+    entry(["unsure_speech", "conflicting", "loose_quote", "numbers_differ"]),
+  ),
+  ["numbers_differ", "conflicting", "unsure_speech", "loose_quote"],
+);
+
+// A line being fixed is found again by its id, wherever it stands. The
+// minutes that take a draft's place give every line a new id: then it is the
+// one of the same section, words and moments. No other is taken for it.
+const line = (id: string, text: string, ms: number, key = "decisions") => ({
+  section: { key },
+  entry: { id, text, sources: [{ ms, quote: "" }] } as unknown as Entry,
+});
+const began = line("a", "가", 1);
+const moved = [line("b", "가", 1), line("a", "나", 1)];
+assert.equal(sameLine(moved, began), moved[1]);
+const renewed = [
+  line("c", "가", 2),
+  line("d", "가", 1, "budget"),
+  line("e", "가", 1),
+  line("f", "나", 1),
+];
+assert.equal(sameLine(renewed, began), renewed[2]);
+assert.equal(sameLine([renewed[0], renewed[1], renewed[3]], began), undefined);
+const old = [line("", "나", 1), line("", "가", 1)];
+assert.equal(sameLine(old, line("", "가", 1)), old[1]);
 
 console.log("doubts: ok");

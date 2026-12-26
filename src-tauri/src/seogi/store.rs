@@ -524,7 +524,8 @@ pub struct MeetingSummary {
     pub summary: String,
     /// Tasks in the minutes.
     pub actions: u32,
-    /// Entries the checks found nothing to doubt in.
+    /// Entries the checks found nothing to doubt in, or whose doubt the user
+    /// settled.
     pub verified: u32,
     /// Entries marked for a look, and things the meeting left unsettled.
     pub to_check: u32,
@@ -668,12 +669,16 @@ impl Meeting {
 
     /// Puts newly written minutes in place of the old ones, if any. A task
     /// the user ticked off stays ticked when the new minutes have the same
-    /// task ([`Minutes::carry_done`]); what the user did to a draft is kept
+    /// task ([`Minutes::carry_done`]), and a doubt they settled stays settled
+    /// the same way ([`Minutes::carry_settled`]); what the user did to a draft is kept
     /// as a whole ([`Minutes::carry_from_draft`]).
     pub fn take_minutes(&mut self, mut minutes: Minutes) {
         match self.minutes.first() {
             Some(old) if old.draft => minutes.carry_from_draft(old),
-            Some(old) => minutes.carry_done(old),
+            Some(old) => {
+                minutes.carry_done(old);
+                minutes.carry_settled(old);
+            }
             None => {}
         }
         self.minutes = vec![minutes];
@@ -2210,6 +2215,70 @@ mod tests {
         let read = meeting.transcript.as_ref().unwrap().as_read();
         assert_eq!(read.segments[0].text, "그 걸레받이는 회색으로");
         assert_eq!(read.segments[1].text, "우물천장을 내리면");
+    }
+
+    /// The doubts the user settled go down everywhere they are counted, stay
+    /// so when the app starts again and when the minutes are written again,
+    /// and the record keeps why they were doubted.
+    #[test]
+    fn a_settled_doubt_leaves_every_count_and_stays_settled() {
+        // A record saved before doubts could be settled reads, and is
+        // written back without anything of it.
+        let old = include_str!("../../../src/seogi/preview/fixtures/consult.json");
+        let mut meeting: Meeting = serde_json::from_str(old).expect("an older record reads");
+        assert!(!serde_json::to_string(&meeting).unwrap().contains("settled"));
+        let dir = tempfile::tempdir().unwrap();
+        let count = |meeting: &Meeting| {
+            Library::save(meeting, dir.path()).unwrap();
+            let back = Library::read(dir.path()).unwrap();
+            assert_eq!(&back, meeting);
+            let markdown = std::fs::read_to_string(dir.path().join(MINUTES_NAME)).unwrap();
+            let phone: serde_json::Value =
+                serde_json::from_slice(&crate::seogi::upload::meeting_json(&back, false, 0))
+                    .unwrap();
+            let on_phone = phone["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|s| s["entries"].as_array().unwrap())
+                .filter(|e| e["needs_check"] == true)
+                .count();
+            let heading = markdown.contains("## 확인 필요") || markdown.contains("_(확인 필요)_");
+            (back.summary(dir.path()).to_check, on_phone, heading)
+        };
+        assert_eq!(count(&meeting), (1, 1, true));
+
+        let (key, index) = meeting.minutes[0]
+            .sections
+            .iter()
+            .find_map(|s| {
+                let at = s.entries.iter().position(|e| e.needs_check())?;
+                Some((s.key.clone(), at))
+            })
+            .unwrap();
+        let shown = |meeting: &Meeting| {
+            let sections = &meeting.minutes[0].sections;
+            sections.iter().find(|s| s.key == key).unwrap().entries[index].clone()
+        };
+        let mut again = meeting.minutes[0].clone();
+        let entry = shown(&meeting);
+        meeting.minutes[0]
+            .settle_check(&key, index, &entry, None)
+            .unwrap();
+        assert_eq!(count(&meeting), (0, 0, false));
+        let saved = std::fs::read_to_string(dir.path().join(RECORD_NAME)).unwrap();
+        assert!(saved.contains("unsure_speech"));
+
+        // Written again with the same line: still settled.
+        again.summary = "다시 쓴 요약".into();
+        meeting.take_minutes(again);
+        assert_eq!(count(&meeting), (0, 0, false));
+
+        let entry = shown(&meeting);
+        meeting.minutes[0]
+            .reopen_check(&key, index, &entry)
+            .unwrap();
+        assert_eq!(count(&meeting), (1, 1, true));
     }
 
     /// Minutes with one list of tasks, `(text, owner, done)` each.

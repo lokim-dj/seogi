@@ -3,11 +3,11 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { commands, type Meeting } from "@/bindings";
-import { TimeKey, useHasAudio, useLength } from "../../components/common";
+import { TimeKey, useLength } from "../../components/common";
 import DocumentWords from "../../components/DocumentWords";
 import { Marked } from "../../components/Found";
 import Feedback from "../../components/Feedback";
-import { PageIcon, PencilIcon, PlayGlyph } from "../../components/icons";
+import { PageIcon, PencilIcon } from "../../components/icons";
 import { useReport } from "../../components/Report";
 import { TitleField } from "../../components/RenameMeeting";
 import MeetingContext from "../../components/MeetingContext";
@@ -17,7 +17,7 @@ import { NS } from "../../i18n";
 import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { fromText } from "../../lib/sound";
 import { type Player } from "../../lib/player";
-import { doubtCount, doubted } from "../../lib/doubts";
+import { doubtCount } from "../../lib/doubts";
 import { mayTranscribeAgain } from "../../lib/missing";
 import { titleNeeded } from "../../lib/tasks";
 import { minutesStopped, troubleWord } from "../../lib/waiting";
@@ -34,6 +34,7 @@ import {
 import { lateMinutes, startsMidTalk } from "../../lib/opening";
 import { OtherEdits } from "../../components/OtherEdits";
 import { useSeogi, type Jump } from "../../store";
+import { Checks } from "./Checks";
 import { Ask, RuledList } from "./Details";
 import {
   Fold,
@@ -113,7 +114,6 @@ export function Sheet({
     spot?.at === "entry" && spot.section === section ? spot.index : null;
   const minutes = meeting.minutes?.[0];
   const working = meeting.status === "working";
-  const hasAudio = useHasAudio();
   const listen = (ms: number) => player.seek(ms - 500);
   const hear = (ms: number) => player.seek(ms - 1000, 6000);
 
@@ -125,21 +125,9 @@ export function Sheet({
     ...sections.filter((s) => s.key === "open"),
   ];
   const story = minutes?.story ?? [];
-  // The few put first; the doubts past them stay faint where they stand,
-  // marked, and are only counted here.
-  const checks = sections.flatMap((section) =>
-    section.entries
-      .filter((entry) => doubted(entry) && !entry.faint)
-      .map((entry, index) => ({
-        section,
-        entry,
-        key: `${section.key}-${index}`,
-      })),
-  );
   // Every doubt, faint or not: the same number as the home's, the
   // banner's and the tray's.
   const allChecks = doubtCount(sections);
-  const pastChecks = allChecks - checks.length;
 
   // What needs a look sits folded under 자세히; a red line by 할 일 says
   // so at the top and opens it, so it is not found only by scrolling down.
@@ -407,59 +395,12 @@ export function Sheet({
             {t("minutes.notRechecked")}
           </p>
         ) : null}
-        {allChecks > 0 ? (
-          <Fold
-            id="check-fold"
-            title={t("minutes.checkFold")}
-            count={allChecks}
-            countRed
-          >
-            <p className="mt-0 mb-2 text-[13.5px] t3">
-              {hasAudio ? t("minutes.checkLead") : t("minutes.checkLeadText")}
-            </p>
-            {checks.map(({ section, entry, key }) => (
-              <div
-                key={key}
-                className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 py-2 border-t border-line first:border-t-0"
-              >
-                <span>
-                  <span className="block">{entry.text}</span>
-                  <span className="block text-[13px] rt">
-                    {t(`minutes.reason.${entry.reasons[0]}`, {
-                      defaultValue: t("minutes.reason.weak_support"),
-                    })}
-                    <span className="t3">{` · ${section.title}`}</span>
-                  </span>
-                </span>
-                {entry.sources[0] && !hasAudio ? (
-                  // No recording (#216): the time it rests on, to read.
-                  <TimeKey
-                    ms={entry.sources[0].ms}
-                    onListen={listen}
-                    className="self-start"
-                  />
-                ) : entry.sources[0] ? (
-                  <button
-                    type="button"
-                    className="chip self-start"
-                    aria-label={t("minutes.listen5From", {
-                      time: clock(entry.sources[0].ms),
-                    })}
-                    onClick={() => hear(entry.sources[0].ms)}
-                  >
-                    <PlayGlyph />
-                    {t("minutes.listen5")}
-                  </button>
-                ) : null}
-              </div>
-            ))}
-            {pastChecks > 0 ? (
-              <p className="mt-2 mb-0 text-[13.5px] t3">
-                {t("minutes.checkPast", { n: pastChecks })}
-              </p>
-            ) : null}
-          </Fold>
-        ) : null}
+        <Checks
+          meeting={meeting}
+          onListen={listen}
+          onHear={hear}
+          onChanged={refreshDetail}
+        />
         {others.map((section) => (
           <Fold
             key={section.key}

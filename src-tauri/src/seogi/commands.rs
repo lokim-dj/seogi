@@ -20,6 +20,7 @@ use super::edits::Conflict;
 use super::key_check::{self, key_of, KeyCheck};
 use super::llm::{self, Provider};
 use super::mac_calendar::{self, MacCalendar};
+use super::minutes::Entry;
 use super::phone::PhoneStatus;
 use super::recorder::{self, Microphone};
 use super::sign_in::{self, SignIn, SignIns, Tool};
@@ -281,6 +282,48 @@ pub async fn seogi_edit_task(
         secretary
             .edit_task(&id, &section, index as usize, &text)
             .map_err(self::text)
+    })
+    .await
+}
+
+/// Settles a line of the minutes that is to be checked: right as it stands
+/// (`text` null), or in the words the user gives it. `shown` is the entry as
+/// the screen showed it; refused as "changed" when it reads otherwise by now,
+/// or is doubted for something else.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_settle_check(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    section: String,
+    index: u32,
+    shown: Entry,
+    text: Option<String>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary
+            .settle_check(&id, &section, index as usize, &shown, text.as_deref())
+            .map_err(self::text)
+    })
+    .await
+}
+
+/// Puts a settled line back among those to be checked, in the words it had.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_reopen_check(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    section: String,
+    index: u32,
+    shown: Entry,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary
+            .reopen_check(&id, &section, index as usize, &shown)
+            .map_err(text)
     })
     .await
 }

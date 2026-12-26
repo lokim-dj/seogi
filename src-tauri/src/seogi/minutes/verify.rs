@@ -96,6 +96,7 @@ pub(super) fn mark_disagreements(
                     original: None,
                     added: false,
                     id: String::new(),
+                    settled: None,
                 },
             ));
         }

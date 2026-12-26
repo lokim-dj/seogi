@@ -851,6 +851,7 @@ mod tests {
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         }
     }
 

@@ -14,6 +14,7 @@ import type {
   MinutesSection,
   TalkStats,
 } from "@/bindings";
+import { doubted, faintly, settled } from "./doubts";
 import { shareBar, speakerTones } from "./speakers";
 import { sideOf, taskLine } from "./tasks";
 
@@ -167,13 +168,16 @@ const firstMs = (entry: Entry) =>
     ? Math.min(...entry.sources.map((source) => source.ms))
     : null;
 
-const doubted = (entry: Entry) => (entry.reasons ?? []).length > 0;
 /** Doubted, or with the small doubt the minutes show faintly: not set down
  *  on the card as decided or as a number. */
-const unsure = (entry: Entry) => doubted(entry) || Boolean(entry.faint);
+const unsure = (entry: Entry) => doubted(entry) || faintly(entry);
 /** Put to the person first, under 확인 필요; a faint doubt (past the few
  *  put first) keeps its reasons but is marked where it stands instead. */
-const putFirst = (entry: Entry) => doubted(entry) && !entry.faint;
+const putFirst = (entry: Entry) => doubted(entry) && !faintly(entry);
+/** A task marked where it stands: a faint doubt, or no moment behind it
+ *  that the user has not vouched for. */
+const marked = (entry: Entry) =>
+  faintly(entry) || (firstMs(entry) === null && !settled(entry));
 
 /** One amount of money as said, whole: "4500만원", "1억 2천만 원",
  *  "3억 5000만원", "280만 원". Every number but the last ends in its unit,
@@ -377,7 +381,7 @@ export function cardOf(
       const key = sameWords(entry.text);
       if (seen.has(key)) continue;
       seen.add(key);
-      const flagged = Boolean(entry.faint);
+      const flagged = faintly(entry);
       lines.push({
         entry,
         section,
@@ -505,7 +509,7 @@ export function cardOf(
           .filter((entry) => !putFirst(entry))
           .map((entry) => {
             const { who, text } = taskLine(section, entry, names);
-            const flagged = Boolean(entry.faint) || firstMs(entry) === null;
+            const flagged = marked(entry);
             return {
               text: tidy(text),
               ms: at(entry),
@@ -521,15 +525,12 @@ export function cardOf(
   // the number at the top agrees with every red mark below and the home's.
   const flaggedTasks = groups
     .flatMap(({ section }) => section.entries)
-    .filter(
-      (entry) =>
-        !putFirst(entry) && (Boolean(entry.faint) || firstMs(entry) === null),
-    ).length;
+    .filter((entry) => !putFirst(entry) && marked(entry)).length;
   const listed = new Set(groups.map(({ section }) => section));
   const pastElsewhere = sections
     .filter((section) => !listed.has(section))
     .flatMap((section) => section.entries)
-    .filter((entry) => doubted(entry) && Boolean(entry.faint)).length;
+    .filter((entry) => doubted(entry) && faintly(entry)).length;
 
   const shown = [...topics.flatMap((topic) => topic.items), ...rest];
   const settled = (kind: ItemKind) =>
