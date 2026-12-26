@@ -37,6 +37,7 @@ import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
+import io.github.lokimdj.seogi.data.Net
 import io.github.lokimdj.seogi.data.UploadState
 import io.github.lokimdj.seogi.record.HomeEvent
 import io.github.lokimdj.seogi.record.RecState
@@ -55,6 +56,8 @@ fun HomeScreen(
     recordings: List<Recording>,
     entries: List<ListEntry>,
     wifiOnly: Boolean,
+    /** What the phone is connected to now, for what a recording waits for. */
+    net: Net = Net.UNMETERED,
     signedIn: Boolean,
     computer: ComputerState = ComputerState.Unknown,
     /** The Google account signed in now, for which recordings wait for its computer. */
@@ -143,13 +146,13 @@ fun HomeScreen(
                 Hairline()
             }
             entries.take(3).forEach { e ->
-                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account, computer = computer)
+                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account, computer = computer, net = net)
                 val r = e.recording
                 ListLine(
                     e.title, l.state, l.sub, l.color, l.quiet, l.progress,
                     onClick = when {
                         e.meeting != null -> ({ onOpen(e) })
-                        r != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
+                        r != null && account != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
                         ComputerSeen.waitsForComputer(e, account, computer) -> onGuide
                         else -> onUploads
                     },

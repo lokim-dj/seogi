@@ -87,7 +87,10 @@
 
     <!-- upload states -->
     <string name="st_waiting">기다림</string>
-    <string name="st_waiting_wifi">기다림 · 와이파이</string>
+    <string name="st_waiting_wifi">와이파이 기다림</string>
+    <string name="st_waiting_internet">인터넷 기다림</string>
+    <!-- nobody signed in: it stays here, which is fine -->
+    <string name="st_on_phone">폰에 있음</string>
     <string name="st_uploading">올리는 중 %1$d%%</string>
     <string name="st_uploaded">드라이브에 올림</string>
     <!-- a recording in Drive whose minutes are not written yet (#232) -->

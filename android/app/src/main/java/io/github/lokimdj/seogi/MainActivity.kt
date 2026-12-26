@@ -92,6 +92,7 @@ import io.github.lokimdj.seogi.ui.SeogiTheme
 import io.github.lokimdj.seogi.ui.SettingsScreen
 import io.github.lokimdj.seogi.ui.UploadsScreen
 import io.github.lokimdj.seogi.ui.pal
+import io.github.lokimdj.seogi.ui.rememberNet
 import io.github.lokimdj.seogi.upload.DeleteWindow
 import io.github.lokimdj.seogi.upload.Deleter
 import io.github.lokimdj.seogi.upload.DriveApi
@@ -453,6 +454,7 @@ class MainActivity : ComponentActivity() {
         val recordings = all.filter { it.id !in hidden }
         val account by settings.email.collectAsState()
         val wifiOnly by settings.wifiOnly.collectAsState()
+        val net by rememberNet()
         val error by RecorderService.error.collectAsState()
         val saveProblem by app.saveProblem.collectAsState()
         val driveMeetings by app.meetings.all.collectAsState()
@@ -716,6 +718,7 @@ class MainActivity : ComponentActivity() {
                     recordings = recordings,
                     entries = entries,
                     wifiOnly = wifiOnly,
+                    net = net,
                     signedIn = account != null,
                     computer = computer,
                     account = account,
@@ -765,6 +768,7 @@ class MainActivity : ComponentActivity() {
                     entries = entries,
                     account = account,
                     wifiOnly = wifiOnly,
+                    net = net,
                     now = now,
                     onBack = { screen = Screen.HOME },
                     onRetry = ::retry,
