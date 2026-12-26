@@ -43,6 +43,9 @@ pub enum Refusal {
     /// are, and nothing on this computer could make them again now: no
     /// speech model, or no way to write minutes.
     CannotRedo,
+    /// Transcribing again would take them away too, and the recording cannot
+    /// be read now: not downloaded, locked, or its disk gone.
+    RecordingUnreadable,
 }
 
 impl Refusal {
@@ -61,6 +64,7 @@ impl Refusal {
             Refusal::TextEmpty => "text_empty",
             Refusal::NoRecording => "no_recording",
             Refusal::CannotRedo => "cannot_redo",
+            Refusal::RecordingUnreadable => "recording_unreadable",
         }
     }
 
@@ -80,6 +84,7 @@ impl Refusal {
             Refusal::TextEmpty => "the file has no words in it",
             Refusal::NoRecording => "the meeting came from text and has no recording",
             Refusal::CannotRedo => "nothing here could make it again now, so it was kept",
+            Refusal::RecordingUnreadable => "its recording cannot be read now, so it was kept",
         }
     }
 }

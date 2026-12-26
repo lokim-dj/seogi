@@ -22,6 +22,7 @@ export const TROUBLE_CODES = [
   "text_empty",
   "no_recording",
   "cannot_redo",
+  "recording_unreadable",
 ] as const;
 
 export type TroubleCode = (typeof TROUBLE_CODES)[number];

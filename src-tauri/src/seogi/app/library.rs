@@ -570,15 +570,7 @@ impl Secretary {
         let folder = self.folder(id)?;
         if let Err(e) = can_be_heard_again(&seen, &folder) {
             warn!("{id} is kept as it is, its recording cannot be read: {e:#}");
-            let refused = crate::seogi::refusal::Refusal::CannotRedo.to_string();
-            bail!(
-                "{}",
-                say(
-                    &self.app,
-                    "녹음 파일을 지금 읽을 수 없어 받아쓴 글과 회의록을 그대로 두었습니다. 파일이 이 컴퓨터에 있는지 확인한 뒤 다시 해 보세요.",
-                    &refused,
-                )
-            );
+            bail!(crate::seogi::refusal::Refusal::RecordingUnreadable);
         }
         let mut meeting = Library::read(&folder)?;
         if matches!(meeting.status, Status::Recording | Status::Working) {
