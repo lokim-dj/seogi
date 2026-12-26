@@ -630,25 +630,27 @@ fn unit_then_end(s: &[char]) -> Option<(&'static Unit, usize)> {
     }
     let (unit, n) = best?;
     let rest: String = s[n..].iter().collect();
-    let whole: String = s.iter().collect();
-    if UNIT_WORDS.contains(&whole.as_str()) {
-        return None;
+    ends_a_unit(unit.word, &rest).then_some((unit, n))
+}
+
+/// Whether a word made of `unit` and `rest` is the unit still, `rest` being
+/// its end or a particle, and not a longer word that begins like it.
+pub(super) fn ends_a_unit(unit: &str, rest: &str) -> bool {
+    if UNIT_WORDS.contains(&format!("{unit}{rest}").as_str()) {
+        return false;
     }
-    if rest.is_empty() || PARTICLES.contains(&rest.as_str()) {
-        return Some((unit, n));
+    if rest.is_empty() || PARTICLES.contains(&rest) {
+        return true;
     }
-    let endings = UNIT_ENDINGS
+    UNIT_ENDINGS
         .iter()
-        .find(|(u, _)| *u == unit.word)
-        .map_or(&[][..], |(_, e)| *e);
-    for ending in endings {
-        if let Some(after) = rest.strip_prefix(ending) {
-            if after.is_empty() || PARTICLES.contains(&after) {
-                return Some((unit, n));
-            }
-        }
-    }
-    None
+        .find(|(u, _)| *u == unit)
+        .is_some_and(|(_, endings)| {
+            endings.iter().any(|ending| {
+                rest.strip_prefix(ending)
+                    .is_some_and(|after| after.is_empty() || PARTICLES.contains(&after))
+            })
+        })
 }
 
 /// The text with spoken numbers that come before a unit written as digits.

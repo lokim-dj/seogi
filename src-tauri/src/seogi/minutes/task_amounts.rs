@@ -11,14 +11,51 @@
 use super::super::numbers;
 use super::{figures_at, plainly_figured};
 
-/// A number and what it counts ("2" of "장"), as far as that is known.
+/// A number and what it counts ("2" of "장"), as far as that is known: ""
+/// when nothing is said, [`OTHER`] when it is and is not known.
 type Amount = (String, String);
+
+/// The unit of a figure with letters written onto it that are no known unit
+/// ("3필지"): not one of the known ones, whichever it is.
+const OTHER: &str = "?";
 
 /// What is counted, besides the units [`numbers`] knows.
 const COUNTED: &[&str] = &[
     "천", "백", "십", "만", "억", "조", "짝", "칸", "줄", "켤레", "세트", "박스", "통", "포", "벌",
     "채", "자루", "판", "롤", "단", "묶음", "팀", "집", "차례", "건", "쌍", "병", "봉", "주", "해",
-    "틀", "면", "겹", "톤", "바퀴", "사람", "자리", "나절",
+    "틀", "면", "겹", "톤", "바퀴", "사람", "자리", "나절", "구", "등", "말", "방",
+];
+
+/// The same, where they would make too many words of their own written onto
+/// a number in words ("사각", "일부", "구매"): only after figures, or in a
+/// word after the number's.
+const COUNTED_APART: &[&str] = &["각", "부", "매", "인치"];
+
+/// Units that say the same of a number.
+const SAME: &[&[&str]] = &[
+    &["곳", "군데"],
+    &["명", "사람"],
+    &["개월", "달"],
+    &["주", "주일"],
+    &["차", "번째"],
+    &["회", "차례"],
+    &["장", "매"],
+    &["쪽", "페이지"],
+    &["방", "개"],
+    &["등", "개"],
+    &["m", "미터"],
+    &["mm", "밀리미터", "밀리"],
+    &["cm", "센티미터", "센티", "센치"],
+    &["km", "킬로미터", "킬로", "키로"],
+    &["kg", "킬로그램", "킬로", "키로"],
+    &["g", "그램"],
+    &["l", "리터"],
+    &["t", "톤"],
+];
+
+/// What "2분" is followed by when it is two people and not two minutes.
+const OF_PEOPLE: &[&str] = &[
+    "께", "이서", "초대", "방문", "참석", "모시", "모셔", "오시", "동행",
 ];
 
 /// Common words that begin like a number and are none.
@@ -90,6 +127,21 @@ const WORDS: &[&str] = &[
     "구배",
     "백시멘트",
     "천판",
+    "한구석",
+    "열등",
+    "이말",
+    "네말",
+    "일말",
+    "두말없",
+    "두말할",
+    "한말씀",
+    "한방",
+    "사방",
+    "일방",
+    "이방",
+    "오방",
+    "백방",
+    "만방",
 ];
 
 /// Days counted in words of their own.
@@ -130,6 +182,8 @@ const ROUGH: &[&str] = &[
     "수천",
     "수만",
     "절반",
+    "열댓",
+    "여남은",
 ];
 
 /// Numbers that stand alone, with a particle at most.
@@ -176,7 +230,10 @@ fn amounts(text: &str) -> Vec<Amount> {
     let text = plainly_figured(text);
     let mut found: Vec<Amount> = figures_at(&text)
         .into_iter()
-        .map(|(figure, end)| (figure, unit(&text[end..])))
+        .map(|(figure, end)| {
+            let unit = figure_unit(&text[end..]);
+            amount(figure, unit)
+        })
         .collect();
     let mut rest = text.as_str();
     while let Some(start) = rest.find(char::is_alphanumeric) {
@@ -190,15 +247,26 @@ fn amounts(text: &str) -> Vec<Amount> {
     found
 }
 
+/// A number of `unit`. A percentage is the same however it is written.
+fn amount(value: String, unit: String) -> Amount {
+    match unit.as_str() {
+        "퍼센트" | "프로" => (value + "%", String::new()),
+        _ => (value, unit),
+    }
+}
+
 /// The amounts a word starts with, `next` being what comes after it.
 fn in_word(word: &str, next: &str) -> Vec<Amount> {
-    let one = |value: &str, unit: String| vec![(value.to_string(), unit)];
+    let one = |value: &str, unit: String| vec![amount(value.to_string(), unit)];
     let lower = word.to_lowercase();
     if let Some((_, value)) = ENGLISH.iter().find(|(w, _)| *w == lower) {
         return one(value, String::new());
     }
     if let Some((_, value)) = DAYS.iter().find(|(w, _)| word.starts_with(w)) {
         return one(value, "일".to_string());
+    }
+    if word.starts_with("반값") {
+        return one("50", "프로".to_string());
     }
     let begins_a_word = WORDS.iter().any(|w| word.starts_with(w));
     if let Some(rough) = ROUGH.iter().find(|w| word.starts_with(**w)) {
@@ -228,7 +296,12 @@ fn in_word(word: &str, next: &str) -> Vec<Amount> {
         let rest = tail(n);
         // "두 …" is a number whatever it counts; "두…" only before a unit.
         if rest.is_empty() || (!begins_a_word && (n > 1 || counted(&rest))) {
-            return one(&value.to_string(), after(&rest, next));
+            // Minutes are counted the other way ("이 분"): these are people.
+            let unit = match after(&rest, next) {
+                unit if unit == "분" => "명".to_string(),
+                unit => unit,
+            };
+            return one(&value.to_string(), unit);
         }
     }
     let n = letters.iter().take_while(|&&c| numbers::is_sino(c)).count();
@@ -268,43 +341,110 @@ fn in_word(word: &str, next: &str) -> Vec<Amount> {
     parts
 }
 
-/// What a number counts: written onto it, or the start of the next word.
+/// What a number in words counts: written onto it, or the start of the next
+/// word.
 fn after(rest: &str, next: &str) -> String {
-    if rest.is_empty() {
-        unit(next)
+    let found = if rest.is_empty() {
+        unit(next, true)
     } else {
-        unit(rest)
-    }
+        unit(rest, false)
+    };
+    found.unwrap_or_default()
 }
 
-/// The unit `text` starts with, if it does with one.
-fn unit(text: &str) -> String {
+/// What a figure counts, `text` being what comes after it.
+fn figure_unit(text: &str) -> String {
     let latin: String = text.chars().take_while(char::is_ascii_alphabetic).collect();
     if !latin.is_empty() {
         return latin.to_lowercase();
     }
-    let text = text.trim_start();
-    numbers::unit_words()
-        .chain(COUNTED.iter().copied())
-        .filter(|unit| text.starts_with(unit))
-        .max_by_key(|unit| unit.len())
-        .unwrap_or_default()
-        .to_string()
+    let onto: String = text.chars().take_while(|c| c.is_alphanumeric()).collect();
+    let people = onto
+        .strip_prefix("인")
+        .is_some_and(|rest| numbers::ends_a_unit("인", rest) || rest.starts_with('용'))
+        || onto.strip_prefix("분").is_some_and(|rest| {
+            let what = if rest.is_empty() {
+                text[onto.len()..].trim_start()
+            } else {
+                rest
+            };
+            OF_PEOPLE.iter().any(|of| what.starts_with(of))
+        });
+    if people {
+        return "명".to_string();
+    }
+    // "2 mm": only a unit known, not any word that follows.
+    let latin: String = text
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_lowercase();
+    if SAME.iter().any(|units| units.contains(&latin.as_str())) {
+        return latin;
+    }
+    unit(text, true).unwrap_or_else(|| {
+        if onto.is_empty() || numbers::is_particle(&onto) {
+            String::new()
+        } else {
+            OTHER.to_string()
+        }
+    })
 }
 
-/// What each of two lists of amounts has and the other has not.
+/// The unit `text` starts with, if it does with one, those of
+/// [`COUNTED_APART`] too when `apart`. In a word of its own, one letter is a
+/// unit only when it is that word ("2 장을"), not where a longer one begins
+/// ("600 주문", "1203 도면").
+fn unit(text: &str, apart: bool) -> Option<String> {
+    let word = text.trim_start();
+    let spaced = word.len() < text.len();
+    let end = word
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(word.len());
+    let word = &word[..end];
+    let more = if apart { COUNTED_APART } else { &[] };
+    let unit = numbers::unit_words()
+        .chain(COUNTED.iter().chain(more).copied())
+        .filter(|unit| word.starts_with(unit))
+        .max_by_key(|unit| unit.len())?;
+    let rest = &word[unit.len()..];
+    let whole = !spaced
+        || unit.chars().nth(1).is_some()
+        || numbers::ends_a_unit(unit, rest)
+        // "5 만원"
+        || ("천백십만억조".contains(unit) && rest.starts_with('원'));
+    whole.then(|| unit.to_string())
+}
+
+/// Whether two amounts are the same one, as far as is known: the number, and
+/// what it counts unless only one says so.
+fn same(one: &Amount, other: &Amount) -> bool {
+    let (a, b) = (one.1.as_str(), other.1.as_str());
+    one.0 == other.0
+        && (a == b
+            || a.is_empty()
+            || b.is_empty()
+            || SAME
+                .iter()
+                .any(|units| units.contains(&a) && units.contains(&b)))
+}
+
+/// How many amounts each of two lists has and the other has not.
 fn unshared(one: &[Amount], other: &[Amount]) -> (usize, usize) {
-    let mut left = other.to_vec();
-    let mut only_one = 0;
-    for amount in one {
-        match left.iter().position(|o| o == amount) {
+    let (mut one, mut other) = (one.to_vec(), other.to_vec());
+    // Those worded alike first: they are not left for another's sake.
+    let alike: [fn(&Amount, &Amount) -> bool; 2] = [|a, b| a == b, same];
+    for alike in alike {
+        one.retain(|amount| match other.iter().position(|o| alike(amount, o)) {
             Some(at) => {
-                left.remove(at);
+                other.remove(at);
+                false
             }
-            None => only_one += 1,
-        }
+            None => true,
+        });
     }
-    (only_one, left.len())
+    (one.len(), other.len())
 }
 
 /// Whether `new` is about another amount than a task told as each of
@@ -351,6 +491,17 @@ mod tests {
             ("이사 조사 사이 구조 조명 천장 오늘 일정", ""),
             ("이번 주 세탁실 두께 한빛 만나기 사진", ""),
             ("일요일 오전 석고보드 구배 천판 네트워크", ""),
+            ("이말 전하기 사방 한방병원 일방 한구석 한말씀", ""),
+            // A unit is not the start of a longer word after the number.
+            ("타일 600 주문하기", "600"),
+            ("101-1203 도면", "101-1203"),
+            ("견적 3 개선 3 장소", "3 3"),
+            ("도면 3 장을 두 장짜리", "3장 2장"),
+            ("세 달간", "3달"),
+            ("2 층부터", "2층"),
+            ("고객 두 분", "2명"),
+            ("고객 2분께 2분 전 30분", "2명 2분 30분"),
+            ("3필지 3까지", "3? 3"),
         ] {
             let told: Vec<String> = amounts(text)
                 .into_iter()
@@ -376,6 +527,73 @@ mod tests {
         ] {
             assert_eq!(another_amount(&[old], new), another, "{old} / {new}");
             assert_eq!(another_amount(&[new], old), another, "{new} / {old}");
+        }
+    }
+
+    /// The same number said with another word for its unit, or without it, is
+    /// the same amount.
+    #[test]
+    fn a_unit_worded_another_way_is_the_same_amount() {
+        for (one, other) in [
+            ("타일 3곳 보수", "타일 3군데 보수"),
+            ("타일 세 곳 보수", "타일 3군데 보수"),
+            ("고객 2명 초대하기", "고객 2인 초대하기"),
+            ("고객 2명 초대하기", "고객 2분 초대하기"),
+            ("고객 두 명 초대하기", "고객 두 분께 초대장 보내기"),
+            ("고객 12명 초대하기", "고객 열두 분 초대하기"),
+            ("임대 3개월 연장", "임대 3달 연장"),
+            ("임대 석 달 연장", "임대 삼 개월 연장"),
+            ("공사 2주 연장", "공사 2주일 연장"),
+            ("배선 2m 연장", "배선 2미터 연장"),
+            ("문 2400mm 주문", "문 2400 주문"),
+            ("문 2400mm 주문", "문 2400밀리 주문"),
+            ("문 2400 mm 주문", "문 2400mm 주문"),
+            ("철물 5kg 주문", "철물 5킬로 주문"),
+            ("계약금 3000만원 받기", "계약금 3000 받기"),
+            ("계약금 삼백 받기", "계약금 300만 원 받기"),
+            ("도면 3 보내기", "도면 3번 보내기"),
+            ("2차 도면 보내기", "2번째 도면 보내기"),
+            ("할인 30프로 확인", "할인 30% 확인"),
+            ("할인 반값 확인", "할인 50% 확인"),
+            ("방 3개 도배", "세방 도배"),
+            ("조명 세등 달기", "조명 3개 달기"),
+            ("타일 600 주문하기", "타일 600각 주문하기"),
+            ("101-1203 도면 보내기", "101-1203호 도면 보내기"),
+            ("견적 3 일정 잡기", "견적 3개 일정 잡기"),
+        ] {
+            assert!(!another_amount(&[one], other), "{one} / {other}");
+            assert!(!another_amount(&[other], one), "{other} / {one}");
+        }
+    }
+
+    /// Another number, or the same one of something else.
+    #[test]
+    fn another_number_or_another_thing_counted_is_another_amount() {
+        for (one, other) in [
+            ("타일 2장 주문", "타일 2개 주문"),
+            ("타일 2부 주문", "타일 2장 주문"),
+            ("타일 600각 주문", "타일 600장 주문"),
+            ("콘센트 3구 달기", "콘센트 3개 달기"),
+            ("회의 3시 시작", "회의 3시간 시작"),
+            ("공사 3개월 연장", "공사 3주 연장"),
+            ("공사 3월 시작", "공사 3개월 시작"),
+            ("계약금 3000만원 받기", "계약금 3000원 받기"),
+            ("발표 5분 준비하기", "발표 6분 준비하기"),
+            ("30분 회의 잡기", "30명 회의 잡기"),
+            ("2분 뒤 전화하기", "2명 뒤 전화하기"),
+            ("선 2m 연장", "선 2mm 연장"),
+            ("선 2 m 연장", "선 2개 연장"),
+            ("도면 2장 3일에", "도면 2개 3일에"),
+            ("도면 3 5장", "도면 3 6장"),
+            ("조명 세등 달기", "조명 4등 달기"),
+            ("콘센트 두구 달기", "콘센트 3구 달기"),
+            ("페인트 한말 주문", "페인트 2말 주문"),
+            ("세방 도배", "방 2개 도배"),
+            ("타일 열댓 장 주문", "타일 3장 주문"),
+            ("할인 반값 확인", "할인 30% 확인"),
+        ] {
+            assert!(another_amount(&[one], other), "{one} / {other}");
+            assert!(another_amount(&[other], one), "{other} / {one}");
         }
     }
 }
