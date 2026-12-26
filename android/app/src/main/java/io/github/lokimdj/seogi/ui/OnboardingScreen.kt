@@ -106,8 +106,10 @@ private fun Point(text: String) {
 
 /**
  * First run, A: the four questions on one sheet, each with one line on why.
- * "시작하기" works once the microphone and notifications are allowed and is
- * bright when Drive is connected too; the calendar is optional.
+ * "시작하기" is bright once the microphone is allowed, the one thing a
+ * recording cannot do without; pressed before that, it asks for it. Without
+ * notifications Android records all the same and only hides the line that
+ * says so; without a login the recordings stay on the phone.
  */
 @Composable
 fun OnboardingScreen(
@@ -124,7 +126,6 @@ fun OnboardingScreen(
 ) {
     val signedIn = account != null
     val done = listOf(perms.mic, perms.notifications, perms.calendar, signedIn).count { it }
-    val canStart = perms.mic && perms.notifications
     Column(Modifier.fillMaxSize().padding(horizontal = Gutter)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(10.dp))
@@ -140,7 +141,7 @@ fun OnboardingScreen(
             Hairline()
             StepLine(
                 stringResource(R.string.onb_notif), allowWord(perms.notifications),
-                stringResource(R.string.onb_notif_why), perms.notifications, onNotifications,
+                stringResource(R.string.onb_notif_why), perms.notifications, onNotifications, tag = stringResource(R.string.onb_optional),
             )
             Hairline()
             StepLine(
@@ -169,7 +170,7 @@ fun OnboardingScreen(
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             T(stringResource(R.string.onb_done_count, done), size = 12.5.sp, color = pal.t3, quiet = true)
             Spacer(Modifier.weight(1f))
-            ArrowKey(stringResource(R.string.onb_start), bright = canStart && signedIn, onClick = onStart, enabled = canStart)
+            ArrowKey(stringResource(R.string.onb_start), bright = perms.mic, onClick = if (perms.mic) onStart else onMic)
         }
     }
 }

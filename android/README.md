@@ -64,12 +64,22 @@ secret is in the app.
   ADTS stream in the app's own storage, so a crash or a kill keeps everything
   up to the last frame. The next start finishes such a recording and marks it
   "되살림".
+- When a call or another app takes the microphone, or the user switches it off
+  in the quick settings, Android gives Seogi silence without an error and does
+  not say which it was, so neither do we. Seogi hears about it from its own recorder's
+  `AudioRecordingCallback` (`isClientSilenced`), keeps recording, says so on
+  the screen and in the notification at once, nudges once, and clears it when
+  the sound returns. Where there was no sound is kept with the recording
+  (`silences_ms` in its JSON), and its line in the lists says how long.
 - On stop, the same AAC frames are moved, not re-encoded, straight into an
   `.m4a` in `Recordings/서기/` (MediaStore). A recording starts only with
   200 MB free and stops (saving what it has) when room runs short. If that fails, the ADTS stream itself is
   kept as `.aac`. The app never changes or deletes that file afterwards.
 - Uploads run in one WorkManager queue with Drive's resumable upload, 8 MB at a
-  time; an interrupted upload continues from the last piece. A small JSON with
+  time; an interrupted upload continues from the last piece. One that did not
+  reach Google waits longer each time, but goes at once when Seogi is opened
+  or the network changes while it is open. One whose file could not be opened
+  ("폰에 없음") is looked for again when Seogi is opened. A small JSON with
   the start time, length, important marks, calendar title, phone and SHA-256
   goes next to each recording.
 
@@ -85,16 +95,32 @@ background (a phone in a pocket) start its microphone because a watch asked.
   ongoing-activity mark on the watch face. The tile opens the screen and the
   recording starts there, since a microphone may only start with the app in
   front.
+- When Android silences the microphone the same way, the watch goes on
+  recording, says so in red, and buzzes once; after stopping, its screen says
+  how long there was no sound. The phone is not told: the channel's path has
+  no room for it.
 - When it stops, the watch opens a Data Layer channel to the phone that
   declares the `seogi_phone` capability and writes the whole stream. The phone
   (`app/.../watch/`) writes it beside its recording folder, moves it in only
   when every byte arrived, and saves it like one of its own: same file,
   calendar title of that time, upload. It then answers, and only then does the
   watch delete its copy, and the phone notes it as received, so one the user
-  deleted does not come back if the watch sends it again. One recording goes
-  per WorkManager run (a run must end within ten minutes). A phone out of
-  reach means trying again, each wait a minute longer than the last, and at
-  once when the phone comes back or the watch's screen opens.
+  deleted does not come back if the watch sends it again. A transfer
+  is given up only when nothing moved for two minutes. A run that starts (or
+  is still going) while the watch app is on the screen becomes a foreground
+  service of the kind `connectedDevice`, since a long meeting takes longer over
+  Bluetooth than the ten minutes a job gets, and it goes on until everything
+  waiting is sent; one started in the background is an ordinary job and sends
+  one recording. When Android ends such a job for taking too
+  long, that recording is left out of background runs, which would only begin
+  it from nothing again; the watch's screen says "앱을 열어 두면 폰으로 보내요",
+  one quiet notification says so once (`LeftNotice.kt`), and once more after
+  the watch restarted, and opening the app starts a run that takes it. A recording that did not get
+  through goes behind the others, which are sent without a pause; only when all
+  of them failed, or the phone is out of reach, is there one, a minute longer
+  each time up to an hour (`SendRun.kt`). The phone coming back in reach or the
+  watch's screen opening starts afresh. The Play listing has to declare the foreground service
+  kind.
 - The phone offers the watch app (`WatchInstall.kt`, issue #278): when it is
   opened at rest on the home and a connected watch does not declare
   `seogi_watch`, it asks once for that watch, and a tap opens Seogi's Play page

@@ -1,12 +1,14 @@
 package io.github.lokimdj.seogi
 
 import io.github.lokimdj.seogi.data.Sidecar
+import io.github.lokimdj.seogi.record.SilentSpan
 import io.github.lokimdj.seogi.ui.Format
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -42,5 +44,12 @@ class FormatAndSidecarTest {
         assertEquals("주간 회의", o["event_title"]!!.jsonPrimitive.content)
         assertEquals("00", o["sha256"]!!.jsonPrimitive.content)
         assertEquals("2026-11-26 1405 주간 회의.json", Sidecar.fileName(r.fileName))
+        assertNull("nothing silent, nothing said", o["silences_ms"])
+    }
+
+    @Test fun sidecarSaysWhereThereWasNoSound() {
+        val r = recording("a").copy(silences = listOf(SilentSpan(1_000, 4_000), SilentSpan(9_000, 9_500)))
+        val o = Json.parseToJsonElement(Sidecar.json(r, "Phone X", "0.1.0")).jsonObject
+        assertEquals("[[1000,4000],[9000,9500]]", o["silences_ms"].toString())
     }
 }

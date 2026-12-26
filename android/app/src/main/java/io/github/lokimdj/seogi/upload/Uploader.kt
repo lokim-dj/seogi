@@ -55,6 +55,18 @@ suspend fun RecordingStore.tryAgain(r: Recording) {
     again.forEach { id -> update(id) { it.copy(upload = UploadState.WAITING, error = null) } }
 }
 
+/**
+ * Looks again for the files said to be gone: one that could not be opened for
+ * a moment, or came back from the trash, waits for the queue once more. True
+ * when there was one. Those in [skip] are being deleted.
+ */
+suspend fun RecordingStore.findAgain(skip: Set<String>, opens: (Recording) -> Boolean): Boolean {
+    fun gone(r: Recording) = r.upload == UploadState.FAILED && r.error == UploadError.MISSING_ON_PHONE
+    val back = all.value.filter { gone(it) && it.id !in skip && opens(it) }
+    back.forEach { r -> update(r.id) { if (gone(it)) it.copy(upload = UploadState.WAITING, error = null) else it } }
+    return back.isNotEmpty()
+}
+
 /** The recordings a full Drive stopped. */
 private fun heldByFullDrive(store: RecordingStore) =
     store.all.value.filter { it.upload == UploadState.FAILED && it.error == UploadError.DRIVE_FULL }.map { it.id }

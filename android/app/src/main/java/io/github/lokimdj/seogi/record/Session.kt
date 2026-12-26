@@ -17,6 +17,7 @@ data class SessionState(
     val zone: String,
     val eventTitle: String? = null,
     val marksMs: List<Long> = emptyList(),
+    val silences: List<SilentSpan> = emptyList(),
 )
 
 /** The folder (inside the app's own storage) that holds running recordings. */

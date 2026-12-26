@@ -1,6 +1,7 @@
 package io.github.lokimdj.seogi.data
 
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -10,7 +11,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The small JSON uploaded next to each recording, for the computer's Seogi:
- * when it started, how long, the important marks, the calendar title, the
+ * when it started, how long, the important marks, where there was no sound
+ * (`[start, end]` pairs), the calendar title, the
  * phone, and the SHA-256 of the audio file.
  */
 object Sidecar {
@@ -26,6 +28,12 @@ object Sidecar {
         )
         put("duration_ms", r.durationMs)
         putJsonArray("marks_ms") { r.marksMs.forEach { add(JsonPrimitive(it)) } }
+        // Left out when there are none. A computer that does not know it leaves it alone.
+        if (r.silences.isNotEmpty()) {
+            putJsonArray("silences_ms") {
+                r.silences.forEach { s -> addJsonArray { add(JsonPrimitive(s.startMs)); add(JsonPrimitive(s.endMs)) } }
+            }
+        }
         put("title", r.title)
         put("event_title", r.eventTitle)
         put("device", device)

@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi.data
 
+import io.github.lokimdj.seogi.record.SilentSpan
 import kotlinx.serialization.Serializable
 
 /** Where a recording is on its way to Drive. */
@@ -30,6 +31,8 @@ data class Recording(
     val zone: String,
     val durationMs: Long,
     val marksMs: List<Long> = emptyList(),
+    /** Where Android silenced the microphone (a call, another app, switched off), so there is no sound. */
+    val silences: List<SilentSpan> = emptyList(),
     val fileName: String,
     val mimeType: String,
     val mediaUri: String? = null,

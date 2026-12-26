@@ -4,11 +4,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
-import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -40,6 +42,8 @@ sealed interface RecState {
         /** [SystemClock.elapsedRealtime] at the start, for the running time. */
         val startedElapsed: Long,
         val marksMs: List<Long>,
+        /** Android silences the microphone (a call, another app, switched off): the recording goes on without sound. */
+        val silenced: Boolean = false,
     ) : RecState
 
     /** Stopped; the file is being saved to `Recordings/서기/`. */
@@ -56,6 +60,15 @@ class RecorderService : LifecycleService() {
     private var recorder: MediaRecorder? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var ticker: Job? = null
+    private var silence = SilenceLog()
+
+    /** Android tells a recorder's own callback about that recorder only, so other apps' recordings never count. */
+    private val micChanged = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            configs.firstOrNull()?.let { heard(it.isClientSilenced) }
+        }
+    }
+
     private lateinit var sessions: SessionDir
 
     override fun onCreate() {
@@ -86,6 +99,8 @@ class RecorderService : LifecycleService() {
         val title = FileNames.displayTitle(Instant.ofEpochMilli(now).atZone(zone), null)
         _state.value = RecState.Recording(id, title, false, now, SystemClock.elapsedRealtime(), emptyList())
         activeId = id
+        // One of a recording that was killed says nothing about this one.
+        Notifications.clearMicSilenced(this)
         // The notification must be up before the microphone opens.
         try {
             startForeground(Notifications.ID_RECORDING, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -139,6 +154,12 @@ class RecorderService : LifecycleService() {
             fail(R.string.error_mic_busy)
             return
         }
+        silence = SilenceLog()
+        try {
+            recorder?.registerAudioRecordingCallback(mainExecutor, micChanged)
+            // Silenced from the start (a call already going): no change will come to say so.
+            recorder?.activeRecordingConfiguration?.let { heard(it.isClientSilenced) }
+        } catch (_: Exception) { /* the recording matters more than knowing this */ }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "seogi:recording")
             .apply { acquire(MAX_WAKE_MS) }
@@ -177,12 +198,32 @@ class RecorderService : LifecycleService() {
         showNotification()
     }
 
+    /** Android silenced our microphone, or gave it back: noted, shown, and nudged about once. */
+    private fun heard(silenced: Boolean) {
+        val s = _state.value as? RecState.Recording ?: return
+        val change = silence.hear(silenced, SystemClock.elapsedRealtime() - s.startedElapsed) ?: return
+        _state.value = s.copy(silenced = silenced)
+        showNotification()
+        if (change.alert) Notifications.micSilenced(this) else if (!silenced) Notifications.clearMicSilenced(this)
+        try {
+            sessions.read(s.id)?.let { sessions.write(it.copy(silences = silence.spans)) }
+        } catch (_: java.io.IOException) { /* no room for the note: the recording goes on */ }
+    }
+
+    /** Ends the stream and lets the microphone go. */
+    private fun closeRecorder() {
+        val r = recorder ?: return
+        recorder = null
+        try { r.unregisterAudioRecordingCallback(micChanged) } catch (_: Exception) {}
+        Notifications.clearMicSilenced(this)
+        try { r.stop() } catch (_: Exception) { /* too short: the stream may be empty */ }
+        r.release()
+    }
+
     private fun finish() {
         val s = _state.value as? RecState.Recording ?: return
         ticker?.cancel()
-        try { recorder?.stop() } catch (e: Exception) { /* too short: the stream may be empty */ }
-        recorder?.release()
-        recorder = null
+        closeRecorder()
         wakeLock?.takeIf { it.isHeld }?.release()
         _state.value = RecState.Saving
         // Saved in the app's scope, not the service's, so the screens never
@@ -206,6 +247,8 @@ class RecorderService : LifecycleService() {
     private fun stopBecause(why: Int) {
         if (_state.value !is RecState.Recording) return
         Notifications.recordingStopped(this, why)
+        // Notifications are optional: without them the app says it when it is next in front.
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) _error.value = why
         finish()
     }
 
@@ -213,9 +256,7 @@ class RecorderService : LifecycleService() {
     private fun discard() {
         val s = _state.value as? RecState.Recording ?: return
         ticker?.cancel()
-        try { recorder?.stop() } catch (e: Exception) {}
-        recorder?.release()
-        recorder = null
+        closeRecorder()
         wakeLock?.takeIf { it.isHeld }?.release()
         sessions.clear(s.id)
         activeId = null
@@ -235,9 +276,7 @@ class RecorderService : LifecycleService() {
     override fun onDestroy() {
         // Killed politely while recording: close the stream; the next start finishes it.
         if (recorder != null) {
-            try { recorder?.stop() } catch (_: Exception) {}
-            recorder?.release()
-            recorder = null
+            closeRecorder()
             if (_state.value is RecState.Recording) {
                 activeId = null
                 _state.value = RecState.Idle
@@ -259,11 +298,15 @@ class RecorderService : LifecycleService() {
     private fun buildNotification(): android.app.Notification {
         val s = _state.value as RecState.Recording
         val elapsed = SystemClock.elapsedRealtime() - s.startedElapsed
-        val text = if (s.marksMs.isEmpty()) getString(R.string.notif_recording)
-        else getString(R.string.notif_recording_marks, s.marksMs.size)
+        val text = when {
+            s.silenced -> getString(R.string.mic_silenced)
+            s.marksMs.isEmpty() -> getString(R.string.notif_recording)
+            else -> getString(R.string.notif_recording_marks, s.marksMs.size)
+        }
         return Notifications.recordingWithLockScreen(
             this, s.title, text, System.currentTimeMillis() - elapsed,
             serviceIntent(ACTION_MARK, 1), serviceIntent(ACTION_STOP, 2),
+            lockScreenText = getString(if (s.silenced) R.string.mic_silenced else R.string.notif_recording),
         )
     }
 

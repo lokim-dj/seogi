@@ -18,11 +18,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.Held
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
-import io.github.lokimdj.seogi.data.UploadState
+import io.github.lokimdj.seogi.data.Net
 
 /**
  * Every meeting: the recordings made here with their upload state, and the
@@ -35,6 +36,8 @@ fun UploadsScreen(
     entries: List<ListEntry>,
     account: String?,
     wifiOnly: Boolean,
+    /** What the phone is connected to now, for what a recording waits for. */
+    net: Net = Net.UNMETERED,
     now: Long,
     onBack: () -> Unit,
     onRetry: (Recording) -> Unit,
@@ -100,14 +103,14 @@ fun UploadsScreen(
                     }
                 }
                 items(entries, key = { it.key }) { e ->
-                    val l = entryLineText(e, recordings, wifiOnly, now, detailed = true, account = account, computer = computer)
+                    val l = entryLineText(e, recordings, wifiOnly, now, detailed = true, account = account, computer = computer, net = net)
                     val r = e.recording
                     Hairline()
                     ListLine(
                         e.title, l.state, l.sub, l.color, l.quiet, l.progress,
                         onClick = when {
                             e.meeting != null -> ({ onOpen(e) })
-                            r != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
+                            r != null && Held.triesAgain(r, account) -> ({ onRetry(r) })
                             ComputerSeen.waitsForComputer(e, account, computer) -> onGuide
                             else -> null
                         },
