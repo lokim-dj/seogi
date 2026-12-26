@@ -3740,7 +3740,12 @@ ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli
 /**
  * The model that writes minutes, and whether it can be reached.
  */
-summary: string; summary_ready: boolean; 
+summary: string; 
+/**
+ * The way all of this was read for: another may have been chosen
+ * since.
+ */
+summary_way: Provider; summary_ready: boolean; 
 /**
  * What checking the chosen way's key said; `None` when the way uses no
  * key, or its key was saved before keys were checked.

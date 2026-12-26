@@ -315,11 +315,9 @@ export default function Onboarding() {
     }
     const error = await saveConfig(config, next);
     if (error) setTrouble(error);
-    if (connect && inboxPath) {
-      const watched = await commands.seogiWatchFolder(inboxPath);
-      if (watched.status === "error") setTrouble(watched.error);
-    }
-    // Transcribing needs its models whichever way it ends.
+    // Transcribing needs its models whichever way it ends. Asked for before
+    // anything else is waited for: the home shows from here on, and would
+    // say they are missing.
     if (readiness && !readiness.speech_model_ready) {
       void downloadModel(readiness.speech_model);
     }
@@ -328,6 +326,10 @@ export default function Onboarding() {
     }
     // Dictation's own model too; it uses the meetings' model until then.
     void commands.seogiDownloadDictationModel();
+    if (connect && inboxPath) {
+      const watched = await commands.seogiWatchFolder(inboxPath);
+      if (watched.status === "error") setTrouble(watched.error);
+    }
     await refreshSetup();
     setBusy(false);
   };

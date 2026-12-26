@@ -527,6 +527,7 @@ const readiness: Readiness = {
   claude_cli: true,
   codex_cli: false,
   summary: "claude sonnet",
+  summary_way: { kind: "claude_cli", model: "sonnet" },
   summary_ready: true,
   summary_key_check: null,
   summary_model_refused: false,
@@ -1662,7 +1663,7 @@ mockIPC(
       case "seogi_ollama_answers":
         return readiness.ollama_running;
       case "seogi_readiness":
-        return readinessNow();
+        return { ...readinessNow(), summary_way: { ...config.summary } };
       case "seogi_meetings":
         return isRecording
           ? [

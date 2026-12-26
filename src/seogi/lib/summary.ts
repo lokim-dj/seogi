@@ -25,6 +25,13 @@ export function isCloudModel(model: string): boolean {
   return tag === "cloud" || tag.endsWith("-cloud");
 }
 
+/** Whether two ways are the same choice, whichever order their parts come
+ *  in. */
+export function sameWay(a: Provider, b: Provider): boolean {
+  const parts = (way: Provider) => JSON.stringify(Object.entries(way).sort());
+  return parts(a) === parts(b);
+}
+
 export const LOCAL: Provider = {
   kind: "ollama",
   base_url: "http://localhost:11434",

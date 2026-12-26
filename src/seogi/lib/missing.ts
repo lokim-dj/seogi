@@ -5,7 +5,7 @@
 
 import type { Config, Meeting, Provider, Readiness, SignIns } from "@/bindings";
 import { fromText } from "./sound";
-import { LOCAL, type Mode } from "./summary";
+import { LOCAL, sameWay, type Mode } from "./summary";
 
 /** The id downloads of the model that tells speakers apart go by
  *  (`DIARIZER_ID` in src-tauri/src/managers/model.rs). */
@@ -47,17 +47,28 @@ function canTranscribe(readiness: Readiness): boolean {
   return readiness.speech_model_ready || !!readiness.speech_model_stand_in;
 }
 
+/** Whether what is known of the AI is about the way chosen now. Just after
+ *  another was chosen it is still about the one before, and says nothing. */
+export function readForChosen(
+  config: Pick<Config, "summary">,
+  readiness: Pick<Readiness, "summary_way">,
+): boolean {
+  return sameWay(config.summary, readiness.summary_way);
+}
+
 /** Whether transcribing a meeting again would give back what it takes away
  *  at once, the transcript and the minutes: not while there is no speech
- *  model, nor, for a meeting with minutes, while nothing can write them. */
+ *  model, nor, for a meeting with minutes, while nothing can write them.
+ *  `null` while that is not known yet. */
 export function mayTranscribeAgain(
   meeting: Pick<Meeting, "minutes">,
-  readiness: Readiness,
-): boolean {
-  return (
-    canTranscribe(readiness) &&
-    !(meeting.minutes?.length && nothingWrites(readiness))
-  );
+  config: Pick<Config, "summary"> | null,
+  readiness: Readiness | null,
+): boolean | null {
+  if (!config || !readiness) return null;
+  if (!canTranscribe(readiness)) return false;
+  if (!meeting.minutes?.length) return true;
+  return readForChosen(config, readiness) ? !nothingWrites(readiness) : null;
 }
 
 /** Whether nothing can write the minutes now, as far as is known: the way
@@ -78,12 +89,12 @@ export function nothingWrites(
 
 /** Everything missing that the settings need, the worst first. */
 export function allMissing(
-  config: Pick<Config, "diarize">,
+  config: Pick<Config, "diarize" | "summary">,
   readiness: Readiness,
 ): Missing[] {
   const isMissing: Record<Missing, boolean> = {
     speech: !canTranscribe(readiness),
-    summary: nothingWrites(readiness),
+    summary: readForChosen(config, readiness) && nothingWrites(readiness),
     speakers: config.diarize && !readiness.diarizer_ready,
     betterSpeech:
       !readiness.speech_model_ready && !!readiness.speech_model_stand_in,
@@ -100,7 +111,7 @@ export function missingNow({
   putOff,
   now,
 }: {
-  config: Pick<Config, "set_up" | "diarize"> | null;
+  config: Pick<Config, "set_up" | "diarize" | "summary"> | null;
   /** `null` until it was read once: nothing is said on a guess. */
   readiness: Readiness | null;
   /** The downloads under way, by model id. */
@@ -132,7 +143,7 @@ export function speakersMissed(
     Meeting,
     "stats" | "status" | "template_id" | "transcript" | "minutes"
   >,
-  config: Pick<Config, "diarize"> | null,
+  config: Pick<Config, "diarize" | "summary"> | null,
   readiness: Readiness | null,
 ): "" | "download" | "again" {
   if (
@@ -150,7 +161,7 @@ export function speakersMissed(
   )
     return "";
   if (!readiness.diarizer_ready) return "download";
-  return mayTranscribeAgain(meeting, readiness) ? "again" : "";
+  return mayTranscribeAgain(meeting, config, readiness) ? "again" : "";
 }
 
 /** Whether the model `provider` names is in Ollama's list. */

@@ -1098,6 +1098,9 @@ pub struct Readiness {
     pub codex_cli: bool,
     /// The model that writes minutes, and whether it can be reached.
     pub summary: String,
+    /// The way all of this was read for: another may have been chosen
+    /// since.
+    pub summary_way: Provider,
     pub summary_ready: bool,
     /// What checking the chosen way's key said; `None` when the way uses no
     /// key, or its key was saved before keys were checked.
@@ -1234,6 +1237,7 @@ pub async fn seogi_readiness(
             claude_cli,
             codex_cli,
             summary: config.summary.label(),
+            summary_way: config.summary.clone(),
             summary_ready,
             summary_key_check,
             summary_model_refused: llm::model_refused(&config.summary),

@@ -66,9 +66,10 @@ export default function MeetingContext({
   };
 
   // Transcribing again takes the transcript and the minutes away at once, so
-  // not while nothing here could write them again.
+  // not while nothing here could write them again, nor before that is known.
+  const config = useSeogi((s) => s.config);
   const readiness = useSeogi((s) => s.readiness);
-  const nothingBack = !!readiness && !mayTranscribeAgain(meeting, readiness);
+  const mayAgain = mayTranscribeAgain(meeting, config, readiness);
 
   // Asks first when writing again would undo what the user changed.
   const redo = useConfirmRedo(meeting);
@@ -188,7 +189,7 @@ export default function MeetingContext({
           <button
             type="button"
             className="key key-small"
-            disabled={working || meeting.status === "recording" || nothingBack}
+            disabled={working || meeting.status === "recording" || !mayAgain}
             onClick={() => again(true)}
           >
             {t("context.retranscribe")}
@@ -197,7 +198,11 @@ export default function MeetingContext({
         <span role="status" className="text-[14px] text-dim">
           {note ||
             (hasRecording(meeting)
-              ? t(nothingBack ? "context.againNotReady" : "context.againHint")
+              ? t(
+                  mayAgain === false
+                    ? "context.againNotReady"
+                    : "context.againHint",
+                )
               : "")}
         </span>
       </div>

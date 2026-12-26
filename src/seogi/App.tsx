@@ -19,7 +19,7 @@ import { TrashedNote } from "./components/DeleteMeeting";
 import { useUpdates } from "./components/UpdateNotice";
 import { useSeogi } from "./store";
 import { lookIn } from "./lib/latest";
-import { allMissing } from "./lib/missing";
+import { allMissing, readForChosen } from "./lib/missing";
 import { downloadEnded, downloadProgressed } from "./lib/speech";
 import "./seogi.css";
 
@@ -152,9 +152,13 @@ export default function SeogiApp() {
       window.clearTimeout(later);
       const { config, readiness, readinessAt, refreshReadiness } =
         useSeogi.getState();
-      if (!config || !readiness) return;
+      // Not before the first look, which comes by itself.
+      if (!config || !readinessAt) return;
       const wait = lookIn(
-        allMissing(config, readiness).length > 0,
+        // One that failed, or was for the way chosen before, says nothing.
+        !readiness ||
+          !readForChosen(config, readiness) ||
+          allMissing(config, readiness).length > 0,
         readinessAt,
         Date.now(),
       );

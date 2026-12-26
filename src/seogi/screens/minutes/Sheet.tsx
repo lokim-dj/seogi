@@ -67,6 +67,7 @@ export function Sheet({
   const gapText = useGapText();
   // A stand-in transcribed this meeting, and the model it stood in for
   // is here now: offer to transcribe it again with that one.
+  const config = useSeogi((s) => s.config);
   const readiness = useSeogi((s) => s.readiness);
   const wanted = meeting.stats?.stood_in_for ?? "";
   const redoWith =
@@ -74,7 +75,7 @@ export function Sheet({
     meeting.status !== "working" &&
     meeting.status !== "queued" &&
     readiness &&
-    mayTranscribeAgain(meeting, readiness) &&
+    mayTranscribeAgain(meeting, config, readiness) &&
     readiness.speech_models.some(
       (option) => option.id === wanted && option.downloaded,
     )

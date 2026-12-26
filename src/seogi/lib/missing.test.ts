@@ -1,7 +1,7 @@
 // Run with: bun src/seogi/lib/missing.test.ts
 
 import assert from "node:assert/strict";
-import type { Meeting, Readiness, SignIns } from "@/bindings";
+import type { Meeting, Provider, Readiness, SignIns } from "@/bindings";
 import {
   allMissing,
   mayTranscribeAgain,
@@ -9,16 +9,20 @@ import {
   missingNow,
   nothingWrites,
   PUT_OFF_MS,
+  readForChosen,
   SPEAKER_MODEL,
   SPEAKER_MODEL_MISSING,
   speakersMissed,
 } from "./missing";
 
+const claude: Provider = { kind: "claude_cli", model: "m" };
+const key: Provider = { kind: "anthropic", model: "m", key: "anthropic" };
 const ready = {
   speech_model: "qwen",
   speech_model_ready: true,
   speech_model_stand_in: null,
   diarizer_ready: true,
+  summary_way: claude,
   summary_ready: true,
   summary_fallback: null,
   summary_key_check: null,
@@ -34,7 +38,7 @@ type Asked = Parameters<typeof missingNow>[0];
 const now = 1_800_000_000_000;
 const ask = (over: Partial<Asked>) =>
   missingNow({
-    config: { set_up: true, diarize: true },
+    config: { set_up: true, diarize: true, summary: claude },
     readiness: ready,
     downloads: {},
     downloadHere: null,
@@ -66,22 +70,54 @@ assert.equal(
 assert.equal(ask({ readiness: null }), null);
 assert.equal(ask({ config: null, readiness: nothing }), null);
 assert.equal(
-  ask({ config: { set_up: false, diarize: true }, readiness: nothing }),
+  ask({
+    config: { set_up: false, diarize: true, summary: claude },
+    readiness: nothing,
+  }),
   null,
 );
 
 // Telling speakers apart turned off: its model is not missed.
 assert.equal(
-  ask({ config: { set_up: true, diarize: false }, readiness: noSpeakers }),
+  ask({
+    config: { set_up: true, diarize: false, summary: claude },
+    readiness: noSpeakers,
+  }),
   null,
 );
 
-assert.deepEqual(allMissing({ diarize: false }, noSpeakers), []);
-assert.deepEqual(allMissing({ diarize: true }, nothing), [
+assert.deepEqual(
+  allMissing({ diarize: false, summary: claude }, noSpeakers),
+  [],
+);
+assert.deepEqual(allMissing({ diarize: true, summary: claude }, nothing), [
   "speech",
   "summary",
   "speakers",
 ]);
+
+// Another way was chosen since: what was read says nothing of the AI, only
+// of the rest, until it is read for that one.
+const chosen = { set_up: true, diarize: true, summary: key };
+assert.equal(readForChosen({ summary: claude }, ready), true);
+assert.equal(
+  readForChosen({ summary: { model: "m", kind: "claude_cli" } }, ready),
+  true,
+);
+assert.equal(
+  readForChosen({ summary: { ...claude, model: "n" } }, ready),
+  false,
+);
+assert.equal(ask({ config: chosen, readiness: noAi }), null);
+assert.equal(ask({ config: chosen, readiness: nothing }), "speech");
+assert.equal(
+  ask({ config: chosen, readiness: { ...noAi, diarizer_ready: false } }),
+  "speakers",
+);
+assert.equal(
+  ask({ config: chosen, readiness: { ...noAi, summary_way: key } }),
+  "summary",
+);
 
 // Downloading elsewhere it is quiet; from the line itself it stays, for the
 // progress. Another missing thing is still said meanwhile.
@@ -132,7 +168,7 @@ const unsplit = {
   transcript: { model: "qwen", segments: [{}] },
   minutes: [{ template_id: "memo" }],
 } as unknown as Meeting;
-const on = { diarize: true };
+const on = { diarize: true, summary: claude };
 assert.equal(speakersMissed(unsplit, on, noSpeakers), "download");
 assert.equal(speakersMissed(unsplit, on, ready), "again");
 // Transcribing again takes the old minutes away: not while none can come.
@@ -142,11 +178,26 @@ assert.equal(speakersMissed({ ...unsplit, minutes: [] }, on, noAi), "again");
 assert.equal(speakersMissed(unsplit, on, noSpeech), "");
 assert.equal(speakersMissed({ ...unsplit, minutes: [] }, on, noSpeech), "");
 assert.equal(speakersMissed(unsplit, on, standIn), "again");
-assert.equal(mayTranscribeAgain(unsplit, ready), true);
-assert.equal(mayTranscribeAgain(unsplit, noSpeech), false);
-assert.equal(mayTranscribeAgain(unsplit, noAi), false);
+assert.equal(mayTranscribeAgain(unsplit, on, ready), true);
+assert.equal(mayTranscribeAgain(unsplit, on, noSpeech), false);
+assert.equal(mayTranscribeAgain(unsplit, on, noAi), false);
 assert.equal(speakersMissed(unsplit, on, null), "");
-assert.equal(speakersMissed(unsplit, { diarize: false }, noSpeakers), "");
+assert.equal(
+  speakersMissed(unsplit, { ...on, diarize: false }, noSpeakers),
+  "",
+);
+// Nor before that is known: not read yet, or read for the way before. A
+// meeting with no minutes to lose does not depend on the AI.
+const other = { diarize: true, summary: key };
+const bare = { ...unsplit, minutes: [] };
+assert.equal(mayTranscribeAgain(unsplit, on, null), null);
+assert.equal(mayTranscribeAgain(unsplit, null, ready), null);
+assert.equal(mayTranscribeAgain(unsplit, other, ready), null);
+assert.equal(mayTranscribeAgain(unsplit, other, noAi), null);
+assert.equal(mayTranscribeAgain(unsplit, other, noSpeech), false);
+assert.equal(mayTranscribeAgain(bare, other, noAi), true);
+assert.equal(speakersMissed(unsplit, other, ready), "");
+assert.equal(speakersMissed(unsplit, other, noSpeakers), "download");
 const quiet: Partial<Meeting>[] = [
   // Splitting was off when it was transcribed, or failed for another reason.
   { stats: { ...unsplit.stats!, diarize_skipped: null } },
