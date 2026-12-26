@@ -27,8 +27,8 @@ import {
   SlidersIcon,
 } from "../components/icons";
 import UpdateNotice from "../components/UpdateNotice";
+import MissingNotice from "../components/MissingNotice";
 import PermissionNotice from "../components/PermissionNotice";
-import SpeechModelNotice from "../components/SpeechModelNotice";
 import { ConfirmDelete, busy } from "../components/DeleteMeeting";
 import { TitleField } from "../components/RenameMeeting";
 import { NS } from "../i18n";
@@ -191,7 +191,7 @@ export default function Home() {
         <RecordLine onNote={warn} />
         <UpdateNotice />
         <PermissionNotice />
-        <SpeechModelNotice />
+        <MissingNotice />
         {note ? (
           <p
             role={bad ? "alert" : "status"}
@@ -528,8 +528,28 @@ function MeetingList({
       : fullDay(at, i18n.language);
   };
 
+  // While finding, ↓ goes from the box into what was found and on down, and
+  // ↑ back up to the box. Not held back while a Korean syllable is still
+  // being put together: the last one always is, and moving on keeps it.
+  const box = useRef<HTMLElement | null>(null);
+  const onArrow = (event: React.KeyboardEvent) => {
+    const way = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!finding || !way || !box.current) return;
+    const stops = [
+      field.current,
+      ...box.current.querySelectorAll<HTMLElement>(
+        "button.a-row, button.a-hit",
+      ),
+    ];
+    const at = stops.findIndex((stop) => stop === document.activeElement);
+    const next = at < 0 ? null : stops[at + way];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
+
   return (
-    <section aria-label={t("home.box")}>
+    <section ref={box} aria-label={t("home.box")} onKeyDown={onArrow}>
       {finding ? (
         <div className="px-3 pb-2">
           <div className="flex items-center gap-2">
@@ -652,7 +672,8 @@ const MENU_ITEM =
   "w-full flex items-center justify-between gap-4 h-8 px-3 border-0 rounded-[6px] bg-transparent text-left text-[13.5px] hover:bg-s2";
 
 /** An event's line with a small × that shows on hover and turns it off,
- *  as the right mouse button's menu does. */
+ *  as the right mouse button's menu does. It is pressed beside its line and
+ *  as high as it, never over that line or the next. */
 function Mutable({
   onMute,
   children,
@@ -666,7 +687,7 @@ function Mutable({
       {children}
       <button
         type="button"
-        className="absolute -left-5 top-1/2 -translate-y-1/2 grid place-items-center w-4 h-4 p-0 border-0 bg-transparent t3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute inset-y-0 right-full grid place-items-center w-7 p-0 pl-1 border-0 bg-transparent t3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
         aria-label={t("banner.mute")}
         title={t("banner.mute")}
         onClick={onMute}

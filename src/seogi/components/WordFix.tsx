@@ -26,6 +26,7 @@ import {
 } from "@/bindings";
 import { NS } from "../i18n";
 import { clock } from "../lib/format";
+import { useModal } from "../lib/modal";
 import { SoundContext } from "./common";
 import {
   chars,
@@ -231,13 +232,7 @@ export function WordFixPanel({
     setHeight(panel.current?.offsetHeight ?? 0);
   }, [vocabulary, places, to, trouble]);
 
-  useEffect(() => {
-    const away = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", away);
-    return () => window.removeEventListener("keydown", away);
-  }, [onCancel]);
+  useModal(panel, onCancel);
 
   const words = vocabulary?.words ?? [];
   const offered = suggestions(from, to, words);

@@ -2,6 +2,8 @@
 //! again later when a step fails.
 
 use super::*;
+use crate::seogi::key_check::{key_of, Checks, KeyCheck};
+use crate::seogi::sign_in::{SignIns, Tool};
 
 impl Slot {
     /// Whether the queue may take this meeting up now: waiting its turn,
@@ -74,6 +76,7 @@ impl Secretary {
     }
 
     pub(super) fn work_loop(self: Arc<Self>) {
+        llm::remove_left_rules(&std::env::temp_dir());
         loop {
             match self.next_job() {
                 Some(id) => {
@@ -152,7 +155,7 @@ impl Secretary {
     /// The speech model to transcribe with now: the chosen one, or one that
     /// stands in while it is not on this computer; `None` when no usable
     /// model is here yet.
-    fn speech_model_now(&self) -> Option<SpeechModelNow> {
+    pub(super) fn speech_model_now(&self) -> Option<SpeechModelNow> {
         self.config().speech_model_now(self.model_here())
     }
 
@@ -250,6 +253,12 @@ impl Secretary {
             if to_try.is_empty() {
                 return self.wait_for_a_way(&mut meeting, &folder);
             }
+            if self.still_waits_for_codex(&meeting, &to_try) {
+                if let Some(slot) = lock(&self.slots).get_mut(id) {
+                    slot.retry_at_ms = now_ms() + LOOK_FOR_A_WAY_MS;
+                }
+                return Ok(());
+            }
             let minutes_started = Instant::now();
             self.save_queue_fields(&mut meeting, &folder, |meeting| {
                 meeting.status = Status::Working;
@@ -275,6 +284,10 @@ impl Secretary {
                         "Minutes for {} failed (try {}): {}",
                         meeting.id, meeting.minutes_attempts, trouble.detail
                     );
+                    if trouble.code == CODEX_OLD {
+                        lock(&self.codex_waits).insert(meeting.id.clone(), to_try);
+                    }
+                    let another_account = trouble.another_account_may_do(meeting.minutes_attempts);
                     let mut after = None;
                     self.save_queue_fields(&mut meeting, &folder, |meeting| {
                         after = Some(minutes_failed(
@@ -284,6 +297,9 @@ impl Secretary {
                             &mut lock(&self.limit_told),
                         ));
                     })?;
+                    if another_account {
+                        lock(&self.sign_ins).minutes_failed();
+                    }
                     let Some(after) = after else {
                         return Ok(());
                     };
@@ -300,6 +316,18 @@ impl Secretary {
                                 "The minutes are not written yet",
                             ),
                             &limit_notice(is_korean(&self.app), resets_at_ms, now_ms()),
+                        ),
+                        Some(MinutesNotice::CodexOld) => self.notify(
+                            say(
+                                &self.app,
+                                "회의록을 아직 쓰지 못했습니다",
+                                "The minutes are not written yet",
+                            ),
+                            say(
+                                &self.app,
+                                "이 컴퓨터의 Codex 버전으로는 안전하게 쓸 수 없습니다. Codex를 업데이트하면 알아서 씁니다. 이미 최신이면 서기를 업데이트해 주세요.",
+                                "This version of Codex cannot be used safely. Update Codex and the minutes are written by themselves. If it is up to date, update Seogi.",
+                            ),
                         ),
                         Some(MinutesNotice::Stopped) => self.notify(
                             say(
@@ -421,10 +449,16 @@ impl Secretary {
             return;
         };
         let minutes = folder.join(store::MINUTES_NAME);
-        for ending in ["md", "txt"] {
-            let copy = beside.join(format!("{name} 회의록.{ending}"));
-            if let Err(e) = std::fs::copy(&minutes, &copy) {
-                warn!("Could not leave the minutes at {}: {e}", copy.display());
+        let copy = |ending: &str| beside.join(format!("{name} 회의록.{ending}"));
+        let text = meeting
+            .minutes_document(crate::seogi::render::minutes_text)
+            .map_or(Ok(()), |text| std::fs::write(copy("txt"), text));
+        for left in [std::fs::copy(&minutes, copy("md")).map(drop), text] {
+            if let Err(e) = left {
+                warn!(
+                    "Could not leave the minutes of {} beside its recording: {e}",
+                    meeting.id
+                );
             }
         }
     }
@@ -548,6 +582,32 @@ impl Secretary {
         to_try
     }
 
+    /// The way that would write minutes now with `chosen` as the setting,
+    /// going past what is known to fail without asking it: a Codex too old,
+    /// and a key that was refused or has nothing left. Also whether such a
+    /// Codex was gone past. Blocks for as long as the tools take to answer.
+    pub fn way_to_write_now(&self, chosen: &Provider) -> (Option<Provider>, bool) {
+        let checks = Checks::new(&self.data_dir);
+        let codex_old = std::cell::Cell::new(false);
+        let to_try = Ways::look(chosen, &|name| super::secrets::has(name)).to_try(chosen);
+        let way = llm::first_to_write(&to_try, chosen, |way| {
+            if matches!(way, Provider::CodexCli { .. }) {
+                codex_old.set(
+                    llm::find_codex_cli().is_some_and(|path| crate::seogi::codex::too_old(&path)),
+                );
+                return codex_old
+                    .get()
+                    .then_some(crate::seogi::codex::WRONG_VERSION);
+            }
+            match checks.get(key_of(way)?)? {
+                KeyCheck::Wrong => Some("invalid api key"),
+                KeyCheck::NoCredit => Some("credit balance"),
+                KeyCheck::Works | KeyCheck::Unchecked => None,
+            }
+        });
+        (way.cloned(), codex_old.get())
+    }
+
     /// Puts a name the user gave while the queue held the meeting on the
     /// queue's own copy of it (#238).
     fn take_given_title(&self, meeting: &mut Meeting) {
@@ -574,6 +634,22 @@ impl Secretary {
         *meeting = Library::read(folder)?;
         mark(meeting);
         self.save(meeting, folder)
+    }
+
+    /// Whether minutes waiting for Codex to be updated would only fail
+    /// again: the same Codex is here and the ways are those that failed
+    /// ([`only_codex_can_change`]). A model on this computer is then not put
+    /// through the whole meeting once more for each look.
+    fn still_waits_for_codex(&self, meeting: &Meeting, to_try: &[Provider]) -> bool {
+        // Read before the lock on the waits is taken.
+        let chosen = self.config().summary;
+        meeting.error == CODEX_OLD
+            && lock(&self.codex_waits)
+                .get(&meeting.id)
+                .is_some_and(|failed| only_codex_can_change(&chosen, failed, to_try))
+            && llm::find_codex_cli().is_some_and(|codex| {
+                crate::seogi::codex::still_refused(&codex, &meeting.error_detail)
+            })
     }
 
     /// Minutes that nothing on this computer can write: no key, no
@@ -616,11 +692,26 @@ impl Secretary {
         Ok(())
     }
 
+    /// The screen looked at the tools' sign-ins: one that is new, or may be
+    /// another account since minutes failed, may be the way minutes waiting
+    /// to be written needed.
+    pub fn sign_ins_seen(&self, now: &SignIns) {
+        if lock(&self.sign_ins).signed_in(now) {
+            self.minutes_may_go();
+        }
+    }
+
+    /// The sign-in of `tool` was opened from the screen.
+    pub fn sign_in_opened(&self, tool: Tool) {
+        lock(&self.sign_ins).opened(tool);
+    }
+
     /// Minutes waiting for another try are tried now: a way to write them
     /// may have appeared (a sign-in, a key, other settings). Only within
     /// their tries: minutes that used them all up and stopped still wait for
     /// the user; those waiting out a plan's limit are tried now too.
     pub fn minutes_may_go(&self) {
+        lock(&self.codex_waits).clear();
         let mut any = false;
         for slot in lock(&self.slots).values_mut() {
             if slot.summary.status == Status::Transcribed
@@ -641,7 +732,8 @@ impl Secretary {
     /// write them with, in order: when one cannot be used (a key refused, no
     /// sign-in) the next writes them, and the minutes say which did. A
     /// limit moves only to a model on this computer ([`llm::next_way`]);
-    /// with none, a plan's limit is waited out until it resets.
+    /// with none, a plan's limit is waited out until it resets, and a Codex
+    /// that wants updating until it is.
     fn write_minutes(
         &self,
         meeting: &mut Meeting,
@@ -649,55 +741,19 @@ impl Secretary {
         to_try: &[Provider],
         cancel: &AtomicBool,
     ) -> Result<bool, Trouble> {
-        // A plan that hit its limit: the minutes wait for it whatever a
-        // model here does after it, since the plan is the way chosen.
-        let mut limited: Option<(anyhow::Error, i64)> = None;
-        let mut index = 0;
-        let last = loop {
-            let Some(provider) = to_try.get(index) else {
-                break anyhow!("there is no way to write minutes");
-            };
-            let e = match self.write_minutes_with(meeting, folder, provider, cancel) {
-                Ok(written) => return Ok(written),
-                Err(e) => e,
-            };
-            let error = format!("{e:#}");
-            // Waited out only when nothing tried so far costs per call:
-            // otherwise each reset would pay again for a key's calls (#140).
-            if limited.is_none()
-                && llm::hit_limit(&error)
-                && llm::waits_out_limit(&to_try[..=index])
-            {
-                let resets_at_ms = llm::limit_resets_at(&error, chrono::Local::now())
-                    .filter(|&at| at > now_ms())
-                    .unwrap_or_else(|| now_ms() + LIMIT_UNSAID_MS);
-                warn!(
-                    "Minutes for {}: {} hit its limit; it resets at {resets_at_ms}",
-                    meeting.id,
-                    provider.label()
-                );
-                limited = Some((anyhow!(error.clone()), resets_at_ms));
+        let chosen = self.config().summary;
+        let id = meeting.id.clone();
+        with_first_that_writes(to_try, &chosen, &id, |provider| {
+            // The key it starts with: one saved while the minutes are
+            // written has its own check.
+            let checks = Checks::new(&self.data_dir);
+            let key = key_of(provider).map(|name| (name, checks.key_now(name)));
+            let written = self.write_minutes_with(meeting, folder, provider, cancel)?;
+            if let (true, Some((name, asked))) = (written, key) {
+                checks.wrote_with(name, asked);
             }
-            match llm::next_way(to_try, index, &error) {
-                Some(next) => {
-                    warn!(
-                        "Minutes for {} could not be written with {} ({error}); trying {}",
-                        meeting.id,
-                        provider.label(),
-                        to_try[next].label()
-                    );
-                    index = next;
-                }
-                None => break e,
-            }
-        };
-        if let Some((e, resets_at_ms)) = limited {
-            let mut trouble = Trouble::new("summary_limit", e, true);
-            trouble.resets_at_ms = Some(resets_at_ms);
-            return Err(trouble);
-        }
-        let code = llm::trouble_code(&format!("{last:#}"));
-        Err(Trouble::new(code, last, true))
+            Ok(written)
+        })
     }
 
     fn write_minutes_with(
@@ -912,6 +968,102 @@ impl Monitor for JobMonitor<'_> {
     }
 }
 
+/// Whether nothing but another Codex would make ways that `failed` write
+/// after all. Only when Codex is the way chosen: standing in for another, the
+/// one chosen may answer again (a sign-in that had run out), so it is asked
+/// each time.
+fn only_codex_can_change(chosen: &Provider, failed: &[Provider], to_try: &[Provider]) -> bool {
+    matches!(chosen, Provider::CodexCli { .. }) && failed == to_try
+}
+
+/// Has `write` write the minutes of meeting `id` with the first of `to_try`
+/// that can; what each does, and what comes of it when none can, is said at
+/// [`Secretary::write_minutes`].
+fn with_first_that_writes(
+    to_try: &[Provider],
+    chosen: &Provider,
+    id: &str,
+    mut write: impl FnMut(&Provider) -> Result<bool>,
+) -> Result<bool, Trouble> {
+    // A plan that hit its limit: the minutes wait for it whatever a
+    // model here does after it, since the plan is the way chosen.
+    let mut limited: Option<(anyhow::Error, i64)> = None;
+    let mut codex_old: Option<anyhow::Error> = None;
+    // The ways really asked: `next_way` may pass over some.
+    let mut tried: Vec<Provider> = Vec::new();
+    let mut index = 0;
+    let last = loop {
+        let Some(provider) = to_try.get(index) else {
+            break anyhow!("there is no way to write minutes");
+        };
+        tried.push(provider.clone());
+        let e = match write(provider) {
+            Ok(written) => return Ok(written),
+            Err(e) => e,
+        };
+        let error = format!("{e:#}");
+        // Waited out only when nothing tried so far costs per call:
+        // otherwise each reset would pay again for a key's calls (#140).
+        if limited.is_none() && llm::hit_limit(&error) && llm::waits_out_limit(&tried) {
+            let resets_at_ms = llm::limit_resets_at(&error, chrono::Local::now())
+                .filter(|&at| at > now_ms())
+                .unwrap_or_else(|| now_ms() + LIMIT_UNSAID_MS);
+            warn!(
+                "Minutes for {}: {} hit its limit; it resets at {resets_at_ms}",
+                id,
+                provider.label()
+            );
+            limited = Some((anyhow!(error.clone()), resets_at_ms));
+        }
+        if llm::codex_too_old(&error) {
+            codex_old = Some(anyhow!(error.clone()));
+        }
+        match llm::next_way(to_try, index, &error, chosen) {
+            Some(next) => {
+                warn!(
+                    "Minutes for {} could not be written with {} ({error}); trying {}",
+                    id,
+                    provider.label(),
+                    to_try[next].label()
+                );
+                index = next;
+            }
+            None => break e,
+        }
+    };
+    let mut trouble = nothing_wrote(last, limited, codex_old, &tried);
+    // With Codex chosen the same ways are not tried again
+    // ([`only_codex_can_change`]): only its version is looked at.
+    trouble.ran_here = !matches!(chosen, Provider::CodexCli { .. })
+        && tried.last().is_some_and(Provider::is_local);
+    trouble.only_plans = !tried
+        .iter()
+        .any(|way| way.is_local() || way.costs_per_call());
+    Err(trouble)
+}
+
+/// Why no way in `tried` wrote the minutes, from what the `last` one said:
+/// a plan's limit met on the way there comes first (with when it resets),
+/// then a Codex that wants updating, since a model here that failed after
+/// it is not what the user can put right. A Codex is not waited for when a
+/// way that costs per call was tried too: each look would pay again (#140).
+fn nothing_wrote(
+    last: anyhow::Error,
+    limited: Option<(anyhow::Error, i64)>,
+    codex_old: Option<anyhow::Error>,
+    tried: &[Provider],
+) -> Trouble {
+    if let Some((e, resets_at_ms)) = limited {
+        let mut trouble = Trouble::new("summary_limit", e, true);
+        trouble.resets_at_ms = Some(resets_at_ms);
+        return trouble;
+    }
+    match codex_old {
+        Some(e) if !tried.iter().any(Provider::costs_per_call) => Trouble::new(CODEX_OLD, e, true),
+        _ => Trouble::new(llm::trouble_code(&format!("{last:#}")), last, true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -965,5 +1117,170 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(names, ["김 실장", "이 소장", "박 대리"]);
+    }
+
+    /// A Codex too old, then a model here that fails as well: the minutes
+    /// wait for Codex, and the user is told to update it, however the model
+    /// here failed. Not when a key was tried too: that would pay again.
+    #[test]
+    fn a_codex_too_old_is_remembered_when_the_next_way_fails() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let here = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "gemma3:12b".into(),
+        };
+        let key = Provider::Anthropic {
+            model: "claude-opus-5-5".into(),
+            key: "anthropic".into(),
+        };
+        let old = || anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
+        let broke = || anyhow!("Ollama ran out of memory");
+
+        let trouble = nothing_wrote(broke(), None, Some(old()), &[codex.clone(), here.clone()]);
+        assert_eq!(trouble.code, CODEX_OLD);
+        let trouble = nothing_wrote(old(), None, Some(old()), std::slice::from_ref(&codex));
+        assert_eq!(trouble.code, CODEX_OLD);
+
+        let trouble = nothing_wrote(broke(), None, Some(old()), &[codex.clone(), key]);
+        assert_eq!(trouble.code, "summary_model");
+        let trouble = nothing_wrote(broke(), Some((broke(), 7)), Some(old()), &[codex, here]);
+        assert_eq!(
+            (trouble.code, trouble.resets_at_ms),
+            ("summary_limit", Some(7))
+        );
+    }
+
+    /// Claude is the way chosen and signed out, the Codex standing in is too
+    /// old, and the model here goes through the whole meeting and fails: that
+    /// is not done again every few minutes. With Codex chosen the same ways
+    /// are not tried again at all, and only Codex's version is looked at.
+    #[test]
+    fn a_model_here_that_fails_is_not_run_again_every_few_minutes() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let here = Provider::default_ollama();
+        let wait = |to_try: &[Provider], chosen: &Provider| {
+            let trouble = with_first_that_writes(to_try, chosen, "m", |provider| {
+                Err(if provider.is_local() {
+                    anyhow!("Ollama ran out of memory")
+                } else {
+                    anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION)
+                })
+            })
+            .err()
+            .expect("nothing wrote them");
+            assert_eq!(trouble.code, CODEX_OLD);
+            let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+            minutes_failed(&mut meeting, trouble, 0, &mut 0);
+            meeting.retry_at_ms
+        };
+        let both = [codex.clone(), here];
+        assert_eq!(wait(&both, &claude), 30 * 60_000);
+        assert_eq!(wait(&both[..1], &claude), LOOK_FOR_A_WAY_MS);
+        assert_eq!(wait(&both, &codex), LOOK_FOR_A_WAY_MS);
+    }
+
+    /// Minutes that met a plan's limit, or a sign-in that did not work, have
+    /// the next look at the sign-ins try them again: not when a model here
+    /// or a paid key would go through the meeting each time, nor for a Codex
+    /// too old, nor with the last tries of a sign-in.
+    #[test]
+    fn another_account_is_looked_for_only_where_asking_again_is_free() {
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let key = Provider::Anthropic {
+            model: "claude-opus-5-5".into(),
+            key: "anthropic".into(),
+        };
+        let looks = |to_try: &[Provider], error: &str, attempts: u32| {
+            with_first_that_writes(to_try, &to_try[0], "m", |provider| {
+                Err(if provider.is_local() {
+                    anyhow!("Ollama ran out of memory")
+                } else {
+                    anyhow!("{error}")
+                })
+            })
+            .err()
+            .expect("nothing wrote them")
+            .another_account_may_do(attempts)
+        };
+        let limit = "You've hit your usage limit";
+        let login = "Claude Code: Not logged in · Please run /login";
+        let claude_only = std::slice::from_ref(&claude);
+        assert!(looks(claude_only, limit, 11));
+        assert!(looks(claude_only, login, 1));
+        assert!(!looks(claude_only, login, 6));
+        assert!(!looks(claude_only, "Ollama ran out of memory", 1));
+        let with_here = [claude.clone(), Provider::default_ollama()];
+        assert!(!looks(&with_here, limit, 1));
+        let codex_here = [codex.clone(), Provider::default_ollama()];
+        assert!(!looks(&codex_here, limit, 1));
+        assert!(!looks(&[key, claude], login, 1));
+        let old = format!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
+        assert!(!looks(&[codex], &old, 1));
+    }
+
+    /// The ways a Codex too old passes over are not ways that were tried: a
+    /// key never asked cost nothing, so the minutes still wait for Codex.
+    #[test]
+    fn a_key_passed_over_does_not_count_as_tried() {
+        let chosen = Provider::CodexCli {
+            model: String::new(),
+        };
+        let ways = Ways {
+            claude: false,
+            codex: true,
+            keys: vec!["anthropic".into()],
+            ollama: vec!["gemma3:12b".into()],
+            ollama_here: true,
+            ollama_remote: Vec::new(),
+        };
+        let to_try = ways.to_try(&chosen);
+        assert!(to_try.iter().any(Provider::costs_per_call), "{to_try:?}");
+        let mut asked = Vec::new();
+        let trouble = with_first_that_writes(&to_try, &chosen, "m", |provider| {
+            asked.push(provider.clone());
+            Err(if provider.is_local() {
+                anyhow!("Ollama ran out of memory")
+            } else {
+                anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION)
+            })
+        })
+        .err()
+        .expect("nothing wrote them");
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(!asked.iter().any(Provider::costs_per_call), "{asked:?}");
+        assert_eq!(trouble.code, CODEX_OLD);
+    }
+
+    /// A Codex too old that only stood in for Claude does not keep Claude
+    /// from being asked again.
+    #[test]
+    fn only_a_chosen_codex_is_waited_for_alone() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let here = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "gemma3:12b".into(),
+        };
+        let stood_in = [claude.clone(), codex.clone()];
+        assert!(!only_codex_can_change(&claude, &stood_in, &stood_in));
+        let failed = [codex.clone(), here];
+        assert!(only_codex_can_change(&codex, &failed, &failed));
+        assert!(!only_codex_can_change(&codex, &failed, &failed[..1]));
     }
 }

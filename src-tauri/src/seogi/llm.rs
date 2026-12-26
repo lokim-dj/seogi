@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
+use super::codex;
 use super::platform::{find_program, hide_console};
 
 /// How long one request may take before it is given up on.
@@ -400,6 +401,13 @@ pub fn refuses_model(error: &str) -> bool {
         .any(|sign| error.contains(sign))
 }
 
+/// Whether an error says the Codex here is of a version that cannot be asked
+/// with its tools off ([`codex::ask`]), which is nearly always one too old:
+/// nothing was sent, and updating it helps.
+pub fn codex_too_old(error: &str) -> bool {
+    error.contains(codex::WRONG_VERSION)
+}
+
 /// Whether an error says the user's plan has run out for now.
 pub fn hit_limit(error: &str) -> bool {
     let error = error.to_lowercase();
@@ -415,10 +423,10 @@ pub fn hit_limit(error: &str) -> bool {
 }
 
 /// Whether an error says this way cannot write minutes now at all, so the
-/// next way should: no key, no tool, not signed in, a key or sign-in that is
-/// refused, or a plan or key that has run out.
+/// next way should: no key, no tool or one too old, not signed in, a key or
+/// sign-in that is refused, or a plan or key that has run out.
 pub fn cannot_use(error: &str) -> bool {
-    if hit_limit(error) {
+    if hit_limit(error) || codex_too_old(error) {
         return true;
     }
     let error = error.to_lowercase();
@@ -442,18 +450,45 @@ pub fn cannot_use(error: &str) -> bool {
 }
 
 /// Which of `to_try` writes the minutes after the way at `index` failed
-/// with `error`, or `None` when none should.
+/// with `error`, or `None` when none should. `chosen` is the way the user
+/// chose, which is not in `to_try` when it cannot be used.
 ///
 /// A limit (a plan's usage limit, a key's quota or rate limit) moves only
 /// to a model on this computer: never to another plan or key, not even the
 /// same company's (ADR 0002, 4). The user chose which company sees the
-/// text, and a plan running out is not consent to send it elsewhere. Any
-/// other reason this way cannot be used ([`cannot_use`]) moves to the next.
-pub fn next_way(to_try: &[Provider], index: usize, error: &str) -> Option<usize> {
-    if hit_limit(error) || out_of_credit(error) {
+/// text, and a plan running out is not consent to send it elsewhere. Nor is
+/// a Codex that wants updating ([`codex_too_old`]), when Codex is the way
+/// chosen. Any other reason this way cannot be used ([`cannot_use`]) moves
+/// to the next.
+pub fn next_way(
+    to_try: &[Provider],
+    index: usize,
+    error: &str,
+    chosen: &Provider,
+) -> Option<usize> {
+    let old_and_chosen = codex_too_old(error) && matches!(chosen, Provider::CodexCli { .. });
+    if hit_limit(error) || out_of_credit(error) || old_and_chosen {
         return (index + 1..to_try.len()).find(|&next| to_try[next].is_local());
     }
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
+}
+
+/// The first of `to_try` that would write minutes, going past the ways that
+/// `known` says would only fail (the error each would give), as writing them
+/// goes on after that error ([`next_way`]). `None` when none would.
+pub fn first_to_write<'a>(
+    to_try: &'a [Provider],
+    chosen: &Provider,
+    known: impl Fn(&Provider) -> Option<&'static str>,
+) -> Option<&'a Provider> {
+    let mut index = 0;
+    loop {
+        let way = to_try.get(index)?;
+        let Some(error) = known(way) else {
+            return Some(way);
+        };
+        index = next_way(to_try, index, error, chosen)?;
+    }
 }
 
 /// The furthest ahead a plan's reset is taken to be: a weekly limit's,
@@ -945,6 +980,8 @@ pub fn trouble_code(error: &str) -> &'static str {
     if error.contains(CUT_OFF) {
         // The model was reached; its answer was longer than it may be.
         "summary_cut_off"
+    } else if codex_too_old(error) {
+        "summary_codex_old"
     } else if signed_out(error) {
         "summary_login"
     } else if wrong_key(error) {
@@ -1379,7 +1416,7 @@ fn text_models(names: Vec<String>) -> Vec<String> {
 /// Runs a command-line tool with `input` on its stdin and returns its
 /// stdout. The tool is killed if it runs past the request timeout, or the
 /// limits [`within`] set.
-fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
+pub(super) fn run_tool(command: Command, input: &str, name: &str) -> Result<String> {
     run_tool_watched(command, input, name, None).map(|(stdout, _)| stdout)
 }
 
@@ -1601,16 +1638,68 @@ fn image_type(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
-fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
-    let claude = find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
+/// How the files with Claude Code's rules are named: this, and the
+/// [`RULES_RANDOM`] letters and digits `tempfile` ends a name with.
+const RULES_PREFIX: &str = "seogi-claude-";
+const RULES_RANDOM: usize = 6;
+
+/// No request runs this long ([`REQUEST_TIMEOUT`]), of another Seogi either.
+const RULES_LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
+
+/// Removes the files [`claude_command`] left in `dir`, the temporary folder,
+/// when the app was stopped during a request.
+pub(super) fn remove_left_rules(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RULES_PREFIX))
+            .is_some_and(|end| {
+                end.len() == RULES_RANDOM && end.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
+        // Of the entry itself: a link is no file here.
+        let old = || {
+            entry.metadata().is_ok_and(|found| {
+                found.is_file()
+                    && found
+                        .modified()
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > RULES_LEFT_BEHIND))
+            })
+        };
+        if ours && old() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Claude Code asked a plain question: no tools, no project or user settings,
+/// nothing saved, and away from any project folder, so nothing of one is
+/// read. The rules (`system`) may name people, and a command line can be seen
+/// from outside the app: they go in a file only this user may read, which is
+/// removed when the path given back is dropped.
+pub(super) fn claude_command(
+    claude: &std::path::Path,
+    model: &str,
+    system: &str,
+) -> Result<(Command, tempfile::TempPath)> {
+    let mut rules = tempfile::Builder::new()
+        .prefix(RULES_PREFIX)
+        .rand_bytes(RULES_RANDOM)
+        .tempfile()
+        .context("could not make a file for Claude Code")?;
+    rules
+        .write_all(system.as_bytes())
+        .context("could not write the file for Claude Code")?;
+    let rules = rules.into_temp_path();
     let mut command = Command::new(claude);
     command.arg("-p");
     if !model.is_empty() {
         command.args(["--model", model]);
     }
     command
-        // A plain question and answer: no tools, no project or user
-        // settings, nothing saved.
         .args([
             "--tools",
             "",
@@ -1618,10 +1707,17 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
             "--no-session-persistence",
         ])
         .args(["--disable-slash-commands", "--setting-sources", ""])
-        .args(["--system-prompt", request.system])
-        .args(["--json-schema", &request.schema.to_string()])
-        // Away from any project folder, so nothing of one is read.
+        .arg("--system-prompt-file")
+        .arg(&rules)
         .current_dir(std::env::temp_dir());
+    Ok((command, rules))
+}
+
+fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let claude = find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
+    // The file is there until this returns.
+    let (mut command, _rules) = claude_command(&claude, model, request.system)?;
+    command.args(["--json-schema", &request.schema.to_string()]);
     let envelope: Value = if images.is_empty() {
         // Streamed, token by token: a request that stalls goes quiet, and
         // is stopped then (#227). The last record is the result.
@@ -1721,43 +1817,6 @@ fn claude_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<
         .ok_or_else(|| anyhow!("Claude Code's answer has no text"))
 }
 
-/// Set once Codex said it does not know the options that keep its
-/// requests light (an old Codex): it is asked the plain way from then on.
-static PLAIN_CODEX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The options that keep a request of the minutes light (#227): the
-/// user's own Codex settings (the tools and servers they connected for
-/// their own work, which every request would start) are not read, the
-/// session is not saved, and the events are printed as they come, so a
-/// request that stalls is seen and the log tells where the time went.
-/// Codex still signs in from its own folder.
-const LIGHT_CODEX: [&str; 5] = [
-    "--ignore-user-config",
-    "--ephemeral",
-    "--json",
-    "-c",
-    "model_reasoning_summary=\"auto\"",
-];
-
-fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
-    let plain = PLAIN_CODEX.load(std::sync::atomic::Ordering::Acquire);
-    match codex_cli_as(model, request, images, !plain) {
-        Err(e) if !plain && is_unknown_option(&format!("{e:#}")) => {
-            warn!(
-                "Codex does not know the options of a light request ({e:#}); asking the plain way"
-            );
-            PLAIN_CODEX.store(true, std::sync::atomic::Ordering::Release);
-            codex_cli_as(model, request, images, false)
-        }
-        other => other,
-    }
-}
-
-/// Whether a tool's error says it was given an option it does not know.
-fn is_unknown_option(error: &str) -> bool {
-    error.contains("unexpected argument") || error.contains("unrecognized")
-}
-
 /// Whether a line of `codex exec --json` shows Codex at work: any event
 /// but one that says it lost the connection and is trying again.
 fn codex_works(line: &str) -> bool {
@@ -1826,13 +1885,11 @@ fn codex_story(timeline: &Timeline) -> (String, u64, u64) {
     (story, read, written)
 }
 
-fn codex_cli_as(
-    model: &str,
-    request: &Request<'_>,
-    images: &[PathBuf],
-    light: bool,
-) -> Result<String> {
-    let codex = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
+/// Asks Codex, with its tools off ([`codex::ask`]). Its events are printed
+/// as they come, so a request that stalls is seen and the log tells where
+/// the time went (#227). Codex signs in from its own folder.
+fn codex_cli(model: &str, request: &Request<'_>, images: &[PathBuf]) -> Result<String> {
+    let path = find_codex_cli().ok_or_else(|| anyhow!("Codex is not installed"))?;
     // Requests may run side by side: each needs a folder of its own.
     static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let scratch = std::env::temp_dir().join(format!(
@@ -1846,38 +1903,34 @@ fn codex_cli_as(
     std::fs::create_dir_all(&scratch).context("could not create a scratch folder")?;
     let schema_path = scratch.join("schema.json");
     let answer_path = scratch.join("answer.txt");
+    let prompt = format!("{}\n\n{}", request.system, request.user);
     let result = (|| {
         std::fs::write(&schema_path, request.schema.to_string())?;
-        let mut command = Command::new(codex);
-        command.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"]);
-        if light {
-            command.args(LIGHT_CODEX);
-        }
-        command
-            .arg("--output-schema")
-            .arg(&schema_path)
-            .arg("--output-last-message")
-            .arg(&answer_path)
-            .current_dir(&scratch);
-        if !model.is_empty() {
-            command.args(["--model", model]);
-        }
-        for image in images {
-            command.arg("--image").arg(image);
-        }
-        command.arg("-");
-        let prompt = format!("{}\n\n{}", request.system, request.user);
-        // Watched for quiet only when its events are printed.
-        let work: Option<fn(&str) -> bool> = if light { Some(codex_works) } else { None };
-        let (stdout, timeline) = run_tool_watched(command, &prompt, "Codex", work)?;
-        if light {
-            let (story, read, written) = codex_story(&timeline);
-            count(|tally| {
-                tally.tokens_in += read;
-                tally.tokens_out += written;
-            });
-            info!("Codex: {story}");
-        }
+        let (stdout, timeline) = codex::ask(&path, |mut command| {
+            command.args(["--json", "-c", "model_reasoning_summary=\"auto\""]);
+            // Before another option: `--image` takes every word up to the
+            // next one, the `-` at the end too.
+            for image in images {
+                command.arg("--image").arg(image);
+            }
+            command
+                .arg("--output-schema")
+                .arg(&schema_path)
+                .arg("--output-last-message")
+                .arg(&answer_path)
+                .current_dir(&scratch);
+            if !model.is_empty() {
+                command.args(["--model", model]);
+            }
+            command.arg("-");
+            run_tool_watched(command, &prompt, "Codex", Some(codex_works))
+        })?;
+        let (story, read, written) = codex_story(&timeline);
+        count(|tally| {
+            tally.tokens_in += read;
+            tally.tokens_out += written;
+        });
+        info!("Codex: {story}");
         match std::fs::read_to_string(&answer_path) {
             Ok(answer) => Ok(answer),
             // What Codex said went wrong, so a plan run out or a refused
@@ -2230,6 +2283,70 @@ mod tests {
         assert!(story.contains("turn.completed"), "{story}");
     }
 
+    /// What others on the computer can see of a request, its command line,
+    /// says nothing of the meeting.
+    #[test]
+    fn claude_is_given_the_rules_in_a_file_only_the_user_can_read() {
+        let system = "이 이름은 적힌 그대로 둔다: 김서윤";
+        let (command, rules) =
+            claude_command(std::path::Path::new("claude"), "sonnet", system).unwrap();
+        let shown: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!shown.join(" ").contains("김서윤"), "{shown:?}");
+        let at = shown.iter().position(|arg| arg == "--system-prompt-file");
+        let file = PathBuf::from(&shown[at.unwrap() + 1]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), system);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        drop(rules);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn only_the_rules_an_old_request_left_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::now() - RULES_LEFT_BEHIND - Duration::from_secs(60);
+        let make = |name: &str, at: std::time::SystemTime| {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        make("seogi-claude-a1B2c3", old);
+        let kept = [
+            "a1B2c3",
+            "my-seogi-claude-a1B2c3",
+            "seogi-claude-a1B2c",
+            "seogi-claude-a1B2c3.txt",
+            "seogi-claude-notes1x",
+            "seogi-claude-한글",
+        ];
+        for name in kept {
+            make(name, old);
+        }
+        make("seogi-claude-Now123", std::time::SystemTime::now());
+        std::fs::create_dir(dir.path().join("seogi-claude-folder")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dir.path().join("a1B2c3"),
+            dir.path().join("seogi-claude-link12"),
+        )
+        .unwrap();
+        // What a request makes has that shape.
+        let (_, rules) = claude_command(std::path::Path::new("claude"), "", "").unwrap();
+        let name = rules.file_name().unwrap().to_str().unwrap().to_string();
+        make(&name, old);
+        let before = std::fs::read_dir(dir.path()).unwrap().count();
+        remove_left_rules(dir.path());
+        assert!(!dir.path().join("seogi-claude-a1B2c3").exists());
+        assert!(!dir.path().join(&name).exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), before - 2);
+    }
+
     /// #227: with its events on stdout, Codex's own words for what went
     /// wrong are what the error says, so a plan run out or a refused model
     /// is told as such.
@@ -2251,11 +2368,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_codex_is_told_by_its_unknown_option() {
-        assert!(is_unknown_option(
-            "Codex failed: error: unexpected argument '--ignore-user-config' found"
-        ));
-        assert!(!is_unknown_option("Codex failed: stream disconnected"));
+    fn only_real_work_counts_as_work() {
         assert!(!codex_works(
             "{\"type\":\"error\",\"message\":\"Reconnecting... 2/5\"}"
         ));
@@ -3147,11 +3260,11 @@ mod tests {
         let list = all.to_try(&claude);
         assert!(list.len() > 2, "{list:?}");
         let local = list.iter().position(Provider::is_local).unwrap();
-        assert_eq!(next_way(&list, 0, LIMIT), Some(local));
+        assert_eq!(next_way(&list, 0, LIMIT, &claude), Some(local));
 
         // Without a model here there is nothing to move to.
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&claude);
-        assert_eq!(next_way(&away, 0, LIMIT), None);
+        assert_eq!(next_way(&away, 0, LIMIT, &claude), None);
 
         // A key's limit or quota likewise stays with the company chosen.
         let key = anthropic_key();
@@ -3161,25 +3274,81 @@ mod tests {
             next_way(
                 &list,
                 0,
-                "Anthropic answered 429 Too Many Requests: rate limit"
+                "Anthropic answered 429 Too Many Requests: rate limit",
+                &key
             ),
             Some(local)
         );
 
+        // Nor does a Codex that wants updating, when it is the way chosen.
+        // When it only stands in for another way, the next one is asked.
+        let old = format!("{} (codex-cli 0.98.0)", codex::WRONG_VERSION);
+        let codex_chosen = Provider::CodexCli {
+            model: String::new(),
+        };
+        let from_codex = all.to_try(&codex_chosen);
+        let here = from_codex.iter().position(Provider::is_local).unwrap();
+        assert_eq!(next_way(&from_codex, 0, &old, &codex_chosen), Some(here));
+        let signed_out = ways(false, true, &["anthropic"], &[]).to_try(&claude);
+        assert!(matches!(signed_out[0], Provider::CodexCli { .. }));
+        assert_eq!(next_way(&signed_out, 0, &old, &claude), Some(1));
+        assert_eq!(next_way(&signed_out, 0, LIMIT, &claude), None);
+        assert!(cannot_use(&old));
+        assert_eq!(trouble_code(&old), "summary_codex_old");
+
         // Other reasons to move on are as they were: the next way.
         assert_eq!(
-            next_way(&list, 0, "Claude Code: Not logged in · Please run /login"),
+            next_way(
+                &list,
+                0,
+                "Claude Code: Not logged in · Please run /login",
+                &key
+            ),
             Some(1)
         );
-        assert_eq!(next_way(&list, 0, "connection refused"), None);
-        assert_eq!(next_way(&list, list.len() - 1, "Not logged in"), None);
+        assert_eq!(next_way(&list, 0, "connection refused", &key), None);
+        assert_eq!(next_way(&list, list.len() - 1, "Not logged in", &key), None);
 
         // A key out of credit is like a limit: never another company.
         let broke =
             "Anthropic answered 400: Your credit balance is too low to access the Anthropic API.";
-        assert_eq!(next_way(&list, 0, broke), Some(local));
+        assert_eq!(next_way(&list, 0, broke, &key), Some(local));
         let away = ways(true, true, &["anthropic", "openai"], &[]).to_try(&key);
-        assert_eq!(next_way(&away, 0, broke), None);
+        assert_eq!(next_way(&away, 0, broke, &key), None);
+    }
+
+    /// What is known to fail is gone past as writing the minutes would: a
+    /// chosen Codex too old, or a key with no balance, only to a model here.
+    #[test]
+    fn the_way_that_would_write_is_the_one_writing_ends_at() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let old = |way: &Provider| {
+            matches!(way, Provider::CodexCli { .. }).then_some(codex::WRONG_VERSION)
+        };
+        let writes = |ways: Ways, chosen: &Provider| {
+            first_to_write(&ways.to_try(chosen), chosen, old).map(Provider::label)
+        };
+        assert_eq!(writes(ways(true, true, &["openai"], &[]), &codex), None);
+        assert_eq!(
+            writes(ways(true, true, &[], &["gemma3:12b"]), &codex).as_deref(),
+            Some("ollama gemma3:12b")
+        );
+        // Signed out of Claude, an old Codex is gone past to whatever is next.
+        assert_eq!(writes(ways(false, true, &[], &[]), &claude), None);
+        let key = writes(ways(false, true, &["anthropic"], &[]), &claude);
+        assert_eq!(key, key_way("anthropic").map(|way| way.label()));
+
+        let empty = |way: &Provider| way.costs_per_call().then_some("credit balance");
+        let key = key_way("anthropic").unwrap();
+        let to_try = ways(true, true, &["anthropic"], &[]).to_try(&key);
+        assert_eq!(first_to_write(&to_try, &key, empty), None);
+        let to_try = ways(true, true, &["anthropic"], &["gemma3:12b"]).to_try(&key);
+        assert!(first_to_write(&to_try, &key, empty).is_some_and(Provider::is_local));
     }
 
     /// The model on this computer that takes over after a limit is one that
@@ -3200,7 +3369,7 @@ mod tests {
         here.ollama = listed_models(Some(tags.clone())).unwrap();
         here.ollama_remote = remote_models(&tags);
         let list = here.to_try(&claude);
-        let local = next_way(&list, 0, LIMIT).expect("a model here takes over");
+        let local = next_way(&list, 0, LIMIT, &claude).expect("a model here takes over");
         assert_eq!(
             list[local],
             Provider::Ollama {
@@ -3211,7 +3380,7 @@ mod tests {
         let only_cloud = serde_json::json!({ "models": [{ "name": "gpt-oss:120b-cloud" }] });
         let mut away = ways(true, false, &["anthropic"], &[]);
         away.ollama = listed_models(Some(only_cloud)).unwrap();
-        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT), None);
+        assert_eq!(next_way(&away.to_try(&claude), 0, LIMIT, &claude), None);
     }
 
     /// When a plan says when its limit resets, that is when the minutes

@@ -314,6 +314,18 @@
   .a-sec {
     margin-top: 30px;
   }
+  .a-sheet {
+    padding-top: 22px;
+  }
+  /* A short window: less air above the tasks, so that more of them show. */
+  @media (max-height: 700px) {
+    .a-sheet {
+      padding-top: 8px;
+    }
+    .a-sheet .a-sec {
+      margin-top: 20px;
+    }
+  }
   .a-sec > h2,
   .a-sec > h3,
   .a-h4 {
@@ -515,6 +527,11 @@
     background: var(--s1);
     filter: none;
   }
+  /* Inside its edge, and over the meeting's line that touches it. */
+  .a-hit:focus-visible {
+    position: relative;
+    outline-offset: -2px;
+  }
   .a-hit .at {
     color: var(--t3);
     font-variant-numeric: tabular-nums;
@@ -711,7 +728,8 @@
     font-size: 13px;
     line-height: 1.6;
   }
-  .tline .edit-was {
+  .tline .edit-was,
+  li .edit-was {
     margin: 4px 0 0;
   }
   .task-foot {
@@ -728,6 +746,42 @@
     justify-content: space-between;
     padding: 4px 0 4px 26px;
     font-size: 13.5px;
+  }
+  /* A line to check: its words over the whole width, and under them why it
+     is doubted and the keys to answer, on one line while there is room. */
+  .check {
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+  }
+  p + .check {
+    border-top: 0;
+  }
+  .check-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 2px;
+  }
+  .check-why {
+    max-width: 46ch;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .check-keys {
+    display: inline-flex;
+    gap: 14px;
+    align-items: center;
+    min-height: 22px;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .check-keys .lnk {
+    color: var(--t2);
+  }
+  .check-keys .lnk:hover {
+    color: var(--t1);
   }
   /* Fixing a misheard word: a fixed word is underlined with dots (the
      words heard are in "고침 · 「…」" after the paragraph); the words being
@@ -1312,6 +1366,36 @@
   }
   .chk::before {
     inset: -7px;
+  }
+  /* The same for the words and small crosses that are pressed: at least
+     28px each way, around the middle of what is drawn. */
+  .lnk,
+  .linkish,
+  .quiet,
+  .edit-mark,
+  .hit,
+  .tg,
+  button.chip,
+  .banner-x,
+  .a-marks .m .x {
+    position: relative;
+  }
+  .lnk::before,
+  .linkish::before,
+  .quiet::before,
+  .edit-mark::before,
+  .hit::before,
+  .tg::before,
+  button.chip::before,
+  .banner-x::before,
+  .a-marks .m .x::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 28px);
+    height: max(100%, 28px);
+    transform: translate(-50%, -50%);
   }
   .chk {
     width: 14px;

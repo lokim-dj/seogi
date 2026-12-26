@@ -4,6 +4,14 @@
 
 import { create } from "zustand";
 import { microphoneAllowed } from "./lib/microphone";
+import { inOrder } from "./lib/inOrder";
+import { oneAtATime } from "./lib/latest";
+import {
+  justDone,
+  nothingWrites,
+  SPEAKER_MODEL,
+  type Missing,
+} from "./lib/missing";
 import { downloadAsked, downloadEnded, noSpace } from "./lib/speech";
 import {
   commands,
@@ -70,6 +78,8 @@ interface Seogi {
   loaded: boolean;
   config: Config | null;
   readiness: Readiness | null;
+  /** When what is ready was last looked at. */
+  readinessAt: number;
   templates: Template[];
   meetings: MeetingSummary[];
   /** The meeting chosen in the list, shown beside it. */
@@ -93,9 +103,12 @@ interface Seogi {
   downloadFailed: string[];
   /** Bytes the disk is short of for a model's download. */
   downloadShort: Record<string, number>;
-  /** The home's band about the speech model was put off until the app is
-   *  started again. */
-  speechNoticeLater: boolean;
+  /** When each thing the home's line says is missing was put off; gone
+   *  when the app is started again (lib/missing.ts says for how long). */
+  noticePutOff: Partial<Record<Missing, number>>;
+  /** The model whose download was started from the home's line, which then
+   *  shows how far it is. */
+  downloadHere: string | null;
   /** Documents dropped on an open meeting, for its words. */
   droppedDocuments: { id: string; paths: string[] } | null;
   /** What the last bringing in did, by the picker or dropped on the window,
@@ -109,6 +122,9 @@ interface Seogi {
   init: () => Promise<void>;
   refreshMeetings: () => Promise<void>;
   refreshSetup: () => Promise<void>;
+  /** Only what is ready, not the settings. Not cheap (lib/latest.ts): for
+   *  when something changed, not for a timer. */
+  refreshReadiness: () => Promise<void>;
   refreshToday: () => Promise<void>;
   refreshRecording: () => Promise<void>;
   refreshDetail: () => Promise<void>;
@@ -130,17 +146,21 @@ interface Seogi {
   stopRecording: () => Promise<string | null>;
   importPaths: (paths: string[]) => Promise<ImportTally>;
   dropDocuments: (dropped: { id: string; paths: string[] } | null) => void;
-  /** Downloads a speech model for meetings, once, if the disk has room. */
-  downloadSpeechModel: (model: string) => Promise<void>;
-  putOffSpeechNotice: () => void;
+  /** Downloads a speech model for meetings, once, if the disk has room; or
+   *  the model that tells speakers apart (`SPEAKER_MODEL`). `here`: asked
+   *  for from the home's line. */
+  downloadModel: (model: string, here?: boolean) => Promise<void>;
+  putOffNotice: (missing: Missing) => void;
 }
 
 let started = false;
+const askToday = inOrder();
 
 export const useSeogi = create<Seogi>((set, get) => ({
   loaded: false,
   config: null,
   readiness: null,
+  readinessAt: 0,
   templates: [],
   meetings: [],
   selected: null,
@@ -160,7 +180,8 @@ export const useSeogi = create<Seogi>((set, get) => ({
   downloadMinutesLeft: {},
   downloadFailed: [],
   downloadShort: {},
-  speechNoticeLater: false,
+  noticePutOff: {},
+  downloadHere: null,
 
   init: async () => {
     if (started) return;
@@ -192,22 +213,35 @@ export const useSeogi = create<Seogi>((set, get) => ({
   },
 
   refreshMeetings: async () => {
-    set({ meetings: await commands.seogiMeetings() });
+    const now = await commands.seogiMeetings();
+    const { meetings: before, readiness, refreshReadiness } = get();
+    set({ meetings: now });
+    // Said that nothing can write minutes, and here are some: a key topped
+    // up, or a sign-in made elsewhere. Looked at now, or the home would say
+    // so above them for as long as the window stays in front.
+    if (readiness && nothingWrites(readiness) && justDone(before, now)) {
+      void refreshReadiness();
+    }
   },
 
   refreshSetup: async () => {
-    const [config, readiness] = await Promise.all([
-      commands.seogiConfig(),
-      commands.seogiReadiness(),
-    ]);
-    set({
-      config,
-      readiness: readiness.status === "ok" ? readiness.data : get().readiness,
-    });
+    // Put in place at once: held back until what is ready is read too, it
+    // could undo a setting saved meanwhile.
+    const config = async () => set({ config: await commands.seogiConfig() });
+    await Promise.all([config(), get().refreshReadiness()]);
   },
 
+  refreshReadiness: oneAtATime(async () => {
+    set({ readinessAt: Date.now() });
+    const readiness = await commands.seogiReadiness();
+    if (readiness.status === "ok") set({ readiness: readiness.data });
+  }),
+
   refreshToday: async () => {
-    set({ today: await commands.seogiToday() });
+    // An answer from before an event was muted must not bring it back.
+    const isNewest = askToday();
+    const result = await commands.seogiToday();
+    if (result.status === "ok" && isNewest()) set({ today: result.data });
   },
 
   refreshRecording: async () => {
@@ -298,17 +332,35 @@ export const useSeogi = create<Seogi>((set, get) => ({
     arrived(step.to);
   },
 
-  downloadSpeechModel: async (model) => {
+  downloadModel: async (model, here = false) => {
     if (get().downloads[model] !== undefined) return;
-    set((state) => downloadAsked(state, model));
-    const result = await commands.seogiDownloadSpeechModel(model);
+    set((state) => ({
+      ...downloadAsked(state, model),
+      downloadHere: here
+        ? model
+        : state.downloadHere === model
+          ? null
+          : state.downloadHere,
+    }));
+    const speakers = model === SPEAKER_MODEL;
+    const result = speakers
+      ? await commands.seogiDownloadDiarizer()
+      : await commands.seogiDownloadSpeechModel(model);
     if (result.status === "error") {
       set((state) => downloadEnded(state, model, true, noSpace(result.error)));
     }
-    void get().refreshSetup();
+    await get().refreshSetup();
+    // This command answers when the download is over, and says nothing else
+    // of one that was stopped.
+    if (speakers && result.status === "ok") {
+      set((state) => downloadEnded(state, model, false));
+    }
   },
 
-  putOffSpeechNotice: () => set({ speechNoticeLater: true }),
+  putOffNotice: (missing) =>
+    set((state) => ({
+      noticePutOff: { ...state.noticePutOff, [missing]: Date.now() },
+    })),
 
   saveConfig: async (base, config) => {
     // The copy the screen changed goes with it: only what differs is saved,

@@ -348,7 +348,7 @@ export function Transcript({
                 onClick={() =>
                   setNaming(naming === line.startMs ? null : line.startMs)
                 }
-                className={`p-0 border-0 bg-transparent text-[13.5px] font-normal underline decoration-dotted decoration-[var(--t3)] underline-offset-4 cursor-pointer ${
+                className={`hit p-0 border-0 bg-transparent text-[13.5px] font-normal underline decoration-dotted decoration-[var(--t3)] underline-offset-4 cursor-pointer ${
                   goingOn ? "t3" : ""
                 }`}
               >

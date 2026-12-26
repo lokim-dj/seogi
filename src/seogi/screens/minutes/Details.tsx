@@ -6,7 +6,9 @@ import { useTranslation } from "react-i18next";
 import { commands, type Answer, type Entry } from "@/bindings";
 import { TimeKey } from "../../components/common";
 import { Marked } from "../../components/Found";
+import { EditedMark, WasWords } from "../../components/Edit";
 import { NS } from "../../i18n";
+import { doubted, faintly } from "../../lib/doubts";
 import { answer } from "../../lib/naming";
 import { bare } from "./Parts";
 
@@ -29,6 +31,8 @@ export function RuledList({
   onListen: (ms: number) => void;
 }) {
   const { t } = useTranslation(NS);
+  // The changed line whose words as written are shown.
+  const [seeing, setSeeing] = useState<number | null>(null);
   return (
     <ul className="m-0 p-0 list-none">
       {entries.map((entry, index) => {
@@ -40,24 +44,33 @@ export function RuledList({
             key={index}
             data-found={here ? "" : undefined}
             className={`grid grid-cols-[minmax(0,1fr)_auto] gap-3 py-2 border-t border-line first:border-t-0 ${
-              entry.faint ? "opacity-70" : ""
+              faintly(entry) ? "opacity-70" : ""
             }`}
           >
-            <span>
+            <div>
               {here ? (
                 <Marked text={entry.text} words={words} wholeIfAbsent />
               ) : (
                 entry.text
               )}
-              {(entry.reasons ?? []).length > 0 ? (
+              {doubted(entry) ? (
                 <em className="not-italic rt text-[13px] ml-2">
                   {t("minutes.checkMark")}
                 </em>
               ) : null}
+              {entry.original ? (
+                <EditedMark
+                  open={seeing === index}
+                  onToggle={() => setSeeing(seeing === index ? null : index)}
+                />
+              ) : null}
+              {seeing === index && entry.original ? (
+                <WasWords text={entry.original} />
+              ) : null}
               {quote ? (
                 <span className="block text-[13px] t3">{`「${quote}」`}</span>
               ) : null}
-            </span>
+            </div>
             {source ? (
               <TimeKey
                 ms={source.ms}

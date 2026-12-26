@@ -10,6 +10,7 @@
 import type { Entry, Meeting, MinutesSection, Segment } from "@/bindings";
 import { isDecisions, shorten } from "./card";
 import { choiceOf, isChoices } from "./choices";
+import { doubted, faintly, settled } from "./doubts";
 import { sideOf, taskLine, titleNeeded } from "./tasks";
 import { pieces } from "./wordfix";
 
@@ -351,6 +352,13 @@ function tasksOf(meeting: Meeting, words: ReportWords): Report["tasks"] {
   return { groups: out, more };
 }
 
+/** The checks doubt it, or no moment backs it, and the user has not said it
+ *  is right. */
+const isFlagged = (entry: Entry) =>
+  doubted(entry) ||
+  faintly(entry) ||
+  (firstMs(entry) === null && !settled(entry));
+
 function taskOf(
   section: MinutesSection,
   entry: Entry,
@@ -363,10 +371,7 @@ function taskOf(
     who: who ? shorten(words.speaker(who), TASK_NOTE_MAX) : "",
     due: shorten(flat(entry.due), TASK_NOTE_MAX),
     ms: firstMs(entry),
-    flagged:
-      (entry.reasons ?? []).length > 0 ||
-      Boolean(entry.faint) ||
-      firstMs(entry) === null,
+    flagged: isFlagged(entry),
     done: Boolean(entry.done),
   };
 }
@@ -384,10 +389,7 @@ function choicesOf(meeting: Meeting): Report["choices"] {
       decided: choice.decided,
       quote: shorten(flat(entry.sources[0]?.quote ?? ""), KEY_LINE_MAX),
       ms: firstMs(entry),
-      flagged:
-        (entry.reasons ?? []).length > 0 ||
-        Boolean(entry.faint) ||
-        firstMs(entry) === null,
+      flagged: isFlagged(entry),
     };
   });
   return { rows, more: entries.length - rows.length };

@@ -25,6 +25,7 @@ pub(super) fn task(
         original: None,
         added: false,
         id: String::new(),
+        settled: None,
     }
 }
 
@@ -117,6 +118,7 @@ pub(super) fn item(section: &str, text: &str, line: usize, ms: u64) -> Item {
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         },
         lines: line..=line,
     }

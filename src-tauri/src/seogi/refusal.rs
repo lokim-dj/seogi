@@ -20,6 +20,9 @@ pub enum Refusal {
     /// The chosen way cannot be used now, and the model on this computer
     /// that was asked instead did not answer.
     HereNoAnswer,
+    /// The chosen way is Codex, and the one here is of a version that cannot
+    /// be asked safely, nearly always one too old (`codex::ask`).
+    CodexOld,
     /// The meeting is being transcribed or written right now.
     Busy,
     /// The meeting changed in the meantime, so the change was not made.
@@ -36,6 +39,13 @@ pub enum Refusal {
     /// The meeting came from another app's text: it has no recording to
     /// play or to transcribe again.
     NoRecording,
+    /// Transcribing again would take away the transcript and minutes there
+    /// are, and nothing on this computer could make them again now: no
+    /// speech model, or no way to write minutes.
+    CannotRedo,
+    /// Transcribing again would take them away too, and the recording cannot
+    /// be read now: not downloaded, locked, or its disk gone.
+    RecordingUnreadable,
 }
 
 impl Refusal {
@@ -45,6 +55,7 @@ impl Refusal {
             Refusal::NoWay => "no_way",
             Refusal::NoAnswer => "no_answer",
             Refusal::HereNoAnswer => "here_no_answer",
+            Refusal::CodexOld => "codex_old",
             Refusal::Busy => "busy",
             Refusal::Changed => "changed",
             Refusal::NotTranscribed => "not_transcribed",
@@ -52,6 +63,8 @@ impl Refusal {
             Refusal::TextUnreadable => "text_unreadable",
             Refusal::TextEmpty => "text_empty",
             Refusal::NoRecording => "no_recording",
+            Refusal::CannotRedo => "cannot_redo",
+            Refusal::RecordingUnreadable => "recording_unreadable",
         }
     }
 
@@ -62,6 +75,7 @@ impl Refusal {
             Refusal::HereNoAnswer => {
                 "the chosen way cannot be used and the model here did not answer"
             }
+            Refusal::CodexOld => "the Codex here cannot be asked safely",
             Refusal::Busy => "it is being worked on right now",
             Refusal::Changed => "it has changed since",
             Refusal::NotTranscribed => "it has not been transcribed yet",
@@ -69,6 +83,8 @@ impl Refusal {
             Refusal::TextUnreadable => "the file is not text in UTF-8 or CP949",
             Refusal::TextEmpty => "the file has no words in it",
             Refusal::NoRecording => "the meeting came from text and has no recording",
+            Refusal::CannotRedo => "nothing here could make it again now, so it was kept",
+            Refusal::RecordingUnreadable => "its recording cannot be read now, so it was kept",
         }
     }
 }

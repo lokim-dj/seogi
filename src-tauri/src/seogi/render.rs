@@ -50,6 +50,28 @@ pub fn minutes_markdown(
     header: &Header,
     marks_ms: &[u64],
 ) -> String {
+    document(minutes, transcript, header, marks_ms, only_text)
+}
+
+/// The same document for a plain text file, its words just as they are:
+/// what [`only_text`] writes for a viewer would be read as it stands.
+pub fn minutes_text(
+    minutes: &Minutes,
+    transcript: &Transcript,
+    header: &Header,
+    marks_ms: &[u64],
+) -> String {
+    document(minutes, transcript, header, marks_ms, str::to_string)
+}
+
+/// The document, its words put in it as `written` has them.
+fn document(
+    minutes: &Minutes,
+    transcript: &Transcript,
+    header: &Header,
+    marks_ms: &[u64],
+    written: fn(&str) -> String,
+) -> String {
     let mut out = String::new();
     let title = if header.title.is_empty() {
         &minutes.title
@@ -240,8 +262,12 @@ pub fn minutes_markdown(
         )
         .collect();
     let folded = !rest.is_empty() || !marks_ms.is_empty();
+    // Its own tags stay outside what is made text; a tag in the words is not
+    // told from them once they are in one string.
+    let mut done = String::new();
     if folded {
-        out.push_str("<details>\n<summary>자세히</summary>\n\n");
+        done = written(&out) + "<details>\n<summary>자세히</summary>\n\n";
+        out.clear();
     }
     for section in &rest {
         out.push_str(&section_markdown(section));
@@ -281,7 +307,9 @@ pub fn minutes_markdown(
     }
 
     if folded {
-        out.push_str("</details>\n\n");
+        done.push_str(&written(&out));
+        done.push_str("</details>\n\n");
+        out.clear();
     }
 
     out.push_str("---\n\n");
@@ -353,11 +381,26 @@ pub fn minutes_markdown(
     }
     out.push_str(&made.join(" · "));
     out.push('\n');
+    let out = done + &written(&out);
     if transcript.timed() {
         out
     } else {
         without_times(&out)
     }
+}
+
+/// `markdown` with nothing in it that a viewer would get from elsewhere: a
+/// picture ("![…](…)") or an HTML tag in the words is written so that it
+/// reads as the text it is. The document itself uses no picture, and adds the
+/// tags it folds with after this. The transcript is not touched.
+fn only_text(markdown: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<([/!?A-Za-z])").expect("a valid pattern"));
+    // Not "\<": a backslash in the words before it would undo that.
+    TAG.replace_all(&markdown.replace("![", "!\\["), "&lt;$1")
+        .into_owned()
 }
 
 /// `markdown` without the times it gives (`` `00:12:34` ``): those of words
@@ -851,6 +894,7 @@ mod tests {
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         }
     }
 
@@ -1137,6 +1181,49 @@ mod tests {
             "- `00:01:10`\n  - 김서윤 실장: 중문은 도면을 다시 그려서 보내드리겠습니다."
         ));
         assert!(markdown.contains("- `00:15:00` (이 무렵에는 받아쓴 말이 없습니다)"));
+    }
+
+    /// Text brought in may hold the address of a picture: a Markdown viewer
+    /// would get it from there as soon as the minutes are opened.
+    #[test]
+    fn a_picture_in_the_words_is_only_text() {
+        let (mut minutes, mut transcript) = sample();
+        let said = "![도면](https://example.com/a.png) <img src=\"https://example.com/b.png\"> \
+                    \\<img src=https://example.com/c.png> 3 < 5 &lt;b> !\\[그대로]";
+        minutes.sections[0].entries[0].text = said.into();
+        // A line that starts with a tag of the document's own.
+        let folded =
+            "<details>\n<summary><img src=https://example.com/d.png></summary>\n</details>";
+        minutes.summary = format!("![[https://example.com/e.png]]\n\n{folded}");
+        for section in &mut minutes.sections {
+            for entry in &mut section.entries {
+                for quote in &mut entry.sources {
+                    quote.quote = said.into();
+                }
+            }
+        }
+        transcript.segments[0].text = said.into();
+        let markdown = minutes_markdown(&minutes, &transcript, &Header::default(), &[70_000]);
+        assert!(!markdown.contains("!["), "{markdown}");
+        // The only tags are the ones the document folds with.
+        let tags: Vec<&str> = markdown
+            .match_indices('<')
+            .map(|(at, _)| markdown[at..].split_inclusive('>').next().unwrap())
+            .filter(|tag| !tag.starts_with("< "))
+            .collect();
+        assert_eq!(
+            tags,
+            ["<details>", "<summary>", "</summary>", "</details>"],
+            "{markdown}"
+        );
+        assert!(markdown.contains("<details>\n<summary>자세히</summary>\n\n"));
+        // Still there to read, as it was said.
+        assert!(markdown.contains("!\\[도면](https://example.com/a.png) &lt;img src="));
+        // Plain text has the words as they are, those too that a viewer's
+        // copy would have written itself.
+        let plain = minutes_text(&minutes, &transcript, &Header::default(), &[70_000]);
+        assert!(plain.contains(said), "{plain}");
+        assert!(plain.contains(folded), "{plain}");
     }
 
     #[test]

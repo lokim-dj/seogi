@@ -247,6 +247,16 @@ const PARTICLES: &[&str] = &[
     "에요",
 ];
 
+/// Whether `rest` is a particle a unit may take.
+pub(super) fn is_particle(rest: &str) -> bool {
+    PARTICLES.contains(&rest)
+}
+
+/// Every unit a number is written before.
+pub(super) fn unit_words() -> impl Iterator<Item = &'static str> {
+    UNITS.iter().map(|unit| unit.word)
+}
+
 /// Endings particular units take before a particle ("90년대에", "3주차").
 const UNIT_ENDINGS: &[(&str, &[&str])] = &[
     ("년", &["대", "생", "차", "말", "초", "반", "도"]),
@@ -468,7 +478,7 @@ fn sino_big(c: char) -> Option<u64> {
     })
 }
 
-fn is_sino(c: char) -> bool {
+pub(super) fn is_sino(c: char) -> bool {
     sino_digit(c).is_some() || sino_place(c).is_some() || sino_big(c).is_some()
 }
 
@@ -479,7 +489,7 @@ fn is_place_or_big(c: char) -> bool {
 /// The value of Sino number syllables, if they make one number ("삼천오백",
 /// "이억삼천만"). Not "이삼" (a range), not "만일" or "조사" (a 만 or 조 with
 /// nothing to count).
-fn sino_value(words: &[char]) -> Option<u64> {
+pub(super) fn sino_value(words: &[char]) -> Option<u64> {
     if words.is_empty() {
         return None;
     }
@@ -524,7 +534,7 @@ fn sino_value(words: &[char]) -> Option<u64> {
 
 /// A native number at the start of `s`: its value, how many letters it
 /// takes and how many syllables. "스물다섯", "열두", "세".
-fn native_prefix(s: &[char]) -> Option<(u64, usize)> {
+pub(super) fn native_prefix(s: &[char]) -> Option<(u64, usize)> {
     let starts = |at: usize, w: &str| {
         let w: Vec<char> = w.chars().collect();
         s.len() >= at + w.len() && s[at..at + w.len()] == w[..]
@@ -620,25 +630,27 @@ fn unit_then_end(s: &[char]) -> Option<(&'static Unit, usize)> {
     }
     let (unit, n) = best?;
     let rest: String = s[n..].iter().collect();
-    let whole: String = s.iter().collect();
-    if UNIT_WORDS.contains(&whole.as_str()) {
-        return None;
+    ends_a_unit(unit.word, &rest).then_some((unit, n))
+}
+
+/// Whether a word made of `unit` and `rest` is the unit still, `rest` being
+/// its end or a particle, and not a longer word that begins like it.
+pub(super) fn ends_a_unit(unit: &str, rest: &str) -> bool {
+    if UNIT_WORDS.contains(&format!("{unit}{rest}").as_str()) {
+        return false;
     }
-    if rest.is_empty() || PARTICLES.contains(&rest.as_str()) {
-        return Some((unit, n));
+    if rest.is_empty() || PARTICLES.contains(&rest) {
+        return true;
     }
-    let endings = UNIT_ENDINGS
+    UNIT_ENDINGS
         .iter()
-        .find(|(u, _)| *u == unit.word)
-        .map_or(&[][..], |(_, e)| *e);
-    for ending in endings {
-        if let Some(after) = rest.strip_prefix(ending) {
-            if after.is_empty() || PARTICLES.contains(&after) {
-                return Some((unit, n));
-            }
-        }
-    }
-    None
+        .find(|(u, _)| *u == unit)
+        .is_some_and(|(_, endings)| {
+            endings.iter().any(|ending| {
+                rest.strip_prefix(ending)
+                    .is_some_and(|after| after.is_empty() || PARTICLES.contains(&after))
+            })
+        })
 }
 
 /// The text with spoken numbers that come before a unit written as digits.

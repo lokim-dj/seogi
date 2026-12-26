@@ -8,6 +8,7 @@ import { Marked } from "../../components/Found";
 import { has } from "../../lib/found";
 import { EditedMark, TextEdit, WasWords } from "../../components/Edit";
 import { NS } from "../../i18n";
+import { doubted, faintly } from "../../lib/doubts";
 import { taskLine } from "../../lib/tasks";
 import { quoteOf } from "./Details";
 
@@ -79,7 +80,7 @@ export function TaskGroup({
         return (
           <Fragment key={`${section.key}-${index}`}>
             <div
-              className={`task ${entry.faint ? "opacity-70" : ""}`}
+              className={`task ${faintly(entry) ? "opacity-70" : ""}`}
               data-found={here ? "" : undefined}
               data-task={index}
             >
@@ -134,9 +135,7 @@ export function TaskGroup({
                   {unowned ? (
                     <span className="unowned">{t("ownerUnknown")}</span>
                   ) : null}
-                  {(entry.reasons ?? []).length > 0 ? (
-                    <em>{t("minutes.checkMark")}</em>
-                  ) : null}
+                  {doubted(entry) ? <em>{t("minutes.checkMark")}</em> : null}
                   {original ? (
                     <EditedMark
                       open={seeing === index}

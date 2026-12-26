@@ -211,6 +211,21 @@ pub fn folder_title(folder: &Path) -> Option<String> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// A line for the log without the names of meetings: a meeting's folder is
+/// written by its time alone, and what is in it by its kind ("2026-11-24 1400
+/// ….json"), whatever error the path came with. The log is what a user sends
+/// when something is wrong, and a meeting is found by its time or id.
+pub fn without_titles(line: &str) -> String {
+    use std::sync::LazyLock;
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(\d{4}-\d{2}-\d{2} \d{4}) [^:\r\n]*?(\.(?:json|md|txt|pdf|png|wav|m4a|mp3|mp4|aac|flac|ogg|opus|webm|3gp|amr|wma|aiff?)\b|[:\r\n]|$)",
+        )
+        .expect("a valid pattern")
+    });
+    NAMED.replace_all(line, "$1 …$2").into_owned()
+}
+
 /// A file's name as a Mac or Windows disk compares it: letter case and the
 /// way Korean letters are put together aside.
 fn name_key(name: &str) -> String {
@@ -362,7 +377,7 @@ pub struct Meeting {
     /// `summary_model`, `summary_model_refused`, `summary_limit`,
     /// `summary_cut_off`, `summary_login`, `summary_key`, `summary_credit`,
     /// `summary_rate_limit`, `summary_offline`, `summary_unavailable`,
-    /// `no_speech`, `too_short`.
+    /// `summary_codex_old`, `no_speech`, `too_short`.
     /// Minutes that failed keep theirs; with `retry_at_ms` 0 nothing
     /// tries them again.
     #[serde(default)]
@@ -524,7 +539,8 @@ pub struct MeetingSummary {
     pub summary: String,
     /// Tasks in the minutes.
     pub actions: u32,
-    /// Entries the checks found nothing to doubt in.
+    /// Entries the checks found nothing to doubt in, or whose doubt the user
+    /// settled.
     pub verified: u32,
     /// Entries marked for a look, and things the meeting left unsettled.
     pub to_check: u32,
@@ -668,12 +684,16 @@ impl Meeting {
 
     /// Puts newly written minutes in place of the old ones, if any. A task
     /// the user ticked off stays ticked when the new minutes have the same
-    /// task ([`Minutes::carry_done`]); what the user did to a draft is kept
+    /// task ([`Minutes::carry_done`]), and a doubt they settled stays settled
+    /// the same way ([`Minutes::carry_settled`]); what the user did to a draft is kept
     /// as a whole ([`Minutes::carry_from_draft`]).
     pub fn take_minutes(&mut self, mut minutes: Minutes) {
         match self.minutes.first() {
             Some(old) if old.draft => minutes.carry_from_draft(old),
-            Some(old) => minutes.carry_done(old),
+            Some(old) => {
+                minutes.carry_done(old);
+                minutes.carry_settled(old);
+            }
             None => {}
         }
         self.minutes = vec![minutes];
@@ -1159,7 +1179,7 @@ impl Library {
                 wanted
             }
             Err(e) => {
-                warn!("Could not rename {} ({e})", folder.display());
+                warn!("Could not rename {}: {e}", folder.display());
                 folder.to_path_buf()
             }
         }
@@ -1239,13 +1259,7 @@ impl Library {
                 &folder.join(TRANSCRIPT_NAME),
                 transcript.to_text_with_gaps(&meeting.gaps).as_bytes(),
             )?;
-            if let Some(minutes) = meeting.minutes.first() {
-                let markdown = render::minutes_markdown(
-                    minutes,
-                    &transcript.as_read(),
-                    &meeting.header(),
-                    &meeting.marks_ms,
-                );
+            if let Some(markdown) = meeting.minutes_document(render::minutes_markdown) {
                 write_atomically(&folder.join(MINUTES_NAME), markdown.as_bytes())?;
             }
         }
@@ -1254,6 +1268,21 @@ impl Library {
 }
 
 impl Meeting {
+    /// The minutes as a document that `render` writes: Markdown, or plain
+    /// text. `None` when there are none.
+    pub fn minutes_document(
+        &self,
+        render: fn(&Minutes, &Transcript, &Header, &[u64]) -> String,
+    ) -> Option<String> {
+        let (minutes, transcript) = (self.minutes.first()?, self.transcript.as_ref()?);
+        Some(render(
+            minutes,
+            &transcript.as_read(),
+            &self.header(),
+            &self.marks_ms,
+        ))
+    }
+
     /// What the minutes document says about the recording itself.
     pub fn header(&self) -> Header {
         Header {
@@ -1335,6 +1364,30 @@ mod tests {
         meeting.title = "주간 회의".to_string();
         meeting.duration_ms = 60_000;
         meeting
+    }
+
+    #[test]
+    fn the_log_names_a_meeting_by_its_time() {
+        for (line, want) in [
+            (
+                "Could not recover /가/2026-11-24 1400 한빛 상담 (2): could not read /가/2026-11-24 1400 한빛 상담 (2)/meeting.json: denied",
+                "Could not recover /가/2026-11-24 1400 …: could not read /가/2026-11-24 1400 ….json: denied",
+            ),
+            (
+                r"Could not remove C:\서기\2026-11-24 1400 한빛 상담\회의록 한빛 상담.pdf (in use)",
+                r"Could not remove C:\서기\2026-11-24 1400 ….pdf (in use)",
+            ),
+            (
+                "Renamed the folder of m1 to /가/2026-11-24 1400 한빛 상담",
+                "Renamed the folder of m1 to /가/2026-11-24 1400 …",
+            ),
+            (
+                "[2026-12-27][09:00:00][seogi][INFO] Queued m1 at 2026-11-24 1400",
+                "[2026-12-27][09:00:00][seogi][INFO] Queued m1 at 2026-11-24 1400",
+            ),
+        ] {
+            assert_eq!(without_titles(line), want);
+        }
     }
 
     /// #227: a draft goes where the minutes go while they are written, and
@@ -2210,6 +2263,70 @@ mod tests {
         let read = meeting.transcript.as_ref().unwrap().as_read();
         assert_eq!(read.segments[0].text, "그 걸레받이는 회색으로");
         assert_eq!(read.segments[1].text, "우물천장을 내리면");
+    }
+
+    /// The doubts the user settled go down everywhere they are counted, stay
+    /// so when the app starts again and when the minutes are written again,
+    /// and the record keeps why they were doubted.
+    #[test]
+    fn a_settled_doubt_leaves_every_count_and_stays_settled() {
+        // A record saved before doubts could be settled reads, and is
+        // written back without anything of it.
+        let old = include_str!("../../../src/seogi/preview/fixtures/consult.json");
+        let mut meeting: Meeting = serde_json::from_str(old).expect("an older record reads");
+        assert!(!serde_json::to_string(&meeting).unwrap().contains("settled"));
+        let dir = tempfile::tempdir().unwrap();
+        let count = |meeting: &Meeting| {
+            Library::save(meeting, dir.path()).unwrap();
+            let back = Library::read(dir.path()).unwrap();
+            assert_eq!(&back, meeting);
+            let markdown = std::fs::read_to_string(dir.path().join(MINUTES_NAME)).unwrap();
+            let phone: serde_json::Value =
+                serde_json::from_slice(&crate::seogi::upload::meeting_json(&back, false, 0))
+                    .unwrap();
+            let on_phone = phone["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|s| s["entries"].as_array().unwrap())
+                .filter(|e| e["needs_check"] == true)
+                .count();
+            let heading = markdown.contains("## 확인 필요") || markdown.contains("_(확인 필요)_");
+            (back.summary(dir.path()).to_check, on_phone, heading)
+        };
+        assert_eq!(count(&meeting), (1, 1, true));
+
+        let (key, index) = meeting.minutes[0]
+            .sections
+            .iter()
+            .find_map(|s| {
+                let at = s.entries.iter().position(|e| e.needs_check())?;
+                Some((s.key.clone(), at))
+            })
+            .unwrap();
+        let shown = |meeting: &Meeting| {
+            let sections = &meeting.minutes[0].sections;
+            sections.iter().find(|s| s.key == key).unwrap().entries[index].clone()
+        };
+        let mut again = meeting.minutes[0].clone();
+        let entry = shown(&meeting);
+        meeting.minutes[0]
+            .settle_check(&key, index, &entry, None)
+            .unwrap();
+        assert_eq!(count(&meeting), (0, 0, false));
+        let saved = std::fs::read_to_string(dir.path().join(RECORD_NAME)).unwrap();
+        assert!(saved.contains("unsure_speech"));
+
+        // Written again with the same line: still settled.
+        again.summary = "다시 쓴 요약".into();
+        meeting.take_minutes(again);
+        assert_eq!(count(&meeting), (0, 0, false));
+
+        let entry = shown(&meeting);
+        meeting.minutes[0]
+            .reopen_check(&key, index, &entry)
+            .unwrap();
+        assert_eq!(count(&meeting), (1, 1, true));
     }
 
     /// Minutes with one list of tasks, `(text, owner, done)` each.

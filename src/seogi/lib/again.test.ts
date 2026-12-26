@@ -51,6 +51,13 @@ assert.deepEqual(
   whatAgain({ ...meeting("failed", null), error: "too_short" }),
   { speech: false, minutes: false },
 );
+// A file that could not be read may be read later (still being downloaded,
+// locked, a full disk, ffmpeg installed since), and nothing tries it again
+// by itself: the key is the only way on.
+assert.deepEqual(
+  whatAgain({ ...meeting("failed", null), error: "cannot_decode" }),
+  { speech: true, minutes: false },
+);
 // Under way: nothing to offer, it is coming.
 for (const status of ["recording", "queued", "working"] as const) {
   assert.deepEqual(whatAgain(meeting(status, null)), {

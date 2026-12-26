@@ -79,8 +79,7 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) =>
-          a.config.set_up === true && a.config.summary.kind === "claude_cli",
+        (a) => a.after.set_up === true && a.after.summary.kind === "claude_cli",
       ),
       "the settings were not saved as set up with the chosen summary model",
     );
@@ -176,7 +175,7 @@ await flow("record, mark, stop", "home", async (page, called) => {
     "the microphone was not asked for first",
   );
   expect(await called("seogi_start_recording"), "recording was not started");
-  await page.getByRole("button", { name: "중요 표시" }).click();
+  await page.getByRole("button", { name: /^중요 표시/ }).click();
   await page.waitForTimeout(300);
   expect(await called("seogi_mark"), "the mark was not sent");
   await page.getByRole("button", { name: "끝내기", exact: true }).click();
@@ -323,7 +322,7 @@ await flow(
     });
     await ask
       .getByText(
-        "고친 할 일 1개, 더한 할 일 1개, 지운 할 일 1개가 처음 모습으로 돌아가요.",
+        "고친 항목 1개, 더한 할 일 1개, 지운 할 일 1개가 처음 모습으로 돌아가요.",
       )
       .waitFor({ timeout: 2000 });
     await ask.getByText("고친 받아쓴 글은 그대로 두고").waitFor();
@@ -352,6 +351,239 @@ await flow(
       "it asked with nothing to lose",
     );
     expect(await called("seogi_retry"), "it did not write again");
+  },
+);
+
+await flow(
+  "settling lines to check: right, fixed, left alone, put back",
+  "minutes-checks",
+  async (page, called) => {
+    const fold = page.locator("#check-fold");
+    const left = async (n, when) => {
+      await page.waitForTimeout(300);
+      const top = page.getByRole("button", { name: `확인 필요 ${n}곳` });
+      expect((await top.count()) === (n > 0 ? 1 : 0), `not ${n} left ${when}`);
+      const shown = await fold.locator("summary").innerText();
+      expect(
+        shown.replace(/\D/g, "") === (n > 0 ? String(n) : ""),
+        `the list does not say ${n} ${when}`,
+      );
+    };
+    await unfold(page, "확인 필요");
+    await left(8, "at first");
+    await fold.getByRole("button", { name: /^붙박이장.*맞아요$/ }).click();
+    await left(7, "after one is right");
+    expect(
+      await called(
+        "seogi_settle_check",
+        (a) => a.section === "decisions" && a.index === 5 && a.text === null,
+      ),
+      "the line was not settled as it stands",
+    );
+    // Left alone: nothing is asked for.
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    const box = fold.getByRole("textbox");
+    await box.fill("계약금은 총액의 20%이다.");
+    await box.press("Escape");
+    await left(7, "after leaving a change");
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    await box.fill("계약금은 총액의 20%이다.");
+    await box.press("Enter");
+    await left(6, "after a fix");
+    // The line stays in its part, in the user's words.
+    await unfold(page, "예산");
+    await page
+      .locator("li", { hasText: "계약금은 총액의 20%이다." })
+      .getByRole("button", { name: "고침" })
+      .waitFor({ timeout: 2000 });
+    // The faint ones can be settled too, so the count can reach nothing.
+    await fold.getByRole("button", { name: "여기서 보기" }).click();
+    for (let n = 5; n >= 0; n -= 1) {
+      await fold
+        .getByRole("button", { name: /맞아요$/ })
+        .first()
+        .click();
+      await left(n, "on the way to none");
+    }
+    await page.getByText("모두 확인했습니다.").waitFor({ timeout: 2000 });
+    await fold.getByRole("button", { name: /^확인한 것 8/ }).click();
+    await fold.getByRole("button", { name: /^계약금.*되돌리기$/ }).click();
+    await left(1, "after putting one back");
+    await fold
+      .getByRole("button", { name: /^계약금은 총액의 10%이다. 맞아요$/ })
+      .waitFor({ timeout: 2000 });
+  },
+);
+
+await flow(
+  "a line to check: every reason said, one press one answer, typed words kept",
+  "minutes-checks",
+  async (page, called) => {
+    const fold = page.locator("#check-fold");
+    const answers = async () =>
+      (await page.evaluate(() => window.__seogiCalls)).filter(
+        (call) => call.command === "seogi_settle_check",
+      ).length;
+    // Changed in the list of tasks, where the reasons are not shown, the
+    // line stays to be checked.
+    const row = page.locator("[data-task='1']").first();
+    await row.hover();
+    await row.getByRole("button", { name: "고치기" }).click();
+    const task = page.getByRole("textbox", { name: "할 일 고치기" });
+    await task.fill("주방 가구 견적을 세 곳에 확인하기로 했다.");
+    await task.press("Enter");
+    await page.waitForTimeout(300);
+    expect(
+      await called("seogi_edit_task", (a) => a.index === 1),
+      "the task was not changed",
+    );
+    await page
+      .getByRole("button", { name: "확인 필요 8곳" })
+      .waitFor({ timeout: 2000 });
+    await unfold(page, "확인 필요");
+
+    // Every reason, the amounts and the conflict first.
+    const several = fold.locator(".check", { hasText: "아트월은" });
+    expect(
+      (await several.locator(".check-why .rt").allInnerTexts()).join("|") ===
+        "금액이나 숫자가 다르게 나왔어요|앞뒤에 다른 말이 있어요. 어느 쪽인지 들어 보세요|받아쓰기가 흐릿했던 대목입니다|근거가 약합니다",
+      "not every reason is shown, the weighty ones first",
+    );
+
+    // Held down, Enter answers the one line it was pressed on.
+    await several.getByRole("button", { name: /맞아요$/ }).focus();
+    for (let n = 0; n < 6; n += 1) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(120);
+    }
+    await page.keyboard.up("Enter");
+    expect((await answers()) === 1, "a held key answered more than one line");
+
+    // Words being typed stay while another line is answered and put back.
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    const box = fold.getByRole("textbox");
+    await box.fill("계약금은 총액의 1.5%이다.");
+    await fold.getByRole("button", { name: /^붙박이장.*맞아요$/ }).click();
+    await page.waitForTimeout(300);
+    await fold.getByRole("button", { name: /^확인한 것 2/ }).click();
+    await fold.getByRole("button", { name: /^붙박이장.*되돌리기$/ }).click();
+    await page.waitForTimeout(300);
+    expect(
+      (await box.inputValue()) === "계약금은 총액의 1.5%이다.",
+      "the words typed were lost",
+    );
+
+    // The line changed meanwhile: refused, shown as it reads now, and the
+    // words can be kept with the next press.
+    const budget = (change) =>
+      page.evaluate((text) => {
+        const { sections } = window.__meeting.minutes[0];
+        const { entries } = sections.find((s) => s.key === "budget");
+        if (text) entries[4].text = text;
+        else entries.splice(4, 1);
+      }, change);
+    await budget("계약금은 총액의 15%이다.");
+    await box.press("Enter");
+    await fold.getByText("계약금은 총액의 15%이다.").waitFor({ timeout: 2000 });
+    expect(
+      (await box.inputValue()) === "계약금은 총액의 1.5%이다.",
+      "the words typed were lost when refused",
+    );
+    await box.press("Enter");
+    await fold.getByText("확인한 것 2").waitFor({ timeout: 2000 });
+    expect((await box.count()) === 0, "the box stayed after it was kept");
+
+    // Gone altogether: the words are still there to copy.
+    await fold.getByRole("button", { name: /^계약금.*되돌리기$/ }).click();
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    await box.fill("계약금은 총액의 12%이다.");
+    await budget("");
+    await box.press("Enter");
+    await fold.getByText("계약금은 총액의 12%이다.").waitFor({ timeout: 2000 });
+    await fold.getByRole("button", { name: "복사" }).waitFor({ timeout: 500 });
+    await fold.getByRole("button", { name: "닫기" }).click();
+    await page.waitForTimeout(100);
+    expect(
+      (await fold.getByText("계약금은").count()) === 0,
+      "the words left behind did not go",
+    );
+
+    // Transcribing again starts from no minutes: the answers are named.
+    await unfold(page, "이번 회의 정보");
+    await page.getByRole("button", { name: "받아쓰기부터 다시" }).click();
+    await page
+      .getByText("고친 항목 1개, 확인한 것 1개가 처음 모습으로 돌아가요.")
+      .waitFor({ timeout: 2000 });
+  },
+);
+
+await flow(
+  "a line being fixed while the draft grows, and is replaced",
+  "minutes-checks",
+  async (page) => {
+    const fold = page.locator("#check-fold");
+    await unfold(page, "확인 필요");
+    // Another part of the draft came, or the minutes did: more lines, and a
+    // new id for each.
+    const grow = async (gone = "") => {
+      await page.evaluate(async (gone) => {
+        const { sections } = window.__meeting.minutes[0];
+        for (const section of sections) {
+          section.entries = section.entries.filter(
+            (entry) => !gone || !entry.text.startsWith(gone),
+          );
+          section.entries.unshift({
+            ...structuredClone(section.entries[0]),
+            text: `새로 읽은 줄 ${crypto.randomUUID()}`,
+            reasons: ["unsure_speech"],
+            faint: false,
+          });
+          for (const entry of section.entries) entry.id = crypto.randomUUID();
+        }
+        await window.__changed();
+      }, gone);
+      await page.waitForTimeout(300);
+    };
+    const fix = (words) =>
+      fold.getByRole("button", { name: new RegExp(`^${words}.*고치기$`) });
+    const box = (words) =>
+      fold.getByRole("textbox", { name: new RegExp(`^${words}`) });
+    const holds = async (words, text, when) =>
+      expect(
+        (await box(words).count()) === 1 &&
+          (await box(words).inputValue()) === text,
+        `the words typed were lost ${when}`,
+      );
+
+    await fix("계약금은").click();
+    await box("계약금은").fill("계약금은 총액의 1.5%이다.");
+    await grow();
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "as the draft grew");
+    expect(
+      await box("계약금은").evaluate((e) => e === document.activeElement),
+      "the box lost the keyboard as the draft grew",
+    );
+
+    // Another line is changed meanwhile: neither takes the other's words.
+    await fix("붙박이장은").click();
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "to another line");
+    await box("붙박이장은").fill("붙박이장은 미닫이로 하기로 했다.");
+    await grow();
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "with two open");
+    await holds("붙박이장은", "붙박이장은 미닫이로 하기로 했다.", "beside it");
+    await box("붙박이장은").press("Enter");
+    await fold.getByText("확인한 것 1").waitFor({ timeout: 2000 });
+    await holds("계약금은", "계약금은 총액의 1.5%이다.", "as another was kept");
+
+    // The line itself went: its words stay, whatever is opened next. A box
+    // nobody typed in makes room for the next.
+    await grow("계약금은");
+    const kept = fold.getByText("계약금은 총액의 1.5%이다.");
+    await kept.waitFor({ timeout: 2000 });
+    await fix("아트월은").click();
+    await fix("고객이").click();
+    expect((await fold.getByRole("textbox").count()) === 1, "two empty boxes");
+    expect((await kept.count()) === 1, "the words kept were dropped");
   },
 );
 
@@ -570,7 +802,7 @@ await flow(
       "names are still suggested from elsewhere",
     );
     await page
-      .getByText("이 컴퓨터에만 남고")
+      .getByText("밖으로 나가지 않아요")
       .first()
       .waitFor({ timeout: 2000 });
     const typed = page.getByRole("textbox", { name: "이름 입력" }).first();
@@ -592,8 +824,27 @@ await flow(
   "minutes",
   async (page, called) => {
     await page.getByText("회의록", { exact: true }).first().waitFor();
-    // Renaming opens the card that names one speaker at a time.
+    // Renaming lists the speakers, each named at once and put back; whose
+    // voice it is can still be found out by listening.
     await page.getByRole("button", { name: "말한 사람 이름 바꾸기" }).click();
+    const list = page.getByRole("region", { name: "말한 사람 이름 바꾸기" });
+    await list
+      .getByRole("group", { name: "말한 사람 3 이름 바꾸기" })
+      .getByRole("button", { name: "이서진", exact: true })
+      .click();
+    await list.getByRole("group", { name: "이서진 이름 바꾸기" }).waitFor();
+    expect(
+      await called(
+        "seogi_name_speaker",
+        (a) => a.name === "이서진" && a.scope === "all",
+      ),
+      "the speaker was not named from the list",
+    );
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await list
+      .getByRole("group", { name: "말한 사람 3 이름 바꾸기" })
+      .waitFor();
+    await list.getByRole("button", { name: "누구 목소리인지 고르기" }).click();
     await page
       .getByRole("region", { name: "말한 사람에게 이름 붙이기" })
       .getByText("이 말은 누가 했나요?")
@@ -650,7 +901,7 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) => a.config.summary.kind === "ollama",
+        (a) => a.after.summary.kind === "ollama",
       ),
       "the summary model was not changed",
     );
@@ -674,8 +925,8 @@ await flow(
       await called(
         "seogi_set_config",
         (a) =>
-          a.config.summary.kind === "claude_cli" &&
-          a.config.summary.model === "claude-opus-5-5",
+          a.after.summary.kind === "claude_cli" &&
+          a.after.summary.model === "claude-opus-5-5",
       ),
       "the chosen model was not saved",
     );
@@ -700,7 +951,7 @@ await flow(
     );
     expect(
       await called("seogi_set_config", (a) =>
-        a.config.mac_calendars.includes("work"),
+        a.after.mac_calendars.includes("work"),
       ),
       "the chosen calendar was not saved",
     );
@@ -726,7 +977,7 @@ await flow(
     expect(await called("seogi_check_calendar"), "the address was not checked");
     expect(
       await called("seogi_set_config", (a) =>
-        a.config.calendar_urls.includes(
+        a.after.calendar_urls.includes(
           "https://calendar.example/private-2/basic.ics",
         ),
       ),
@@ -757,7 +1008,10 @@ await flow(
     await page.getByRole("button", { name: "연결", exact: true }).click();
     await page.getByRole("alert").waitFor({ timeout: 5000 });
     const text = await page.getByRole("alert").textContent();
-    expect(text?.includes("비공개 주소(iCal 형식)"), "no reason was given");
+    expect(
+      text?.includes("구글 캘린더 설정의 '비공개 주소'"),
+      "no reason was given",
+    );
   },
 );
 
@@ -812,7 +1066,7 @@ await flow(
       .waitFor({ timeout: 5000 });
     expect(
       await called("seogi_set_config", (a) =>
-        a.config.calendar_urls.includes(
+        a.after.calendar_urls.includes(
           "https://calendar.example/private-3/basic.ics",
         ),
       ),
@@ -847,8 +1101,7 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) =>
-          a.config.set_up === true && a.config.summary.kind === "claude_cli",
+        (a) => a.after.set_up === true && a.after.summary.kind === "claude_cli",
       ),
       "the way of writing the minutes did not stay as it was",
     );
@@ -897,14 +1150,13 @@ await flow(
     expect(
       await called(
         "seogi_set_config",
-        (a) =>
-          a.config.set_up === true && a.config.summary.kind === "claude_cli",
+        (a) => a.after.set_up === true && a.after.summary.kind === "claude_cli",
       ),
       "the chosen way of writing the minutes was not saved",
     );
     expect(
       !(await called("seogi_set_config", (a) =>
-        a.config.calendar_urls.includes(
+        a.after.calendar_urls.includes(
           "https://calendar.example/private-5/basic.ics",
         ),
       )),
@@ -960,15 +1212,18 @@ await flow(
 );
 
 await flow(
-  "home: a new version is offered, and waits while minutes are written",
+  "home: a new version is downloaded, and waits while minutes are written",
   "home&update",
-  async (page) => {
+  async (page, called) => {
     await page.getByText("새 버전 0.1.1이 있어요").waitFor({ timeout: 5000 });
-    const key = page.getByRole("button", { name: "설치" });
-    expect(await key.isDisabled(), "it could be installed while busy");
+    await page.getByText("녹음·정리가 끝나면 설치해요").waitFor();
+    await page.getByRole("button", { name: "설치", exact: true }).click();
+    const key = page.getByRole("button", { name: "끝나면 설치하고 다시 켜요" });
+    await key.waitFor({ timeout: 5000 });
+    expect(await key.isDisabled(), "it could be pressed again while waiting");
     expect(
-      (await page.getByText("끝나면 설치할 수 있어요").count()) > 0,
-      "it does not say why it waits",
+      await called("seogi_begin_restart_for_update"),
+      "the app was not asked whether it may restart",
     );
   },
 );
@@ -1327,6 +1582,192 @@ await flow(
         (a) => a.old === null && a.term === "간접등",
       ),
       "the word taken out was not put back",
+    );
+  },
+);
+
+await flow(
+  "a dialog keeps the keyboard, and gives it back",
+  "minutes",
+  async (page) => {
+    const opener = page.locator("[data-card-open]");
+    await opener.press("Enter");
+    const card = page.getByRole("dialog", { name: "한 장 요약" });
+    await card.waitFor();
+    const inside = () =>
+      card.evaluate((box) => box.contains(document.activeElement));
+    for (const key of ["Tab", "Shift+Tab"]) {
+      for (let i = 0; i < 12; i += 1) {
+        await page.keyboard.press(key);
+        expect(await inside(), `${key} left the dialog`);
+      }
+    }
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
+    expect(
+      await opener.evaluate((key) => key === document.activeElement),
+      "the keyboard did not go back to the key",
+    );
+  },
+);
+
+await flow("home: ↓ goes into what was found", "home", async (page) => {
+  await page.keyboard.press("Control+k");
+  const box = page.getByRole("searchbox", { name: "찾기" });
+  await box.fill("상담");
+  await page.locator(".a-hit").first().waitFor({ timeout: 3000 });
+  await box.press("ArrowDown");
+  expect(
+    await page
+      .locator("button.a-row")
+      .first()
+      .evaluate((row) => row === document.activeElement),
+    "↓ did not go to the first meeting found",
+  );
+  await page.keyboard.press("ArrowUp");
+  expect(
+    await box.evaluate((field) => field === document.activeElement),
+    "↑ did not go back to the box",
+  );
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "더 보기" }).first().waitFor();
+});
+
+await flow(
+  "minutes: Escape leaves who was there as it was",
+  "minutes",
+  async (page, called) => {
+    const line = page.getByRole("button", { name: /^참석/ }).first();
+    await line.click();
+    await page.keyboard.type("한별");
+    await page.keyboard.press("Escape");
+    await line.waitFor({ timeout: 2000 });
+    expect(
+      !(await called("seogi_set_meeting_info")),
+      "the name being typed was kept",
+    );
+    expect(
+      await line.evaluate((key) => key === document.activeElement),
+      "the keyboard did not go back to the line",
+    );
+  },
+);
+
+await flow(
+  "a recording that could not be read can be tried again",
+  "minutes-failed",
+  async (page, called) => {
+    await page.getByText(/이 파일은 읽을 수 없습니다/).waitFor();
+    await page.getByRole("button", { name: "더 보기" }).first().click();
+    await page.getByRole("menuitem", { name: "다시 받아쓰기" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByText("이번 회의 정보", { exact: true }).click();
+    await page.getByRole("button", { name: "받아쓰기부터 다시" }).waitFor();
+    await page
+      .getByRole("button", { name: "다시 받아쓰기", exact: true })
+      .click();
+    await page.waitForTimeout(300);
+    expect(await called("seogi_retranscribe"), "it was not transcribed again");
+  },
+);
+
+await flow(
+  "a name typed while another is being saved is kept",
+  "minutes",
+  async (page, called) => {
+    await page.getByRole("button", { name: "말한 사람 이름 바꾸기" }).click();
+    const list = page.getByRole("region", { name: "말한 사람 이름 바꾸기" });
+    // Saving takes a while.
+    await page.evaluate(() => {
+      const inside = window.__TAURI_INTERNALS__;
+      const invoke = inside.invoke;
+      inside.invoke = async (command, ...rest) => {
+        if (command === "seogi_name_speaker")
+          await new Promise((done) => setTimeout(done, 1000));
+        return invoke(command, ...rest);
+      };
+    });
+    const box = list.getByRole("textbox", { name: "이름 입력" });
+    await list
+      .getByRole("group", { name: "말한 사람 3 이름 바꾸기" })
+      .getByRole("button", { name: "이서진", exact: true })
+      .click();
+    await box.first().fill("한별");
+    await box.first().press("Enter");
+    expect((await box.first().inputValue()) === "한별", "the name was lost");
+    await list.getByRole("group", { name: "이서진 이름 바꾸기" }).waitFor();
+    expect(
+      (await box.first().inputValue()) === "한별",
+      "the name was lost once the other was saved",
+    );
+    await box.first().press("Enter");
+    await list.getByRole("group", { name: "한별 이름 바꾸기" }).waitFor();
+    expect(
+      await called("seogi_name_speaker", (a) => a.name === "한별"),
+      "the kept name could not be given",
+    );
+  },
+);
+
+await flow(
+  "with one dialog over another, Escape closes only the one on top",
+  "minutes",
+  async (page) => {
+    await page.locator("[data-card-open]").click();
+    const card = page.getByRole("dialog", { name: "한 장 요약" });
+    await card.waitFor();
+    // Behind the card, so not with the mouse.
+    await page
+      .getByRole("button", { name: "더 보기" })
+      .first()
+      .evaluate((key) => key.click());
+    await page
+      .getByRole("menuitem", { name: "휴지통으로 옮기기" })
+      .evaluate((key) => key.click());
+    const dialogs = page.locator('[role="dialog"], [role="alertdialog"]');
+    await page.waitForTimeout(200);
+    expect((await dialogs.count()) === 2, "the second dialog did not open");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    expect((await dialogs.count()) === 1, "Escape did not close just one");
+    expect(await card.isVisible(), "the one underneath was closed");
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
+  },
+);
+
+await flow(
+  "settings: removing a key asks first",
+  "settings&summary=key&key=anthropic",
+  async (page, called) => {
+    await page.getByRole("button", { name: "키 지우기" }).click();
+    await page.getByText("저장한 키를 지울까요?").waitFor();
+    expect(!(await called("seogi_remove_key")), "the key went at once");
+    await page.getByRole("button", { name: "그만두기" }).click();
+    await page.getByRole("button", { name: "키 지우기" }).click();
+    await page.getByRole("button", { name: "지우기", exact: true }).click();
+    await page.getByText("키가 저장되어 있습니다.").waitFor({
+      state: "detached",
+    });
+    expect(await called("seogi_remove_key"), "the key was not removed");
+  },
+);
+
+await flow(
+  "settings: another storage folder says where earlier meetings are",
+  "settings-keep",
+  async (page, called) => {
+    await page
+      .getByRole("button", { name: "바꾸기", exact: true })
+      .first()
+      .click();
+    await page.getByText("지난 회의는 전 폴더에 그대로 있고").waitFor();
+    expect(
+      await called("seogi_set_config", (a) =>
+        a.after.library_dir.endsWith("새 회의 보관"),
+      ),
+      "the folder was not saved",
     );
   },
 );

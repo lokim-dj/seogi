@@ -30,6 +30,7 @@ import { BackIcon, RightIcon } from "../components/icons";
 import DownloadKey from "../components/DownloadKey";
 import DictationSettings from "./DictationSettings";
 import Permissions from "../components/Permissions";
+import OllamaKey from "../components/OllamaKey";
 import PhoneRow from "../components/PhoneRow";
 import PolishSetting from "../components/PolishSetting";
 import VocabularyWords from "../components/VocabularyWords";
@@ -43,6 +44,7 @@ import {
   shortModel,
 } from "../lib/format";
 import { gigabytes, minutesToDownload, speechAbout } from "../lib/speech";
+import { SPEAKER_MODEL, withNewKey } from "../lib/missing";
 import { keyChoices, MEETING_KEYS, sameKeys } from "../lib/keys";
 import SpeechDownload from "../components/SpeechDownload";
 import {
@@ -100,6 +102,9 @@ export default function Settings() {
   useEffect(() => setWords(false), [part]);
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
+  const [askingKey, setAskingKey] = useState(false);
+  // The storage folder was just changed: what became of earlier meetings.
+  const [libraryMoved, setLibraryMoved] = useState(false);
   const [newUrl, setNewUrl] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [calendarTrouble, setCalendarTrouble] = useState("");
@@ -200,6 +205,7 @@ export default function Settings() {
   }, [mac]);
 
   useEffect(() => {
+    setAskingKey(false);
     if (mode !== "key") return;
     void commands.seogiHasKey(owner).then((result) => {
       setHasKey(result.status === "ok" && result.data);
@@ -251,6 +257,7 @@ export default function Settings() {
   const save = async (next: Config) => {
     const error = await saveConfig(config, next);
     setNote(error ? t("failed", { reason: error }) : t("settings.saved"));
+    return !error;
   };
 
   /** What a shortcut is used for, as the settings name it. */
@@ -317,6 +324,12 @@ export default function Settings() {
     setKey("");
     setHasKey(true);
     setKeySaves((n) => n + 1);
+    const check = result.data;
+    useSeogi.setState((s) =>
+      s.config && s.readiness
+        ? { readiness: withNewKey(s.config, s.readiness, check) }
+        : {},
+    );
     void refreshSetup();
   };
 
@@ -449,6 +462,8 @@ export default function Settings() {
     const id = tryId.current;
     setTried("asking");
     const result = await commands.seogiTrySummary();
+    // A try is a check of the key too: what is ready may have changed.
+    void refreshSetup();
     // Something changed while it was asking: the answer is not for this.
     if (id !== tryId.current) return;
     setTried(result.status === "ok" ? result.data : null);
@@ -483,16 +498,19 @@ export default function Settings() {
             });
   // A key not known to be wrong is still tried first: its own line says
   // what is unknown about it, and no other way is named.
+  const mayWrite = summaryReady || (!!keyTrouble && keyTrouble !== "wrong");
+  const noWay = !mayWrite && !fallback && mode !== "local" && !!readiness;
+  // An old Codex writes again once updated, chosen or standing by.
+  const codexNote =
+    noWay && readiness.codex_old ? t("trouble.summary_codex_old") : null;
   const fallbackNote =
-    summaryReady || (keyTrouble && keyTrouble !== "wrong")
-      ? null
-      : fallback
-        ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
-            way: fallbackWay,
-          })
-        : mode !== "local" && readiness
-          ? t("settings.noWay")
-          : null;
+    !mayWrite && fallback
+      ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
+          way: fallbackWay,
+        })
+      : noWay && !(codexNote && config.summary.kind === "codex_cli")
+        ? t("settings.noWay")
+        : null;
 
   const speechPercent = readiness
     ? Math.round(downloads[readiness.speech_model] ?? -1)
@@ -777,16 +795,38 @@ export default function Settings() {
                       >
                         {t("settings.saveKey")}
                       </button>
-                      {hasKey ? (
+                      {hasKey && askingKey ? (
+                        <>
+                          <span className="text-[13.5px]">
+                            {t("settings.removeKeyAsk")}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() =>
+                              void commands.seogiRemoveKey(owner).then(() => {
+                                setAskingKey(false);
+                                setHasKey(false);
+                                void refreshSetup();
+                              })
+                            }
+                          >
+                            {t("edit.remove")}
+                          </button>
+                          <button
+                            type="button"
+                            className="lnk"
+                            autoFocus
+                            onClick={() => setAskingKey(false)}
+                          >
+                            {t("edit.cancel")}
+                          </button>
+                        </>
+                      ) : hasKey ? (
                         <button
                           type="button"
                           className="lnk"
-                          onClick={() =>
-                            void commands.seogiRemoveKey(owner).then(() => {
-                              setHasKey(false);
-                              void refreshSetup();
-                            })
-                          }
+                          onClick={() => setAskingKey(true)}
                         >
                           {t("settings.removeKey")}
                         </button>
@@ -863,6 +903,9 @@ export default function Settings() {
                           {fallbackNote}
                         </span>
                       ) : null}
+                      {codexNote ? (
+                        <span className="block rt">{codexNote}</span>
+                      ) : null}
                       {tried && tried !== "asking" ? (
                         <span className={`block ${tried.ok ? "t2" : "rt"}`}>
                           {tried.ok
@@ -905,6 +948,11 @@ export default function Settings() {
                         onDone={() => void refreshSetup()}
                       />
                     ) : null}
+                    {mode === "local" &&
+                    readiness &&
+                    !readiness.ollama_running ? (
+                      <OllamaKey />
+                    ) : null}
                   </div>
                 </div>
               </>
@@ -938,12 +986,7 @@ export default function Settings() {
                   </div>
                   <div className="v">
                     {readiness && !readiness.diarizer_ready ? (
-                      <DownloadKey
-                        name="diarizer"
-                        label={t("settings.download")}
-                        run={commands.seogiDownloadDiarizer}
-                        onDone={() => void refreshSetup()}
-                      />
+                      <SpeechDownload model={SPEAKER_MODEL} />
                     ) : null}
                     <input
                       type="checkbox"
@@ -1159,7 +1202,14 @@ export default function Settings() {
                 <div className="srow">
                   <div>
                     <div className="l">{t("settings.library")}</div>
-                    <div className="h">{t("settings.libraryHint")}</div>
+                    <div className="h">
+                      {t("settings.libraryHint")}
+                      {libraryMoved ? (
+                        <span role="status" className="block t2">
+                          {t("settings.libraryMoved")}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="v">
                     <span className="t2" title={readiness?.library}>
@@ -1169,8 +1219,10 @@ export default function Settings() {
                       type="button"
                       className="lnk"
                       onClick={() =>
-                        void pick(true).then((path) => {
-                          if (path) void save({ ...config, library_dir: path });
+                        void pick(true).then(async (path) => {
+                          if (!path || path === readiness?.library) return;
+                          if (await save({ ...config, library_dir: path }))
+                            setLibraryMoved(true);
                         })
                       }
                     >
@@ -1424,7 +1476,9 @@ export default function Settings() {
                       >
                         {[0, 1, 2, 5, 10].map((minutes) => (
                           <option key={minutes} value={minutes}>
-                            {t("settings.remindBefore", { n: minutes })}
+                            {minutes === 0
+                              ? t("settings.remindAtStart")
+                              : t("settings.remindBefore", { n: minutes })}
                           </option>
                         ))}
                       </select>
@@ -1546,9 +1600,9 @@ function MutedEvents({ uids }: { uids: string[] }) {
     let current = true;
     // The next three months of the calendars, to put a title to each id.
     void commands.seogiUpcoming(24 * 90).then((events) => {
-      if (!current) return;
+      if (!current || events.status !== "ok") return;
       const found: Record<string, string> = {};
-      for (const event of events) found[event.uid] ??= event.title;
+      for (const event of events.data) found[event.uid] ??= event.title;
       setTitles(found);
     });
     return () => {

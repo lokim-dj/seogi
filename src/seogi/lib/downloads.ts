@@ -1,7 +1,6 @@
-// Downloads that run as one long request (the minutes model through Ollama,
-// the model that tells speakers apart), shared by every screen that offers
-// them: a second press, or a second screen, joins the one under way instead
-// of starting another. Kept outside the screens so leaving one keeps it.
+// Downloads that run as one long request (the minutes model through Ollama),
+// shared by every screen that offers them: a second press, or a second
+// screen, joins the one under way instead of starting another. Kept outside the screens so leaving one keeps it.
 
 import type { Result } from "@/bindings";
 

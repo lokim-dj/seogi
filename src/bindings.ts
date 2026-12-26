@@ -1431,6 +1431,31 @@ async seogiEditTask(id: string, section: string, index: number, text: string) : 
 }
 },
 /**
+ * Settles a line of the minutes that is to be checked: right as it stands
+ * (`text` null), or in the words the user gives it. `shown` is the entry as
+ * the screen showed it; refused as "changed" when it reads otherwise by now,
+ * or is doubted for something else.
+ */
+async seogiSettleCheck(id: string, section: string, index: number, shown: Entry, text: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_settle_check", { id, section, index, shown, text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Puts a settled line back among those to be checked, in the words it had.
+ */
+async seogiReopenCheck(id: string, section: string, index: number, shown: Entry) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_reopen_check", { id, section, index, shown }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Takes a task out of the minutes, kept so it can be put back.
  */
 async seogiRemoveTask(id: string, section: string, index: number) : Promise<Result<null, string>> {
@@ -1582,8 +1607,13 @@ async seogiBannerAction(action: string) : Promise<Result<null, string>> {
 /**
  * Today's calendar events that have not ended.
  */
-async seogiToday() : Promise<Upcoming[]> {
-    return await TAURI_INVOKE("seogi_today");
+async seogiToday() : Promise<Result<Upcoming[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_today") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Whether a calendar address can be read, before it is saved.
@@ -1645,8 +1675,13 @@ async seogiRemoveKey(name: string) : Promise<Result<null, string>> {
 /**
  * The calendar's events in the next `hours` hours.
  */
-async seogiUpcoming(hours: number) : Promise<Event[]> {
-    return await TAURI_INVOKE("seogi_upcoming", { hours });
+async seogiUpcoming(hours: number) : Promise<Result<Event[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_upcoming", { hours }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Reads the calendars again now.
@@ -1876,6 +1911,18 @@ async seogiTrySummary() : Promise<Result<SummaryTry, string>> {
 async seogiKeyModels(provider: Provider) : Promise<Result<string[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("seogi_key_models", { provider }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+ * every few seconds while Ollama is being installed.
+ */
+async seogiOllamaAnswers() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_ollama_answers") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2813,7 +2860,14 @@ added?: boolean;
  * empty in meetings saved before entries had ids, which get theirs
  * when they are first put in Drive.
  */
-id?: string }
+id?: string; 
+/**
+ * Set once the user answered its `reasons`: said it is right, or gave
+ * it their words. Holds the words it had when it was put to them, to go
+ * back to. The reasons stay beside it as the record of what was
+ * doubted. Not written while nobody answered.
+ */
+settled?: string | null }
 /**
  * One occurrence of a calendar event.
  */
@@ -3099,7 +3153,7 @@ stage?: string; percent?: number;
  * `summary_model`, `summary_model_refused`, `summary_limit`,
  * `summary_cut_off`, `summary_login`, `summary_key`, `summary_credit`,
  * `summary_rate_limit`, `summary_offline`, `summary_unavailable`,
- * `no_speech`, `too_short`.
+ * `summary_codex_old`, `no_speech`, `too_short`.
  * Minutes that failed keep theirs; with `retry_at_ms` 0 nothing
  * tries them again.
  */
@@ -3238,7 +3292,8 @@ template_id: string; summary: string;
  */
 actions: number; 
 /**
- * Entries the checks found nothing to doubt in.
+ * Entries the checks found nothing to doubt in, or whose doubt the user
+ * settled.
  */
 verified: number; 
 /**
@@ -3282,7 +3337,8 @@ feedback?: Feedback | null;
  */
 sections: MinutesSection[]; 
 /**
- * Entries the checks found nothing to doubt in.
+ * Entries the checks found nothing to doubt in, or whose doubt the user
+ * settled.
  */
 verified: number; 
 /**
@@ -3728,7 +3784,12 @@ ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli
 /**
  * The model that writes minutes, and whether it can be reached.
  */
-summary: string; summary_ready: boolean; 
+summary: string; 
+/**
+ * The way all of this was read for: another may have been chosen
+ * since.
+ */
+summary_way: Provider; summary_ready: boolean; 
 /**
  * What checking the chosen way's key said; `None` when the way uses no
  * key, or its key was saved before keys were checked.
@@ -3745,6 +3806,11 @@ summary_model_refused: boolean;
  * (then `summary_ready` is false).
  */
 summary_fallback: Provider | null; 
+/**
+ * A signed-in Codex would write the minutes, chosen or standing in, but
+ * is too old to be asked. Only looked at when it matters.
+ */
+codex_old: boolean; 
 /**
  * The models offered for each signed-in tool, the recommended one
  * first.

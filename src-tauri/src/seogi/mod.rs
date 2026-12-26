@@ -14,6 +14,7 @@ pub mod calendar;
 pub mod chunks;
 pub mod claims;
 pub mod cli;
+pub mod codex;
 pub mod commands;
 pub mod config;
 pub mod diarize;

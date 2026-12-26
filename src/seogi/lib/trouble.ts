@@ -13,6 +13,7 @@ export const TROUBLE_CODES = [
   "no_way",
   "no_answer",
   "here_no_answer",
+  "codex_old",
   "busy",
   "changed",
   "not_transcribed",
@@ -20,6 +21,8 @@ export const TROUBLE_CODES = [
   "text_unreadable",
   "text_empty",
   "no_recording",
+  "cannot_redo",
+  "recording_unreadable",
 ] as const;
 
 export type TroubleCode = (typeof TROUBLE_CODES)[number];

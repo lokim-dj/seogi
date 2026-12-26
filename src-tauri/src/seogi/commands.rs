@@ -17,9 +17,10 @@ use super::calendar::{self, Event, TitleRule};
 use super::config::{self, Config};
 use super::dictation::{self, Dictation, DictationStatus};
 use super::edits::Conflict;
-use super::key_check::{self, KeyCheck};
+use super::key_check::{self, key_of, KeyCheck};
 use super::llm::{self, Provider};
 use super::mac_calendar::{self, MacCalendar};
+use super::minutes::Entry;
 use super::phone::PhoneStatus;
 use super::recorder::{self, Microphone};
 use super::sign_in::{self, SignIn, SignIns, Tool};
@@ -285,6 +286,48 @@ pub async fn seogi_edit_task(
     .await
 }
 
+/// Settles a line of the minutes that is to be checked: right as it stands
+/// (`text` null), or in the words the user gives it. `shown` is the entry as
+/// the screen showed it; refused as "changed" when it reads otherwise by now,
+/// or is doubted for something else.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_settle_check(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    section: String,
+    index: u32,
+    shown: Entry,
+    text: Option<String>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary
+            .settle_check(&id, &section, index as usize, &shown, text.as_deref())
+            .map_err(self::text)
+    })
+    .await
+}
+
+/// Puts a settled line back among those to be checked, in the words it had.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_reopen_check(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    section: String,
+    index: u32,
+    shown: Entry,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary
+            .reopen_check(&id, &section, index as usize, &shown)
+            .map_err(text)
+    })
+    .await
+}
+
 /// Takes a task out of the minutes, kept so it can be put back.
 #[tauri::command]
 #[specta::specta]
@@ -505,8 +548,9 @@ pub async fn seogi_banner_action(
 /// Today's calendar events that have not ended.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_today(secretary: State<'_, Arc<Secretary>>) -> Vec<Upcoming> {
-    secretary.today()
+pub async fn seogi_today(secretary: State<'_, Arc<Secretary>>) -> Result<Vec<Upcoming>, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.today())).await
 }
 
 /// Whether a calendar address can be read, before it is saved.
@@ -845,18 +889,6 @@ fn key_provider(chosen: &Provider, name: &str) -> Option<Provider> {
     }
 }
 
-/// The key a way uses, when it uses one.
-fn key_of(provider: &Provider) -> Option<&str> {
-    match provider {
-        Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. }
-            if !key.is_empty() =>
-        {
-            Some(key)
-        }
-        _ => None,
-    }
-}
-
 /// Saves the user's own API key under `name` (`openai`, `anthropic`,
 /// `gemini`) in the operating system's keychain, after asking its company
 /// one tiny question with it. A key the company refuses is not saved; one
@@ -900,7 +932,7 @@ pub async fn seogi_set_key(
             return Ok(check);
         }
         super::secrets::set(&name, &value).map_err(text)?;
-        key_check::Checks::new(secretary.data_dir()).record(&name, check);
+        key_check::Checks::new(secretary.data_dir()).saved(&name, check);
         // Minutes waiting for a way to be written may have one now.
         secretary.minutes_may_go();
         Ok(check)
@@ -948,8 +980,12 @@ pub async fn seogi_ask(
 /// The calendar's events in the next `hours` hours.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_upcoming(secretary: State<'_, Arc<Secretary>>, hours: u32) -> Vec<Event> {
-    secretary.upcoming(hours)
+pub async fn seogi_upcoming(
+    secretary: State<'_, Arc<Secretary>>,
+    hours: u32,
+) -> Result<Vec<Event>, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.upcoming(hours))).await
 }
 
 /// Reads the calendars again now.
@@ -1110,6 +1146,9 @@ pub struct Readiness {
     pub codex_cli: bool,
     /// The model that writes minutes, and whether it can be reached.
     pub summary: String,
+    /// The way all of this was read for: another may have been chosen
+    /// since.
+    pub summary_way: Provider,
     pub summary_ready: bool,
     /// What checking the chosen way's key said; `None` when the way uses no
     /// key, or its key was saved before keys were checked.
@@ -1121,6 +1160,9 @@ pub struct Readiness {
     /// minutes instead; `None` when the chosen one can, or when nothing can
     /// (then `summary_ready` is false).
     pub summary_fallback: Option<Provider>,
+    /// A signed-in Codex would write the minutes, chosen or standing in, but
+    /// is too old to be asked. Only looked at when it matters.
+    pub codex_old: bool,
     /// The models offered for each signed-in tool, the recommended one
     /// first.
     pub claude_models: Vec<llm::ModelChoice>,
@@ -1135,6 +1177,14 @@ pub struct Readiness {
     pub local_inbox: String,
     /// `granted`, `denied`, `not_determined` or `unknown`.
     pub microphone: String,
+}
+
+/// Where Ollama is looked for: the address chosen, or this computer's.
+fn ollama_url(chosen: &Provider) -> &str {
+    match chosen {
+        Provider::Ollama { base_url, .. } => base_url,
+        _ => llm::LOCAL_OLLAMA,
+    }
 }
 
 #[tauri::command]
@@ -1171,19 +1221,16 @@ pub async fn seogi_readiness(
             })
             .collect();
 
-        let ollama_url = match &config.summary {
-            Provider::Ollama { base_url, .. } => base_url.clone(),
-            _ => "http://localhost:11434".to_string(),
-        };
         // Whether Ollama answers and which models it has are two things:
         // a fresh Ollama answers with none, and then the first is offered.
-        let ollama_listing = llm::ollama_listing(&ollama_url);
+        let ollama_listing = llm::ollama_listing(ollama_url(&config.summary));
         let ollama_running = ollama_listing.is_some();
         let ollama_models = ollama_listing.unwrap_or_default();
         let claude_cli = llm::find_claude_cli().is_some();
         let codex_cli = llm::find_codex_cli().is_some();
         let checks = key_check::Checks::new(secretary.data_dir());
         let summary_key_check = key_of(&config.summary).and_then(|key| checks.get(key));
+        let mut codex_old = false;
         let summary_ready = match &config.summary {
             Provider::Ollama { model, .. } => ollama_models
                 .iter()
@@ -1192,8 +1239,12 @@ pub async fn seogi_readiness(
             Provider::ClaudeCli { .. } => {
                 claude_cli && sign_in::status(Tool::Claude) == SignIn::SignedIn
             }
+            // And of a version that can be asked.
             Provider::CodexCli { .. } => {
-                codex_cli && sign_in::status(Tool::Codex) == SignIn::SignedIn
+                let signed_in = sign_in::status(Tool::Codex) == SignIn::SignedIn;
+                codex_old = signed_in
+                    && llm::find_codex_cli().is_some_and(|path| super::codex::too_old(&path));
+                signed_in && !codex_old
             }
             // A key is needed, and one its company refused, or that could
             // not be checked, is not ready.
@@ -1211,10 +1262,9 @@ pub async fn seogi_readiness(
         let summary_fallback = if summary_ready || key_still_tried {
             None
         } else {
-            llm::Ways::look(&config.summary, &|name| super::secrets::has(name))
-                .to_try(&config.summary)
-                .into_iter()
-                .find(|provider| *provider != config.summary)
+            let (way, gone_past) = secretary.way_to_write_now(&config.summary);
+            codex_old |= gone_past;
+            way.filter(|provider| *provider != config.summary)
         };
 
         let vocabulary_path = config.vocabulary(secretary.data_dir());
@@ -1242,10 +1292,12 @@ pub async fn seogi_readiness(
             claude_cli,
             codex_cli,
             summary: config.summary.label(),
+            summary_way: config.summary.clone(),
             summary_ready,
             summary_key_check,
             summary_model_refused: llm::model_refused(&config.summary),
             summary_fallback,
+            codex_old,
             claude_models: llm::claude_models(),
             codex_models: llm::codex_models(),
             vocabulary_path: vocabulary_path.display().to_string(),
@@ -1269,6 +1321,16 @@ pub async fn seogi_key_models(provider: Provider) -> Result<Vec<String>, String>
         .await
 }
 
+/// Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+/// every few seconds while Ollama is being installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_ollama_answers(secretary: State<'_, Arc<Secretary>>) -> Result<bool, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(llm::ollama_listing(ollama_url(&secretary.config().summary)).is_some()))
+        .await
+}
+
 /// Whether Claude Code and Codex are installed and signed in. Quick: each
 /// tool answers from what it has stored, so the screen may ask every few
 /// seconds while a sign-in is open.
@@ -1278,10 +1340,7 @@ pub async fn seogi_sign_ins(secretary: State<'_, Arc<Secretary>>) -> Result<Sign
     let secretary = secretary.inner().clone();
     off_screen(move || {
         let now = sign_in::statuses();
-        // A sign-in may be the way minutes waiting to be written needed.
-        if now.claude == SignIn::SignedIn || now.codex == SignIn::SignedIn {
-            secretary.minutes_may_go();
-        }
+        secretary.sign_ins_seen(&now);
         Ok(now)
     })
     .await
@@ -1292,8 +1351,18 @@ pub async fn seogi_sign_ins(secretary: State<'_, Arc<Secretary>>) -> Result<Sign
 /// `not_installed` means the tool is not on this computer.
 #[tauri::command]
 #[specta::specta]
-pub async fn seogi_sign_in(tool: Tool, farewell: String) -> Result<(), String> {
-    off_screen(move || sign_in::open_sign_in(tool, &farewell).map_err(text)).await
+pub async fn seogi_sign_in(
+    secretary: State<'_, Arc<Secretary>>,
+    tool: Tool,
+    farewell: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        sign_in::open_sign_in(tool, &farewell).map_err(text)?;
+        secretary.sign_in_opened(tool);
+        Ok(())
+    })
+    .await
 }
 
 /// Where bringing in the phone's recordings from Google Drive stands.
@@ -1810,11 +1879,13 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
     off_screen(move || {
         let started = std::time::Instant::now();
         let secrets = |name: &str| super::secrets::get(name);
+        let checks = key_check::Checks::new(secretary.data_dir());
+        let key = key_of(&provider).map(|name| (name, checks.key_now(name)));
         let answer = ask_tiny(&provider, &secrets);
         let ms = started.elapsed().as_millis() as u32;
         // A try with a key is a check of it too: one that was refused, or
         // could not be checked when it was saved, says so again here.
-        if let Some(key) = key_of(&provider) {
+        if let Some((name, asked)) = key {
             let check = KeyCheck::from_trouble(
                 answer
                     .as_ref()
@@ -1822,7 +1893,7 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
                     .map(|reason| llm::trouble_code(reason)),
             );
             if check != KeyCheck::Unchecked {
-                key_check::Checks::new(secretary.data_dir()).record(key, check);
+                checks.record(name, asked, check);
             }
         }
         Ok(match answer {

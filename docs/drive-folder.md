@@ -217,6 +217,11 @@ Fields are only ever added; `format` changes only if one changes meaning.
 - Every entry's `id` stays the same for as long as the entry lives, whatever
   is changed in it. Meetings written before ids existed get them when first
   uploaded.
+- `needs_check`: the checks doubt the entry and nobody has settled it. It is
+  settled on the computer only ("맞아요" or "고치기" under "확인 필요"), which
+  puts `회의.json` up again with `false`. Like a task's words changed there, it
+  is not one of the changes kept by key in `고친것-컴퓨터.json`, so nothing made
+  on the phone can conflict with it.
 - Times (`ms`, `start_ms`, `marks_ms`) are milliseconds into the recording.
 - `lines` are the transcript as the user reads it (with their fixes). A line
   may also have `polished`: its words tidied for reading (spacing,

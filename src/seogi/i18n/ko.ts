@@ -17,6 +17,8 @@ const ko = {
       "고른 정리 방법이 지금 답하지 않습니다. 이 컴퓨터 밖 다른 곳에는 보내지 않았습니다. 잠시 뒤 다시 해 보세요.",
     here_no_answer:
       "고른 정리 방법을 지금 쓸 수 없고, 이 컴퓨터의 모델도 답하지 않았습니다. 설정 › 회의록 정리에서 확인해 주세요.",
+    codex_old:
+      "이 컴퓨터의 Codex 버전으로는 안전하게 물을 수 없습니다. Codex를 업데이트한 뒤 다시 해 보세요. 이미 최신이면 서기를 업데이트해 주세요.",
     busy: "지금 받아쓰거나 정리하는 중입니다. 끝난 뒤 다시 해 보세요.",
     changed: "그 사이에 회의가 바뀌어 하지 않았습니다. 다시 해 보세요.",
     not_transcribed: "아직 받아쓴 글이 없습니다.",
@@ -25,6 +27,10 @@ const ko = {
       "글자를 읽을 수 없는 파일입니다. UTF-8 이나 CP949(EUC-KR)로 저장한 txt 인지 확인해 주세요.",
     text_empty: "파일에 글이 없습니다.",
     no_recording: "다른 앱에서 받아쓴 글로 만든 회의라 녹음이 없습니다.",
+    cannot_redo:
+      "지금은 다시 만들 방법이 없어 받아쓴 글과 회의록을 그대로 두었습니다. 설정에서 받아쓰기 모델과 회의록 정리를 확인해 주세요.",
+    recording_unreadable:
+      "녹음 파일을 지금 읽을 수 없어 받아쓴 글과 회의록을 그대로 두었습니다. 파일이 이 컴퓨터에 있는지 확인해 주세요.",
   },
   today: "오늘",
   yesterday: "어제",
@@ -79,6 +85,8 @@ const ko = {
     retranscribe: "받아쓰기부터 다시",
     againHint:
       "받아쓰기에도 반영하려면 '받아쓰기부터 다시'를 누릅니다. 원본 녹음은 그대로 둡니다.",
+    againNotReady:
+      "받아쓰기 모델과 회의록을 쓸 AI가 준비되면 '받아쓰기부터 다시'를 누를 수 있어요.",
     queued: "다시 하도록 줄을 세웠습니다.",
   },
   documents: {
@@ -94,7 +102,7 @@ const ko = {
     kept: "{{n}}개를 이 회의에 넣었습니다.",
     keptBoth:
       "{{n}}개를 이 회의에 넣고, 용어집에 새로 {{added}}개를 넣었습니다.",
-    failed: "자료를 읽지 못했습니다. {{reason}}",
+    failed: "자료를 읽지 못했습니다. {{reason, trouble}}",
     skipped: "{{file}}: {{why}}",
     why: {
       kind: "읽을 수 있는 자료가 아닙니다 (PDF·글·사진만 읽습니다).",
@@ -105,7 +113,7 @@ const ko = {
     },
   },
   card: {
-    open: "한 장 요약",
+    open: "한 장 요약 그림",
     title: "한 장 요약",
     shape: "모양",
     kakao: "카톡용",
@@ -142,7 +150,7 @@ const ko = {
     foot: "회의록에 있는 것만 · 작은 숫자는 녹음 위치",
   },
   report: {
-    save: "보고서 PDF 저장",
+    save: "전체 보고서 PDF",
     making: "보고서 만드는 중…",
     saved: "회의 폴더에 {{name}} 파일을 저장했습니다.",
     failed: "보고서를 만들지 못했습니다. 한 번 더 눌러 보세요.",
@@ -327,6 +335,13 @@ const ko = {
     restarting: "다시 켜는 중",
     failed: "설치하지 못했어요. 다시 눌러 주세요.",
   },
+  missing: {
+    speech: "받아쓰기 모델이 없어, 받을 때까지 녹음이 차례를 기다려요",
+    summary: "회의록을 쓸 AI가 준비되지 않아, 지금은 받아쓰기까지만 돼요",
+    summaryNoCredit: "회의록을 쓰는 API 키의 잔액이나 사용 한도가 다 됐어요",
+    speakers: "말한 사람을 나누는 모델이 없어, 누가 말했는지 적지 못해요",
+    openSettings: "설정 열기",
+  },
   speechNotice: {
     title: "더 정확한 받아쓰기 모델이 있어요: {{model}}",
     standIn: "받기 전까지는 {{model}} 모델이 대신 받아써요",
@@ -449,6 +464,8 @@ const ko = {
     summary_offline: "인터넷이 끊겼거나 AI 서버에 닿지 않습니다.",
     summary_unavailable:
       "회의록을 정리할 방법이 없습니다. 로그인하거나 키를 넣으면 바로 씁니다.",
+    summary_codex_old:
+      "이 컴퓨터의 Codex 버전으로는 안전하게 쓸 수 없습니다. Codex를 업데이트하면 알아서 다시 씁니다. 이미 최신이면 서기를 업데이트해 주세요.",
     summary_limit_stopped: "AI 사용 한도에 걸렸습니다.",
     no_speech: "말소리를 찾지 못했습니다.",
     too_short: "너무 짧은 녹음입니다.",
@@ -510,10 +527,25 @@ const ko = {
     notSaid: "미정 (회의에서 말하지 않았어요)",
     checkTitle: "확인 필요 {{n}}곳",
     checkLead:
-      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고 맞게 고치면 됩니다.",
+      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고, 맞으면 '맞아요', 다르면 '고치기'를 눌러 주세요.",
     checkLeadText:
-      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 그 줄을 읽어 보고 맞게 고치면 됩니다.",
+      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 그 줄을 읽어 보고, 맞으면 '맞아요', 다르면 '고치기'를 눌러 주세요.",
     checkPast: "그 밖에 {{n}}곳은 본문에 흐리게 '확인'으로 표시해 두었습니다.",
+    checkPastShow: "여기서 보기",
+    checkNone: "모두 확인했습니다.",
+    checkOk: "맞아요",
+    checkOkOf: "{{item}} 맞아요",
+    checkFixOf: "{{item}} 고치기",
+    checkListenOf: "{{item}} {{time}}부터 5초 듣기",
+    checkChanged:
+      "쓰는 사이에 이 줄이 바뀌었습니다. 지금은 이렇게 적혀 있습니다.",
+    checkGone:
+      "고치던 줄이 그 사이에 바뀌었거나 없어져 저장하지 못했습니다. 쓰던 말은 여기 남겨 두었습니다.",
+    checkCopy: "복사",
+    checkClose: "닫기",
+    checkSettled: "확인한 것 {{n}}",
+    checkUndo: "되돌리기",
+    checkUndoOf: "{{item}} 되돌리기",
     listen5: "5초 듣기",
     listen5From: "{{time}}부터 5초 듣기",
     reason: {
@@ -539,7 +571,7 @@ const ko = {
     keptLead:
       "녹음 원본은 손대지 않고 그대로 둡니다. 아래 값이 같으면 처음 녹음한 그 파일입니다.",
     file: "원본 파일",
-    sha: "SHA-256",
+    sha: "확인 값",
     recordedAt: "녹음 시각",
     recordedRange: "{{day}} {{from}} ~ {{to}}",
     estimated: " (파일에 적힌 시각으로 어림한 값)",
@@ -629,6 +661,9 @@ const ko = {
     notSplitNoModel:
       "말한 사람 나누기 모델이 없어 말한 사람을 나누지 못함 (설정에서 받을 수 있어요)",
     notSplit: "말한 사람 나누기가 실패해 나누지 못함",
+    speakersMissed:
+      "말한 사람을 나누는 모델이 없어, 누가 말했는지 적지 못했어요.",
+    speakersAgain: "누가 말했는지 빠져 있어요. 이제 다시 받아쓰면 나눠 적어요.",
   },
   polish: {
     title: "받아쓴 글 다듬기",
@@ -663,9 +698,11 @@ const ko = {
     showEdited: "고친 글 보기",
     originalLead:
       "고치기 전, 처음 받아쓴 글입니다. 원본 녹음과 처음 받아쓴 글은 그대로 남아 있어요.",
-    lostChanged: "고친 할 일 {{n}}개",
+    lostChanged: "고친 항목 {{n}}개",
+    lostSettled: "확인한 것 {{n}}개",
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
+    lostDone: "체크한 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",
     lostWill: "{{what}}{{what, 이가}} 처음 모습으로 돌아가요.",
     keepsLines: "고친 받아쓴 글은 그대로 두고, 그 글로 다시 써요.",
@@ -826,7 +863,7 @@ const ko = {
     need: {
       localReady: "없음. 컴퓨터를 켜 두면 알아서 끝내 놓아요.",
       localNoOllama:
-        "Ollama가 필요합니다. ollama.com 에서 받아 한 번 실행해 주세요.",
+        "정리용 프로그램(Ollama)이 필요해요. 받아서 한 번 실행해 주세요.",
       localNoModel: "정리용 모델(8 GB)을 한 번 내려받아야 합니다.",
       pull: "모델 내려받기",
       pulling: "내려받는 중입니다. 몇 분 걸려요.",
@@ -834,6 +871,8 @@ const ko = {
       loginMissing: "Claude나 ChatGPT 구독으로 한 번 로그인해요.",
       key: "키를 한 번 붙여 넣기",
     },
+    minutesWait:
+      "이대로 시작하면 받아쓰기까지만 하고, 회의록은 위의 준비를 마친 뒤부터 써요.",
     loginWith: "쓸 구독",
     keyFor: "어느 회사 키",
     keyField: "API 키 붙여 넣기",
@@ -1011,6 +1050,7 @@ const ko = {
       local: "내 컴퓨터 모델",
     },
     removeKey: "키 지우기",
+    removeKeyAsk: "저장한 키를 지울까요?",
     saveKey: "키 저장",
     keyCheck: {
       works: "키가 맞습니다. 저장했습니다.",
@@ -1060,6 +1100,8 @@ const ko = {
     folders: "폴더",
     library: "보관 폴더",
     libraryHint: "회의마다 폴더가 하나 생기고 원본 녹음과 회의록이 들어가요.",
+    libraryMoved:
+      "지난 회의는 전 폴더에 그대로 있고, 정리가 남은 회의도 거기서 멈춰 있어요. 전 폴더로 바꾸면 다시 보이고 이어서 정리해요.",
     change: "바꾸기",
     inbox: "녹음함",
     inboxMakeIn: "{{account}} 드라이브에 녹음함 만들기",
@@ -1148,12 +1190,12 @@ const ko = {
     calendarFailed: "캘린더를 읽지 못했습니다. {{why}}",
     calendarReason: {
       not_address:
-        "주소 모양이 아닙니다. 구글 캘린더 설정의 '비공개 주소(iCal 형식)'를 통째로 복사해 넣어 주세요.",
+        "주소 모양이 아닙니다. 구글 캘린더 설정의 '비공개 주소'를 통째로 복사해 넣어 주세요.",
       refused:
         "그 주소에는 캘린더가 없다고 합니다. 주소가 잘렸거나 비공개 주소를 새로 만든 경우입니다. 다시 복사해 주세요.",
       unreachable: "캘린더에 닿지 않습니다. 인터넷 연결을 확인해 주세요.",
       not_calendar:
-        "캘린더가 아닌 웹 페이지 주소입니다. '비공개 주소(iCal 형식)'를 복사해 주세요.",
+        "캘린더가 아닌 웹 페이지 주소입니다. 구글 캘린더 설정의 '비공개 주소'를 복사해 주세요.",
       public_closed:
         "공개 주소는 캘린더를 모두에게 공개해야만 열립니다. 고객 이름이 드러나니 공개하지 마시고, 위의 '맥 캘린더 앱에서 가져오기'를 써 주세요.",
       mac_denied:
@@ -1172,6 +1214,7 @@ const ko = {
     remindOn: "일정이 시작할 때 화면 위에서 알립니다",
     remindOff: "알리지 않습니다",
     remindBefore: "{{n}}분 전에",
+    remindAtStart: "시작할 때",
     rules: "제목 읽는 규칙",
     rulesHint:
       "일정 제목에서 회의 종류와 이름을 읽는 규칙입니다. 내 방식에 맞게 고칠 수 있습니다.",
@@ -1335,6 +1378,7 @@ const ko = {
       note: {
         tidyLimit: "글은 넣었어요. 사용 한도가 다 차서 다듬지는 못했어요",
         tidySlow: "다듬기가 늦어 말한 그대로 넣었어요",
+        tidyCodexOld: "Codex를 업데이트해야 다듬어요. 말한 그대로 넣었어요",
         tidyFailed: "다듬지 못해 말한 그대로 넣었어요",
         meeting: "회의 녹음 중이라 말로 입력을 쉬어요",
         nowhere: "넣을 곳이 없어요",

@@ -10,7 +10,8 @@
 //            indicator-nowhere | card | card-empty | minutes-edited |
 //            minutes-editing | minutes-fixed | settings-vocabulary |
 //            minutes-polished | settings-polish | minutes-failed |
-//            minutes-unwritten | minutes-text | minutes-plaintext
+//            minutes-unwritten | minutes-text | minutes-plaintext |
+//            minutes-checks
 //   &claude=missing|signed_out|signed_in&codex=… sets where the two
 //   subscription tools stand (settings, onboarding).
 //   &summary=key starts on '내 API 키' (Anthropic); &key=anthropic has its
@@ -19,9 +20,16 @@
 //   macOS permission rows).
 //   &step=2 or &step=3 opens the first-run screen on that step.
 //   &ollama=empty starts on '내 컴퓨터' with an Ollama that answers but
-//   has no model yet; &diarizer=missing has no model for telling speakers
-//   apart. Their download keys take a moment; &download=fail makes them
-//   fail.
+//   has no model yet, &ollama=missing with no Ollama at all;
+//   &diarizer=missing has no model for telling speakers apart. Their
+//   download keys take a moment; &download=fail makes them fail.
+//   What the home says is missing (lib/missing.ts): &diarizer=missing;
+//   &summary=login&claude=missing&ollama=missing has no AI for minutes;
+//   &speech=missing has another speech model standing in, &speech=none has
+//   none; &splitting=off turns telling speakers apart off. Any of them
+//   together show the worst first.
+//   minutes-unsplit was transcribed while the speaker model was missing;
+//   with &diarizer=missing it still is.
 //   minutes-edited has a task changed, one taken out, one added and a
 //   transcript line fixed; minutes-editing opens the boxes for changing a
 //   task and a line. minutes-fixed has a misheard word fixed by the user
@@ -35,6 +43,8 @@
 //   minutes-text is a meeting brought in as another app's transcript with
 //   speakers and times (Clova Note's export, #216): no recording, the times
 //   shown alone; minutes-plaintext the same from text without times.
+//   minutes-checks has several lines to check, in tasks and other parts, one
+//   long, one doubted for several things, and three more marked faintly; &audio=none has no recording.
 //   card opens the one-page summary of the made-up consultation; card-empty
 //   the same meeting with no decisions, no numbers, nothing to check and a
 //   long title. What the card's save keys would write is kept in
@@ -49,10 +59,12 @@ import {
   mockWindows,
 } from "@tauri-apps/api/mocks";
 import type {
+  CheckReason,
   Config,
   Dictation,
   DictationStatus,
   DriveStatus,
+  Entry,
   Found,
   FoundPlace,
   KeyCheck,
@@ -76,6 +88,8 @@ import type {
 import call from "../../../src-tauri/src/seogi/templates/call.json";
 import consult from "../../../src-tauri/src/seogi/templates/consult.json";
 import meetingTemplate from "../../../src-tauri/src/seogi/templates/meeting.json";
+import { doubtCount, doubted } from "../lib/doubts";
+import { SPEAKER_MODEL, SPEAKER_MODEL_MISSING } from "../lib/missing";
 import { isCloudModel } from "../lib/summary";
 import memo from "../../../src-tauri/src/seogi/templates/memo.json";
 import vendor from "../../../src-tauri/src/seogi/templates/vendor.json";
@@ -229,6 +243,21 @@ if (screen === "minutes-unwritten") {
   done.retry_at_ms = 0;
   done.minutes = [];
 }
+if (screen === "minutes-unsplit") {
+  // Transcribed without the model that tells speakers apart
+  // (src-tauri/src/seogi/pipeline.rs): no speakers, tasks without owners.
+  done.people = [];
+  if (done.stats) {
+    done.stats.diarized = false;
+    done.stats.diarize_skipped = SPEAKER_MODEL_MISSING;
+  }
+  if (done.transcript) {
+    done.transcript.speakers = [];
+    for (const line of done.transcript.segments) line.speaker = 0;
+  }
+  for (const section of done.minutes?.[0]?.sections ?? [])
+    for (const entry of section.entries) entry.owner = "";
+}
 if (screen === "minutes-text" || screen === "minutes-plaintext") {
   // Brought in as a .txt another app wrote (src-tauri/src/seogi/text_in.rs):
   // nothing to play, and for plain text no times to show.
@@ -280,6 +309,49 @@ if (screen === "minutes-split" || screen === "minutes-split-recorded") {
     done.people = ["김서윤", "이서진"];
   }
 }
+if (screen === "minutes-checks") {
+  // Doubts in tasks and in other parts, a long one, one with no moment
+  // behind it, and faint ones past those put first
+  // (src-tauri/src/seogi/minutes/tasks.rs, keep_checks).
+  const doubt = (
+    key: string,
+    index: number,
+    reason: CheckReason,
+    faint = false,
+  ) => {
+    const entry = done.minutes?.[0]?.sections.find((s) => s.key === key)
+      ?.entries[index];
+    if (entry) Object.assign(entry, { reasons: [reason], faint });
+    return entry;
+  };
+  for (const section of done.minutes?.[0]?.sections ?? [])
+    section.entries.forEach((entry, index) => {
+      entry.id = `${section.key}-${index}`;
+    });
+  const long = doubt("our_tasks", 1, "due_unclear");
+  if (long)
+    long.text =
+      "박도현 소장이 주방 가구 견적을 두 곳에서 받아 상부장이 있는 안과 없는 안으로 나누고, 키 큰 장과 냉장고장 치수를 고친 도면과 함께 다음 주 안에 고객에게 전달하기로 했다.";
+  // Doubted for more than one thing, the lightest said first.
+  const several = doubt("decisions", 1, "unsure_speech");
+  several?.reasons.push("weak_support", "conflicting", "numbers_differ");
+  // For the flows: the backend's record moves on while the screen is open.
+  Object.assign(window, {
+    __meeting: done,
+    __changed: () => emit("meeting-changed", { id: done.id }),
+  });
+  doubt("budget", 4, "number_not_in_source");
+  const nowhere = doubt("customer_tasks", 0, "owner_unclear");
+  if (nowhere) nowhere.sources = [];
+  doubt("materials", 1, "unsure_speech", true);
+  doubt("materials", 4, "loose_quote", true);
+  doubt("site", 1, "unsure_speech", true);
+  if (new URLSearchParams(window.location.search).get("audio") === "none") {
+    done.audio_file = "한빛아파트 상담.txt";
+    done.stats = null;
+    if (done.transcript) done.transcript.model = "text:timed";
+  }
+}
 if (screen === "card-empty") {
   // Nothing decided, no amounts, nothing doubted, and a long title.
   done.customer = "";
@@ -318,7 +390,8 @@ const config: Config = {
     },
   ],
   language: "ko",
-  diarize: true,
+  diarize:
+    new URLSearchParams(window.location.search).get("splitting") !== "off",
   speech_model: "",
   summary:
     {
@@ -333,8 +406,9 @@ const config: Config = {
         base_url: "http://localhost:11434",
         model: "gemma4:cloud",
       } as Provider,
+      login: { kind: "claude_cli", model: "claude-sonnet-5-5" } as Provider,
     }[new URLSearchParams(window.location.search).get("summary") ?? ""] ??
-    (new URLSearchParams(window.location.search).get("ollama") === "empty"
+    (new URLSearchParams(window.location.search).has("ollama")
       ? {
           kind: "ollama",
           model: "gemma3:12b",
@@ -459,15 +533,16 @@ const dictationStatus = (): DictationStatus => ({
 });
 
 // `?speech=missing` shows the speech model not downloaded yet, with the
-// old default standing in.
-const speechMissing =
-  new URLSearchParams(window.location.search).get("speech") === "missing";
+// old default standing in; `?speech=none` with nothing standing in.
+const speechParam = new URLSearchParams(window.location.search).get("speech");
+const speechMissing = speechParam === "missing" || speechParam === "none";
 const readiness: Readiness = {
   speech_model: qwen,
   speech_model_ready: !speechMissing,
-  speech_model_stand_in: speechMissing
-    ? "handy-computer/whisper-large-v3-turbo-gguf/whisper-large-v3-turbo-Q8_0.gguf"
-    : null,
+  speech_model_stand_in:
+    speechParam === "missing"
+      ? "handy-computer/whisper-large-v3-turbo-gguf/whisper-large-v3-turbo-Q8_0.gguf"
+      : null,
   speech_model_bytes: 2083 * 1024 * 1024,
   speech_model_chosen: false,
   speech_models: [
@@ -493,18 +568,20 @@ const readiness: Readiness = {
   diarizer_ready:
     new URLSearchParams(window.location.search).get("diarizer") !== "missing",
   ffmpeg: true,
-  ollama_running: true,
-  ollama_models:
-    new URLSearchParams(window.location.search).get("ollama") === "empty"
-      ? []
-      : ["gemma3:12b"],
+  ollama_running:
+    new URLSearchParams(window.location.search).get("ollama") !== "missing",
+  ollama_models: new URLSearchParams(window.location.search).has("ollama")
+    ? []
+    : ["gemma3:12b"],
   claude_cli: true,
   codex_cli: false,
   summary: "claude sonnet",
+  summary_way: { kind: "claude_cli", model: "sonnet" },
   summary_ready: true,
   summary_key_check: null,
   summary_model_refused: false,
   summary_fallback: null,
+  codex_old: new URLSearchParams(window.location.search).get("codex") === "old",
   claude_models: [
     { id: "claude-opus-5-5", label: "Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
@@ -776,6 +853,28 @@ const recordingMeeting: Meeting = {
 };
 
 /** A section of the made-up minutes, by its key. */
+/** Gives an entry the user's words, as `Entry::rewrite` does. */
+const rewrite = (entry: Entry, words: string) => {
+  const text = words.trim();
+  const written = entry.original ?? entry.text;
+  entry.original = written !== text && !entry.added ? written : null;
+  if (typeof entry.settled === "string") entry.settled = text;
+  entry.text = text;
+};
+
+/** Whether an entry is still what the screen showed, as `Entry::reads_as`. */
+const readsAs = (entry: Entry, shown: Entry) =>
+  (["text", "owner", "due", "reasons", "sources"] as const).every(
+    (part) => JSON.stringify(entry[part]) === JSON.stringify(shown[part]),
+  );
+
+/** Takes the user's word on an entry, as `Entry::settle` does. */
+const settle = (entry: Entry, words: string | null) => {
+  const before = entry.text;
+  if (words !== null) rewrite(entry, words);
+  if (doubted(entry)) entry.settled = before;
+};
+
 const taskSection = (key: unknown) =>
   done.minutes?.[0]?.sections.find((section) => section.key === key);
 
@@ -992,6 +1091,8 @@ Object.assign(window, {
 const query = new URLSearchParams(window.location.search);
 const signInState = (name: string, fallback: SignIn): SignIn => {
   const value = query.get(name);
+  // `&codex=old`: signed in, but too old to be asked.
+  if (value === "old") return "signed_in";
   return value === "missing" || value === "signed_out" || value === "signed_in"
     ? value
     : fallback;
@@ -1041,6 +1142,38 @@ const readinessNow = (): Readiness => {
             }
           : null,
     };
+  if (
+    config.summary.kind === "claude_cli" ||
+    config.summary.kind === "codex_cli"
+  ) {
+    // Signed out, or not here: the other plan writes, then a model here.
+    const chosen = config.summary.kind === "claude_cli" ? "claude" : "codex";
+    const other = chosen === "claude" ? "codex" : "claude";
+    const writes = (tool: "claude" | "codex") =>
+      signIns[tool] === "signed_in" &&
+      !(tool === "codex" && readiness.codex_old);
+    const ready = writes(chosen);
+    return {
+      ...readiness,
+      claude_cli: signIns.claude !== "missing",
+      codex_cli: signIns.codex !== "missing",
+      summary_ready: ready,
+      summary_fallback: ready
+        ? null
+        : writes(other)
+          ? {
+              kind: other === "claude" ? "claude_cli" : "codex_cli",
+              model: "",
+            }
+          : readiness.ollama_models[0]
+            ? {
+                kind: "ollama",
+                base_url: "http://localhost:11434",
+                model: readiness.ollama_models[0],
+              }
+            : null,
+    };
+  }
   if (!keyMissing) return readiness;
   return {
     ...readiness,
@@ -1085,6 +1218,26 @@ let backlogLeft = 7;
 let atLogin =
   new URLSearchParams(window.location.search).get("atLogin") !== "off";
 const trashedRows: MeetingSummary[] = [];
+
+/** A model's download as the app reports it: progress, then its end;
+ *  `&download=fail` makes it fail half way. */
+async function pretendDownload(id: string, done: () => void) {
+  for (let percent = 0; percent < 100; percent += 10) {
+    if (percent === 50 && query.get("download") === "fail")
+      throw "could not reach the download server";
+    await emit("model-download-progress", {
+      model_id: id,
+      percentage: percent,
+      downloaded: percent * 1.4e6,
+      total: 1.4e8,
+      bytes_per_sec: percent > 0 ? 2e6 : null,
+    });
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+  }
+  done();
+  await emit("model-download-complete", id);
+  return null;
+}
 
 mockIPC(
   (command, payload) => {
@@ -1182,11 +1335,20 @@ mockIPC(
           return Promise.reject(
             "Ollama is not running at http://localhost:11434",
           );
+        // Nothing said backs this one.
+        if (question.includes("다시"))
+          return {
+            text: "다음 주 화요일 오전 10시에 다시 보기로 했습니다.",
+            found: true,
+            sources: [],
+            unsupported: true,
+          };
+        const source = done.minutes?.[0]?.sections[0]?.entries[0]?.sources[0];
         return {
-          text: "다음 주 화요일 오전 10시에 다시 보기로 했습니다.",
+          text: "신발장 도면을 다시 그려 금요일까지 보내기로 했습니다.",
           found: true,
-          sources: [],
-          unsupported: true,
+          sources: source ? [source] : [],
+          unsupported: false,
         };
       }
       case "seogi_try_summary":
@@ -1261,6 +1423,8 @@ mockIPC(
       case "seogi_add_to_vocabulary":
         return (args.terms as string[]).length;
       case "plugin:dialog|open":
+        if ((args.options as { directory?: boolean }).directory)
+          return "/Users/me/Documents/새 회의 보관";
         return [
           "/Users/me/Documents/견적서.pdf",
           "/Users/me/Documents/현장 사진.jpg",
@@ -1342,12 +1506,21 @@ mockIPC(
       }
       case "seogi_edit_task": {
         const entry = taskSection(args.section)?.entries[Number(args.index)];
-        if (entry) {
-          const text = String(args.text).trim();
-          const written = entry.original ?? entry.text;
-          entry.original = written !== text && !entry.added ? written : null;
-          entry.text = text;
+        if (entry) rewrite(entry, String(args.text));
+        return null;
+      }
+      case "seogi_settle_check":
+      case "seogi_reopen_check": {
+        const entry = taskSection(args.section)?.entries[Number(args.index)];
+        if (!entry || !readsAs(entry, args.shown as Entry))
+          return Promise.reject("[seogi:changed]");
+        if (command === "seogi_settle_check") {
+          settle(entry, args.text === null ? null : String(args.text));
+        } else if (typeof entry.settled === "string") {
+          rewrite(entry, entry.settled);
+          entry.settled = null;
         }
+        void emit("meeting-changed", { id: done.id });
         return null;
       }
       case "seogi_remove_task": {
@@ -1555,8 +1728,20 @@ mockIPC(
         return null;
       case "seogi_download_dictation_model":
         return null;
-      case "seogi_pull_summary_model":
+      case "plugin:opener|open_url":
+        // Ollama's page: installed and running a few seconds later.
+        window.setTimeout(() => (readiness.ollama_running = true), 4000);
+        return null;
       case "seogi_download_diarizer":
+        return pretendDownload(SPEAKER_MODEL, () => {
+          readiness.diarizer_ready = true;
+        });
+      case "seogi_download_speech_model":
+        return pretendDownload(String(args.model), () => {
+          readiness.speech_model_ready = true;
+          readiness.speech_model_stand_in = null;
+        });
+      case "seogi_pull_summary_model":
         // A download takes a while; `&download=fail` makes it fail.
         return new Promise((resolve, reject) =>
           window.setTimeout(
@@ -1572,9 +1757,13 @@ mockIPC(
         return config;
       case "seogi_templates":
         return templates;
+      case "seogi_ollama_answers":
+        return readiness.ollama_running;
       case "seogi_readiness":
-        return readinessNow();
+        return { ...readinessNow(), summary_way: { ...config.summary } };
       case "seogi_meetings":
+        // The home counts what is left to check, as the backend does.
+        meetings[0].to_check = doubtCount(done.minutes?.[0]?.sections ?? []);
         return isRecording
           ? [
               summary({
@@ -1669,15 +1858,6 @@ mockIPC(
           "claude-haiku-5-5",
           "claude-fable-5-2",
         ];
-      case "seogi_ask": {
-        const source = done.minutes?.[0]?.sections[0]?.entries[0]?.sources[0];
-        return {
-          text: "신발장 도면을 다시 그려 금요일까지 보내기로 했습니다.",
-          found: true,
-          sources: source ? [source] : [],
-          unsupported: false,
-        };
-      }
       case "plugin:macos-permissions|check_microphone_permission":
         return micAllowed;
       case "plugin:macos-permissions|check_accessibility_permission":
