@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import type { Meeting, Provider, Readiness, SignIns } from "@/bindings";
 import {
   allMissing,
+  justDone,
   mayTranscribeAgain,
   minutesWait,
   missingNow,
@@ -159,6 +160,22 @@ assert.equal(
 );
 assert.equal(nothingWrites({ ...noAi, summary_key_check: "unchecked" }), false);
 assert.equal(nothingWrites({ ...noAi, summary_key_check: "no_credit" }), true);
+
+// A meeting that was on its way is done; not one that was already, nor one
+// seen for the first time.
+const at = (id: string, status: Meeting["status"]) => ({ id, status });
+assert.equal(justDone([at("a", "working")], [at("a", "done")]), true);
+assert.equal(justDone([at("a", "transcribed")], [at("a", "done")]), true);
+assert.equal(justDone([at("a", "working")], [at("a", "transcribed")]), false);
+assert.equal(justDone([at("a", "done")], [at("a", "done")]), false);
+assert.equal(justDone([], [at("a", "done")]), false);
+assert.equal(
+  justDone(
+    [at("a", "done"), at("b", "working")],
+    [at("a", "done"), at("b", "working")],
+  ),
+  false,
+);
 
 // Minutes made without the speaker model.
 const unsplit = {

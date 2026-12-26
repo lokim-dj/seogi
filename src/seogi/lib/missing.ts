@@ -3,7 +3,14 @@
 // minutes made without the model that tells speakers apart, and the first
 // run's line about who writes the minutes.
 
-import type { Config, Meeting, Provider, Readiness, SignIns } from "@/bindings";
+import type {
+  Config,
+  Meeting,
+  MeetingSummary,
+  Provider,
+  Readiness,
+  SignIns,
+} from "@/bindings";
 import { fromText } from "./sound";
 import { LOCAL, sameWay, type Mode } from "./summary";
 
@@ -85,6 +92,18 @@ export function nothingWrites(
     !readiness.summary_fallback &&
     readiness.summary_key_check !== "unchecked"
   );
+}
+
+/** Whether a meeting seen on its way is done now. Its minutes may tell that
+ *  something can write them after all. */
+export function justDone(
+  before: Pick<MeetingSummary, "id" | "status">[],
+  now: Pick<MeetingSummary, "id" | "status">[],
+): boolean {
+  const onTheWay = new Set(
+    before.filter((m) => m.status !== "done").map((m) => m.id),
+  );
+  return now.some((m) => m.status === "done" && onTheWay.has(m.id));
 }
 
 /** Everything missing that the settings need, the worst first. */

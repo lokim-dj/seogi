@@ -5,7 +5,12 @@
 import { create } from "zustand";
 import { microphoneAllowed } from "./lib/microphone";
 import { oneAtATime } from "./lib/latest";
-import { SPEAKER_MODEL, type Missing } from "./lib/missing";
+import {
+  justDone,
+  nothingWrites,
+  SPEAKER_MODEL,
+  type Missing,
+} from "./lib/missing";
 import { downloadAsked, downloadEnded, noSpace } from "./lib/speech";
 import {
   commands,
@@ -206,7 +211,15 @@ export const useSeogi = create<Seogi>((set, get) => ({
   },
 
   refreshMeetings: async () => {
-    set({ meetings: await commands.seogiMeetings() });
+    const now = await commands.seogiMeetings();
+    const { meetings: before, readiness, refreshReadiness } = get();
+    set({ meetings: now });
+    // Said that nothing can write minutes, and here are some: a key topped
+    // up, or a sign-in made elsewhere. Looked at now, or the home would say
+    // so above them for as long as the window stays in front.
+    if (readiness && nothingWrites(readiness) && justDone(before, now)) {
+      void refreshReadiness();
+    }
   },
 
   refreshSetup: async () => {
