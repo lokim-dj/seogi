@@ -530,6 +530,7 @@ function SpeakerList({
           <NamePicker
             meeting={meeting}
             current={speaker.name}
+            disabled={working}
             onPick={(name) => void give(speaker, name)}
           />
         </div>

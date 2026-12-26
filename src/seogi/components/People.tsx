@@ -43,10 +43,12 @@ export function unique(names: string[], leaveOut: string[] = []): string[] {
 /** A small name key: pressing it chooses the name. */
 function NameKey({
   name,
+  disabled = false,
   onPress,
   onRemove,
 }: {
   name: string;
+  disabled?: boolean;
   onPress?: () => void;
   onRemove?: () => void;
 }) {
@@ -57,6 +59,7 @@ function NameKey({
         <button
           type="button"
           className="hit p-0 border-0 bg-transparent"
+          disabled={disabled}
           onClick={onPress}
         >
           {name}
@@ -80,19 +83,22 @@ function NameKey({
   );
 }
 
-/** A name not on any list, typed once. */
+/** A name not on any list, typed once. While disabled it can still be typed
+ *  and is kept, to be added after. */
 function NewName({
   onAdd,
   autoFocus = false,
+  disabled = false,
 }: {
   onAdd: (name: string) => void;
   autoFocus?: boolean;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation(NS);
   const [name, setName] = useState("");
   const add = () => {
     const wanted = name.trim();
-    if (!wanted) return;
+    if (!wanted || disabled) return;
     onAdd(wanted);
     setName("");
   };
@@ -111,7 +117,7 @@ function NewName({
         className="ul !w-[120px] !min-h-[24px] !py-0.5 text-[13.5px]"
       />
       {name.trim() ? (
-        <button type="button" className="lnk" onClick={add}>
+        <button type="button" className="lnk" disabled={disabled} onClick={add}>
           {t("people.add")}
         </button>
       ) : null}
@@ -230,6 +236,7 @@ export function NamePicker({
   current,
   onPick,
   more = [],
+  disabled = false,
   children,
 }: {
   meeting: Meeting;
@@ -238,6 +245,8 @@ export function NamePicker({
   onPick: (name: string) => void;
   /** Names typed a moment ago, offered as keys after the people. */
   more?: string[];
+  /** A name is being saved: none can be given until it is. */
+  disabled?: boolean;
   /** More keys after the names, such as "모르겠어요". */
   children?: ReactNode;
 }) {
@@ -245,9 +254,14 @@ export function NamePicker({
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {people.map((name) => (
-        <NameKey key={name} name={name} onPress={() => onPick(name)} />
+        <NameKey
+          key={name}
+          name={name}
+          disabled={disabled}
+          onPress={() => onPick(name)}
+        />
       ))}
-      <NewName onAdd={onPick} />
+      <NewName onAdd={onPick} disabled={disabled} />
       {children}
     </div>
   );
