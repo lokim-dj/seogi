@@ -10,7 +10,7 @@ import android.media.MediaRecorder
 import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
-import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -245,6 +245,8 @@ class RecorderService : LifecycleService() {
     private fun stopBecause(why: Int) {
         if (_state.value !is RecState.Recording) return
         Notifications.recordingStopped(this, why)
+        // Notifications are optional: without them the app says it when it is next in front.
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) _error.value = why
         finish()
     }
 

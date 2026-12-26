@@ -57,7 +57,7 @@
     <string name="guide_account_none">컴퓨터 서기에도 폰에서 로그인할 구글 계정과 같은 계정을 연결해 주세요.</string>
     <string name="guide_already">이미 깔았다면: 컴퓨터 서기 설정에서 같은 구글 계정을 연결했는지, 최신 판인지 봐 주세요.</string>
     <string name="onb_title">시작하기 전에\n네 가지만 여쭐게요</string>
-    <string name="onb_lead">회의를 폰에 녹음하고, 끝나면 내 구글 드라이브로 넘기는 데 필요한 것만.</string>
+    <string name="onb_lead">마이크만 허용하면 시작할 수 있어요. 나머지는 건너뛰어도 녹음돼요.</string>
     <string name="onb_mic">마이크</string>
     <string name="onb_mic_why">회의를 녹음합니다.</string>
     <string name="onb_notif">알림</string>
