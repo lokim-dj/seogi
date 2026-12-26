@@ -240,8 +240,12 @@ pub fn minutes_markdown(
         )
         .collect();
     let folded = !rest.is_empty() || !marks_ms.is_empty();
+    // Its own tags stay outside what is made text; a tag in the words is not
+    // told from them once they are in one string.
+    let mut done = String::new();
     if folded {
-        out.push_str("<details>\n<summary>자세히</summary>\n\n");
+        done = only_text(&out) + "<details>\n<summary>자세히</summary>\n\n";
+        out.clear();
     }
     for section in &rest {
         out.push_str(&section_markdown(section));
@@ -281,7 +285,9 @@ pub fn minutes_markdown(
     }
 
     if folded {
-        out.push_str("</details>\n\n");
+        done.push_str(&only_text(&out));
+        done.push_str("</details>\n\n");
+        out.clear();
     }
 
     out.push_str("---\n\n");
@@ -353,7 +359,7 @@ pub fn minutes_markdown(
     }
     out.push_str(&made.join(" · "));
     out.push('\n');
-    let out = only_text(&out);
+    let out = done + &only_text(&out);
     if transcript.timed() {
         out
     } else {
@@ -363,20 +369,22 @@ pub fn minutes_markdown(
 
 /// `markdown` with nothing in it that a viewer would get from elsewhere: a
 /// picture ("![…](…)") or an HTML tag in the words is written so that it
-/// reads as the text it is. The document itself uses no picture, and only the
-/// tags it folds with. The transcript is not touched.
+/// reads as the text it is. The document itself uses no picture, and adds the
+/// tags it folds with after this. The transcript is not touched.
 fn only_text(markdown: &str) -> String {
-    use regex::{Captures, Regex};
+    use regex::Regex;
     use std::sync::LazyLock;
-    static LIVE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"</?(?:details|summary)>|!\[|<[/!?A-Za-z]").expect("a valid pattern")
-    });
-    LIVE.replace_all(markdown, |found: &Captures<'_>| match &found[0] {
-        "![" => "!\\[".to_string(),
-        own if own.ends_with('>') => own.to_string(),
-        tag => format!("\\{tag}"),
-    })
-    .into_owned()
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"<([/!?A-Za-z])").expect("a valid pattern"));
+    // Not "\<": a backslash in the words before it would undo that.
+    TAG.replace_all(&markdown.replace("![", "!\\["), "&lt;$1")
+        .into_owned()
+}
+
+/// The minutes document for a plain text file, where what [`only_text`]
+/// writes for a viewer would be read as it stands.
+pub fn as_said(markdown: &str) -> String {
+    markdown.replace("!\\[", "![").replace("&lt;", "<")
 }
 
 /// `markdown` without the times it gives (`` `00:12:34` ``): those of words
@@ -1164,19 +1172,40 @@ mod tests {
     #[test]
     fn a_picture_in_the_words_is_only_text() {
         let (mut minutes, mut transcript) = sample();
-        let said =
-            "![도면](https://example.com/a.png) <img src=\"https://example.com/b.png\"> 3 < 5";
+        let said = "![도면](https://example.com/a.png) <img src=\"https://example.com/b.png\"> \
+                    \\<img src=https://example.com/c.png> 3 < 5";
         minutes.sections[0].entries[0].text = said.into();
-        minutes.summary = "![[https://example.com/c.png]]".into();
+        // A line that starts with a tag of the document's own.
+        let folded =
+            "<details>\n<summary><img src=https://example.com/d.png></summary>\n</details>";
+        minutes.summary = format!("![[https://example.com/e.png]]\n\n{folded}");
+        for section in &mut minutes.sections {
+            for entry in &mut section.entries {
+                for quote in &mut entry.sources {
+                    quote.quote = said.into();
+                }
+            }
+        }
         transcript.segments[0].text = said.into();
         let markdown = minutes_markdown(&minutes, &transcript, &Header::default(), &[70_000]);
         assert!(!markdown.contains("!["), "{markdown}");
-        assert!(!markdown.contains(" <img"), "{markdown}");
-        // Still there to read, and the document's own folding still folds.
-        assert!(markdown.contains("!\\[도면](https://example.com/a.png) \\<img src="));
-        assert!(markdown.contains("3 < 5"));
-        assert!(markdown.contains("<details>\n<summary>자세히</summary>"));
-        assert!(markdown.contains("</details>"));
+        // The only tags are the ones the document folds with.
+        let tags: Vec<&str> = markdown
+            .match_indices('<')
+            .map(|(at, _)| markdown[at..].split_inclusive('>').next().unwrap())
+            .filter(|tag| !tag.starts_with("< "))
+            .collect();
+        assert_eq!(
+            tags,
+            ["<details>", "<summary>", "</summary>", "</details>"],
+            "{markdown}"
+        );
+        assert!(markdown.contains("<details>\n<summary>자세히</summary>\n\n"));
+        // Still there to read, as it was said.
+        assert!(markdown.contains("!\\[도면](https://example.com/a.png) &lt;img src="));
+        let plain = as_said(&markdown);
+        assert!(plain.contains(said), "{plain}");
+        assert!(plain.contains(folded), "{plain}");
     }
 
     #[test]

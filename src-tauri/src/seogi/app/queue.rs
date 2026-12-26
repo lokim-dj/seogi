@@ -443,9 +443,11 @@ impl Secretary {
             return;
         };
         let minutes = folder.join(store::MINUTES_NAME);
-        for ending in ["md", "txt"] {
-            let copy = beside.join(format!("{name} 회의록.{ending}"));
-            if let Err(e) = std::fs::copy(&minutes, &copy) {
+        let copy = |ending: &str| beside.join(format!("{name} 회의록.{ending}"));
+        let text = std::fs::read_to_string(&minutes)
+            .and_then(|text| std::fs::write(copy("txt"), crate::seogi::render::as_said(&text)));
+        for left in [std::fs::copy(&minutes, copy("md")).map(drop), text] {
+            if let Err(e) = left {
                 warn!(
                     "Could not leave the minutes of {} beside its recording: {e}",
                     meeting.id
