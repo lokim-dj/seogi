@@ -55,9 +55,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
 
 use anyhow::{anyhow, bail, Result};
 use log::{info, warn};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -68,7 +70,7 @@ use super::templates::{SectionKind, Template, DEFAULT_TEMPLATE, OPEN_SECTION, SO
 use super::transcript::{clock, Segment, Transcript};
 // The parts below reach these as `super::amounts` and so on, as they did
 // when they were in this file.
-use super::{amounts, claims, facts, feedback};
+use super::{amounts, claims, facts, feedback, numbers};
 
 mod checks;
 mod choices;
@@ -291,7 +293,23 @@ fn wording(text: &str) -> String {
 /// A task's words for a tick: its letters and digits ([`bare`]), and beside
 /// them its [`figures`], so "1.5%" is not "15%".
 fn told(text: &str) -> (String, Vec<String>) {
-    (bare(text), figures(text))
+    let text = plainly_figured(text);
+    (bare(&text), figures(&text))
+}
+
+/// `text` with its figures written one way: number words as digits ("두 장"
+/// is "2장"), a unit joined to the figure before it ("10 %" is "10%"), and a
+/// hyphen that only ties a word to a figure left out ("도면-3장" is "도면
+/// 3장"; the one of "-5도" is part of the figure). For ticks only: an answer
+/// holds for the same [`wording`].
+fn plainly_figured(text: &str) -> String {
+    static APART: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\d)\s+([%‰°℃㎡])").expect("a valid pattern"));
+    static TIED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\p{Alphabetic})[-–—](\d)").expect("a valid pattern"));
+    let text = numbers::spoken_to_digits(text);
+    let text = APART.replace_all(&text, "$1$2");
+    TIED.replace_all(&text, "$1 $2").into_owned()
 }
 
 /// The amounts in a text with the marks that are part of them ("1.5%",
@@ -321,12 +339,18 @@ fn figures(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether two texts give the same amounts, in whatever order.
-fn figures_agree(one: &str, other: &str) -> bool {
-    let (mut one, mut other) = (figures(one), figures(other));
-    one.sort_unstable();
-    other.sort_unstable();
-    one == other
+/// Whether two texts give different amounts: each has one the other has not.
+/// An amount only one of them gives was left out or added, not changed.
+fn figures_clash(one: &str, other: &str) -> bool {
+    let (mut one, mut other) = (told(one).1, told(other).1);
+    one.retain(|figure| match other.iter().position(|o| o == figure) {
+        Some(at) => {
+            other.remove(at);
+            false
+        }
+        None => true,
+    });
+    !one.is_empty() && !other.is_empty()
 }
 
 /// A new entry id: 12 hex characters from the system's randomness (the
@@ -702,8 +726,8 @@ impl Minutes {
     ///
     /// - a task ticked off, changed or taken out is found here by the same
     ///   words and owner, or else by a line both rest on, words alike (the
-    ///   draft and the minutes word the same task differently) and the same
-    ///   figures, and is ticked, given the user's words, or taken out here;
+    ///   draft and the minutes word the same task differently) and no figure
+    ///   changed ([`figures_clash`]), and is ticked, given the user's words, or taken out here;
     /// - a doubt settled, in any section, is found the same way and settled
     ///   here only where the answer surely holds, as in
     ///   [`carry_settled`](Self::carry_settled); told otherwise, it is put
@@ -782,7 +806,7 @@ impl Minutes {
                     } else if shared > 0.0
                         && alike >= DRAFT_ALIKE
                         && (only_answered
-                            || worded.iter().any(|text| figures_agree(text, &new.text)))
+                            || worded.iter().any(|text| !figures_clash(text, &new.text)))
                         && !untouched.iter().any(|other| {
                             new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
                         })
@@ -1859,7 +1883,7 @@ mod tests {
 
     /// Amounts that are the same letters and digits once their marks are
     /// dropped, and are not the same amount.
-    const OTHER_AMOUNTS: [(&str, &str); 8] = [
+    const OTHER_AMOUNTS: [(&str, &str); 9] = [
         ("계약금은 1.5%", "계약금은 15%"),
         ("거실은 8.5평", "거실은 85평"),
         ("공사는 2~3일", "공사는 23일"),
@@ -1868,6 +1892,7 @@ mod tests {
         ("할인은 15%", "할인은 15"),
         ("할인은 15 %", "할인은 15"),
         ("배선은 10M", "배선은 10m"),
+        ("문은 두 짝", "문은 세 짝"),
     ];
 
     #[test]
@@ -1938,6 +1963,9 @@ mod tests {
             ("도면 - 금요일", "도면 금요일"),
             ("계약금 3,000만원", "계약금 3000만원"),
             ("도면(3장)", "도면 3장"),
+            ("도면-3장", "도면 3장"),
+            ("할인 10 % 확인", "할인 10% 확인"),
+            ("도면 두 장 보내기", "도면 2장 보내기"),
         ] {
             for (seen, new) in [(one, other), (other, one)] {
                 let mut ticked = doubted(seen, 1_000);
@@ -2022,6 +2050,42 @@ mod tests {
         );
         assert_eq!(section.removed.len(), 1);
         assert_eq!(section.removed[0].entry.text, "도면 2장 보내기");
+    }
+
+    /// A figure one text leaves out is no reason to tell two tasks apart; a
+    /// figure each has and the other has not is, said in words or not.
+    #[test]
+    fn a_figure_left_out_keeps_a_tick_and_another_figure_does_not() {
+        for (seen, new, same) in [
+            (
+                "현관 타일 견적서 3장 보내기",
+                "현관 타일 견적서를 보내기",
+                true,
+            ),
+            (
+                "현관 타일 견적서 보내기",
+                "현관 타일 견적서를 3장 보내기",
+                true,
+            ),
+            ("현관 도면 두 장 보내기", "현관 도면을 2장 보내기", true),
+            ("현관 도면 두 장 보내기", "현관 도면을 세 장 보내기", false),
+            (
+                "현관 도면 2장 3일에 보내기",
+                "현관 도면을 2장 5일에 보내기",
+                false,
+            ),
+            ("현관 온도 -5도 맞추기", "현관 온도를 5도 맞추기", false),
+        ] {
+            let mut ticked = doubted(seen, 1_000);
+            ticked.done = true;
+            let mut draft = tasks_and_decisions(vec![ticked], vec![]);
+            draft.draft = true;
+            let mut minutes = tasks_and_decisions(vec![doubted(new, 1_000)], vec![]);
+            minutes.carry_from_draft(&draft);
+            let entries = &minutes.sections[0].entries;
+            assert_eq!(entries[0].done, same, "{seen} / {new}");
+            assert_eq!(entries.len(), if same { 1 } else { 2 }, "{seen} / {new}");
+        }
     }
 
     /// A line told exactly as one of the draft is that one, whatever was
