@@ -29,6 +29,7 @@ const MAX_OCCURRENCES: usize = 400;
 const MAX_STEPS: usize = 200_000;
 /// The most times a day an event may repeat: every quarter of an hour.
 const MAX_A_DAY: usize = 96;
+const MINUTES_A_DAY: usize = 24 * 60;
 /// The most that is read of one event's rules and exceptions, in bytes:
 /// about fifteen thousand dates.
 const MAX_RECURRENCE_LEN: usize = 256 * 1024;
@@ -606,16 +607,29 @@ fn is_reasonable(rule: &rrule::RRule) -> bool {
     use rrule::Frequency;
     // The parts a rule leaves out are filled in from the event's start,
     // except the hours of an hourly rule: those are all of them.
-    let hours = match rule.get_freq() {
-        Frequency::Secondly | Frequency::Minutely => return false,
+    let minutes = rule.get_by_minute().len().max(1);
+    let times = match rule.get_freq() {
+        Frequency::Secondly => return false,
         // "The second of each hour's one time" is never found, and is
         // looked for hour by hour.
-        Frequency::Hourly if !rule.get_by_set_pos().is_empty() => return false,
-        Frequency::Hourly if rule.get_by_hour().is_empty() => 24,
-        _ => rule.get_by_hour().len(),
+        Frequency::Hourly | Frequency::Minutely if !rule.get_by_set_pos().is_empty() => {
+            return false
+        }
+        Frequency::Minutely => {
+            let every = usize::from(rule.get_interval()).max(1);
+            // The hours and minutes such a rule names only leave times out,
+            // and are looked for until the times of day come round again.
+            let named = !(rule.get_by_hour().is_empty() && rule.get_by_minute().is_empty());
+            let come_round = (1..=MINUTES_A_DAY).find(|n| n * every % MINUTES_A_DAY == 0);
+            if named && come_round.is_none_or(|n| n > MAX_A_DAY) {
+                return false;
+            }
+            MINUTES_A_DAY.div_ceil(every)
+        }
+        Frequency::Hourly if rule.get_by_hour().is_empty() => 24 * minutes,
+        _ => rule.get_by_hour().len() * minutes,
     };
-    let a_day = hours * rule.get_by_minute().len().max(1) * rule.get_by_second().len().max(1);
-    a_day <= MAX_A_DAY
+    times * rule.get_by_second().len().max(1) <= MAX_A_DAY
 }
 
 /// The starts of a repeating event between `from_ms` and `to_ms`. An error
@@ -736,6 +750,55 @@ pub fn events_of(calendars: &[String], from_ms: i64, to_ms: i64) -> Vec<Event> {
         .collect();
     events.sort_by_key(|event| event.start_ms);
     events
+}
+
+/// How far around the time they are read the events of [`Calendars`] are
+/// picked out: from an hour before (a meeting that has just begun) to eight
+/// days after (the week the home looks ahead, and a day to spare).
+const NEAR_BEFORE_MS: i64 = 3_600_000;
+const NEAR_AFTER_MS: i64 = 8 * 24 * 3_600_000;
+
+/// The calendars as they were last read, with the events around that time
+/// already picked out. The reminders look every twenty seconds, and going
+/// through every repeat rule each time adds up: a calendar may hold any
+/// number of events that are slow to go through, and they may not hold up
+/// or push out the ordinary ones.
+#[derive(Debug, Default)]
+pub struct Calendars {
+    texts: Vec<String>,
+    near: Vec<Event>,
+    /// The time `near` covers, in milliseconds.
+    covers: std::ops::Range<i64>,
+}
+
+impl Calendars {
+    /// `texts` as read at `now_ms`. This is where the time goes; call it
+    /// from a thread nothing waits for.
+    pub fn read(texts: Vec<String>, now_ms: i64) -> Self {
+        let covers = now_ms - NEAR_BEFORE_MS..now_ms + NEAR_AFTER_MS;
+        Self {
+            near: events_of(&texts, covers.start, covers.end),
+            texts,
+            covers,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty()
+    }
+
+    /// The events that take place, in part, between `from_ms` and `to_ms`,
+    /// earliest first.
+    pub fn events(&self, from_ms: i64, to_ms: i64) -> Vec<Event> {
+        if !(self.covers.contains(&from_ms) && self.covers.contains(&to_ms)) {
+            return events_of(&self.texts, from_ms, to_ms);
+        }
+        self.near
+            .iter()
+            .filter(|event| event.end_ms >= from_ms && event.start_ms <= to_ms)
+            .cloned()
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -875,6 +938,18 @@ END:VCALENDAR\r\n";
                 "DTSTART;TZID=Asia/Seoul:20200101T000000",
                 vec!["RRULE:FREQ=HOURLY;INTERVAL=2"],
             ),
+            (
+                "DTSTART;TZID=Asia/Seoul:20250101T090000",
+                vec!["RRULE:FREQ=MINUTELY;INTERVAL=30;BYHOUR=9,10,11"],
+            ),
+            (
+                "DTSTART;TZID=Asia/Seoul:20250101T090000",
+                vec!["RRULE:FREQ=MINUTELY;INTERVAL=1440"],
+            ),
+            (
+                "DTSTART;TZID=Asia/Seoul:20261101T000000",
+                vec!["RRULE:FREQ=MINUTELY;INTERVAL=15;UNTIL=20261103T000000Z"],
+            ),
         ] {
             let raw = repeating(start, &rules);
             let whole: rrule::RRuleSet = format!("{start}\n{}", rules.join("\n")).parse().unwrap();
@@ -916,6 +991,16 @@ END:VCALENDAR\r\n";
         for (start, rules) in [
             (epoch, vec!["RRULE:FREQ=SECONDLY".to_string()]),
             (epoch, vec!["RRULE:FREQ=MINUTELY".to_string()]),
+            (epoch, vec!["RRULE:FREQ=MINUTELY;INTERVAL=14".to_string()]),
+            (epoch, vec!["RRULE:FREQ=MINUTELY;INTERVAL=15".to_string()]),
+            (
+                epoch,
+                vec!["RRULE:FREQ=MINUTELY;INTERVAL=30;BYHOUR=5;BYSETPOS=2".to_string()],
+            ),
+            (
+                epoch,
+                vec!["RRULE:FREQ=MINUTELY;INTERVAL=1439;BYHOUR=3;BYMINUTE=7".to_string()],
+            ),
             (
                 epoch,
                 vec!["RRULE:FREQ=SECONDLY;BYHOUR=3;BYMINUTE=0;BYSECOND=0".to_string()],
@@ -947,7 +1032,16 @@ END:VCALENDAR\r\n";
             );
         }
         // Rules that never match end by themselves, with nothing found.
-        for freq in ["HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"] {
+        for freq in [
+            "MINUTELY;INTERVAL=15",
+            "MINUTELY;INTERVAL=17",
+            "MINUTELY;INTERVAL=45;BYHOUR=3",
+            "HOURLY",
+            "DAILY",
+            "WEEKLY",
+            "MONTHLY",
+            "YEARLY",
+        ] {
             let rule = format!("RRULE:FREQ={freq};BYMONTH=2;BYMONTHDAY=30");
             let raw = if freq == "WEEKLY" {
                 repeating(epoch, &["RRULE:FREQ=WEEKLY;BYMONTH=2;BYDAY=MO;BYSETPOS=50"])
@@ -973,6 +1067,51 @@ RRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n",
         let read = events_between(&ics, from, to);
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].start_ms, seoul(11, 24, 14, 0));
+    }
+
+    /// The events around now are picked out once, when the calendars are
+    /// read, and are the ones going through the rules again would give.
+    /// Many slow rules cost once, and an ordinary event stays among them.
+    #[test]
+    fn slow_events_cost_once_and_push_nothing_out() {
+        const DAY_MS: i64 = 24 * 3_600_000;
+        let slow: String = (0..30)
+            .map(|i| {
+                format!(
+                    "BEGIN:VEVENT\r\nUID:slow{i}\r\nSUMMARY:slow\r\n\
+DTSTART:19700101T000000Z\r\nDTEND:19700101T010000Z\r\n\
+RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\n"
+                )
+            })
+            .collect();
+        let texts = vec![
+            format!("BEGIN:VCALENDAR\r\n{slow}END:VCALENDAR\r\n"),
+            CALENDAR.into(),
+        ];
+        let now = seoul(11, 23, 9, 0);
+        let started = std::time::Instant::now();
+        let calendars = Calendars::read(texts.clone(), now);
+        println!("read: {:?}", started.elapsed());
+
+        let started = std::time::Instant::now();
+        for _ in 0..1_000 {
+            let near = calendars.events(now, now + 7 * DAY_MS);
+            assert!(near.iter().any(|event| event.uid == "weekly"));
+        }
+        let took = started.elapsed();
+        println!("a thousand looks: {took:?}");
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+
+        for (from, to) in [
+            (now, now + 7 * DAY_MS),
+            (now - 5 * 60_000, now + 10 * 60_000),
+            (seoul(11, 23, 14, 30), seoul(11, 23, 14, 40)),
+            // Further than what was picked out: read from the rules.
+            (now - 20 * DAY_MS, now + 20 * DAY_MS),
+        ] {
+            assert_eq!(calendars.events(from, to), events_of(&texts, from, to));
+        }
+        assert!(Calendars::default().events(now, now).is_empty());
     }
 
     #[test]

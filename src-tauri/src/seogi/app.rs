@@ -273,7 +273,7 @@ pub struct Secretary {
     /// Held while the app restarts for a new version: no recording starts.
     restart_gate: RestartGate,
     /// The user's calendars as iCalendar text, as last read.
-    calendars: Mutex<Vec<String>>,
+    calendars: Mutex<Arc<calendar::Calendars>>,
     /// Set to have the calendars read again now.
     calendars_stale: std::sync::atomic::AtomicBool,
     /// The calendars are being read right now.
@@ -545,7 +545,7 @@ impl Secretary {
             wake: (Mutex::new(true), Condvar::new()),
             recording: Mutex::new(None),
             restart_gate: RestartGate::default(),
-            calendars: Mutex::new(Vec::new()),
+            calendars: Mutex::default(),
             calendars_stale: std::sync::atomic::AtomicBool::new(true),
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
