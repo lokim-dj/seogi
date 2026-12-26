@@ -501,7 +501,11 @@ export default function Settings() {
             way: fallbackWay,
           })
         : mode !== "local" && readiness
-          ? t("settings.noWay")
+          ? t(
+              readiness.codex_old
+                ? "trouble.summary_codex_old"
+                : "settings.noWay",
+            )
           : null;
 
   const speechPercent = readiness

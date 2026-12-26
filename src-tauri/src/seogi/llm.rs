@@ -473,6 +473,24 @@ pub fn next_way(
     (cannot_use(error) && index + 1 < to_try.len()).then_some(index + 1)
 }
 
+/// The first of `to_try` that would write minutes, going past the ways that
+/// `known` says would only fail (the error each would give), as writing them
+/// goes on after that error ([`next_way`]). `None` when none would.
+pub fn first_to_write<'a>(
+    to_try: &'a [Provider],
+    chosen: &Provider,
+    known: impl Fn(&Provider) -> Option<&'static str>,
+) -> Option<&'a Provider> {
+    let mut index = 0;
+    loop {
+        let way = to_try.get(index)?;
+        let Some(error) = known(way) else {
+            return Some(way);
+        };
+        index = next_way(to_try, index, error, chosen)?;
+    }
+}
+
 /// The furthest ahead a plan's reset is taken to be: a weekly limit's,
 /// with a day to spare. Anything further is read as a mistake.
 pub const MAX_RESET_AHEAD_MS: i64 = 8 * 24 * 3_600_000;
@@ -3225,6 +3243,40 @@ mod tests {
     /// The model on this computer that takes over after a limit is one that
     /// runs here: Ollama's list is read as #213 reads it, so a cloud model
     /// or one answered from a remote host never takes over.
+    /// What is known to fail is gone past as writing the minutes would: a
+    /// chosen Codex too old, or a key with no balance, only to a model here.
+    #[test]
+    fn the_way_that_would_write_is_the_one_writing_ends_at() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let old = |way: &Provider| {
+            matches!(way, Provider::CodexCli { .. }).then_some(codex::WRONG_VERSION)
+        };
+        let writes = |ways: Ways, chosen: &Provider| {
+            first_to_write(&ways.to_try(chosen), chosen, old).map(Provider::label)
+        };
+        assert_eq!(writes(ways(true, true, &["openai"], &[]), &codex), None);
+        assert_eq!(
+            writes(ways(true, true, &[], &["gemma3:12b"]), &codex).as_deref(),
+            Some("ollama gemma3:12b")
+        );
+        // Signed out of Claude, an old Codex is gone past to whatever is next.
+        assert_eq!(writes(ways(false, true, &[], &[]), &claude), None);
+        let key = writes(ways(false, true, &["anthropic"], &[]), &claude);
+        assert_eq!(key, key_way("anthropic").map(|way| way.label()));
+
+        let empty = |way: &Provider| way.costs_per_call().then_some("credit balance");
+        let key = key_way("anthropic").unwrap();
+        let to_try = ways(true, true, &["anthropic"], &[]).to_try(&key);
+        assert_eq!(first_to_write(&to_try, &key, empty), None);
+        let to_try = ways(true, true, &["anthropic"], &["gemma3:12b"]).to_try(&key);
+        assert!(first_to_write(&to_try, &key, empty).is_some_and(Provider::is_local));
+    }
+
     #[test]
     fn the_stand_in_after_a_limit_is_never_a_cloud_model() {
         let claude = Provider::ClaudeCli {

@@ -124,6 +124,13 @@ pub fn still_refused(codex: &Path, error: &str) -> bool {
     })
 }
 
+/// Whether the Codex here is older than [`OLDEST`], so asking it would only
+/// be refused. Starts Codex for its version, a tenth of a second; not known
+/// is not old.
+pub fn too_old(codex: &Path) -> bool {
+    version(codex).is_ok_and(|said| !new_enough(&said))
+}
+
 /// What `codex exec` is started with, the features in `gone` not named.
 fn arguments(gone: &[&str]) -> Vec<&'static str> {
     let mut arguments = vec!["exec"];
@@ -249,6 +256,7 @@ mod tests {
         let error = format!("{:#}", ask(&codex, run).unwrap_err());
         assert!(error.contains(WRONG_VERSION), "{error}");
         assert!(!old.path().join("asked").exists(), "it was asked");
+        assert!(too_old(&codex));
         assert!(still_refused(&codex, &error));
         let updated = tempfile::tempdir().unwrap();
         for version in ["0.180.0", "0.146.0-beta", "0.14"] {
@@ -258,6 +266,8 @@ mod tests {
 
         let new = tempfile::tempdir().unwrap();
         let codex = stand_in(new.path(), "0.200.0", "view_image");
+        assert!(!too_old(&codex));
+        assert!(!too_old(&new.path().join("missing")));
         assert_eq!(ask(&codex, run).unwrap().trim(), "answered");
         let asked = std::fs::read_to_string(new.path().join("asked")).unwrap();
         let asked: Vec<&str> = asked.lines().collect();

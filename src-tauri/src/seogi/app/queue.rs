@@ -2,7 +2,7 @@
 //! again later when a step fails.
 
 use super::*;
-use crate::seogi::key_check::{key_of, Checks};
+use crate::seogi::key_check::{key_of, Checks, KeyCheck};
 
 impl Slot {
     /// Whether the queue may take this meeting up now: waiting its turn,
@@ -153,7 +153,7 @@ impl Secretary {
     /// The speech model to transcribe with now: the chosen one, or one that
     /// stands in while it is not on this computer; `None` when no usable
     /// model is here yet.
-    fn speech_model_now(&self) -> Option<SpeechModelNow> {
+    pub(super) fn speech_model_now(&self) -> Option<SpeechModelNow> {
         self.config().speech_model_now(self.model_here())
     }
 
@@ -571,6 +571,32 @@ impl Secretary {
             to_try.push(chosen);
         }
         to_try
+    }
+
+    /// The way that would write minutes now with `chosen` as the setting,
+    /// going past what is known to fail without asking it: a Codex too old,
+    /// and a key that was refused or has nothing left. Also whether such a
+    /// Codex was gone past. Blocks for as long as the tools take to answer.
+    pub fn way_to_write_now(&self, chosen: &Provider) -> (Option<Provider>, bool) {
+        let checks = Checks::new(&self.data_dir);
+        let codex_old = std::cell::Cell::new(false);
+        let to_try = Ways::look(chosen, &|name| super::secrets::has(name)).to_try(chosen);
+        let way = llm::first_to_write(&to_try, chosen, |way| {
+            if matches!(way, Provider::CodexCli { .. }) {
+                codex_old.set(
+                    llm::find_codex_cli().is_some_and(|path| crate::seogi::codex::too_old(&path)),
+                );
+                return codex_old
+                    .get()
+                    .then_some(crate::seogi::codex::WRONG_VERSION);
+            }
+            match checks.get(key_of(way)?)? {
+                KeyCheck::Wrong => Some("invalid api key"),
+                KeyCheck::NoCredit => Some("credit balance"),
+                KeyCheck::Works | KeyCheck::Unchecked => None,
+            }
+        });
+        (way.cloned(), codex_old.get())
     }
 
     /// Puts a name the user gave while the queue held the meeting on the
