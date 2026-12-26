@@ -17,7 +17,7 @@ use super::calendar::{self, Event, TitleRule};
 use super::config::{self, Config};
 use super::dictation::{self, Dictation, DictationStatus};
 use super::edits::Conflict;
-use super::key_check::{self, KeyCheck};
+use super::key_check::{self, key_of, KeyCheck};
 use super::llm::{self, Provider};
 use super::mac_calendar::{self, MacCalendar};
 use super::minutes::Entry;
@@ -548,8 +548,9 @@ pub async fn seogi_banner_action(
 /// Today's calendar events that have not ended.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_today(secretary: State<'_, Arc<Secretary>>) -> Vec<Upcoming> {
-    secretary.today()
+pub async fn seogi_today(secretary: State<'_, Arc<Secretary>>) -> Result<Vec<Upcoming>, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.today())).await
 }
 
 /// Whether a calendar address can be read, before it is saved.
@@ -888,18 +889,6 @@ fn key_provider(chosen: &Provider, name: &str) -> Option<Provider> {
     }
 }
 
-/// The key a way uses, when it uses one.
-fn key_of(provider: &Provider) -> Option<&str> {
-    match provider {
-        Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. }
-            if !key.is_empty() =>
-        {
-            Some(key)
-        }
-        _ => None,
-    }
-}
-
 /// Saves the user's own API key under `name` (`openai`, `anthropic`,
 /// `gemini`) in the operating system's keychain, after asking its company
 /// one tiny question with it. A key the company refuses is not saved; one
@@ -943,7 +932,7 @@ pub async fn seogi_set_key(
             return Ok(check);
         }
         super::secrets::set(&name, &value).map_err(text)?;
-        key_check::Checks::new(secretary.data_dir()).record(&name, check);
+        key_check::Checks::new(secretary.data_dir()).saved(&name, check);
         // Minutes waiting for a way to be written may have one now.
         secretary.minutes_may_go();
         Ok(check)
@@ -991,8 +980,12 @@ pub async fn seogi_ask(
 /// The calendar's events in the next `hours` hours.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_upcoming(secretary: State<'_, Arc<Secretary>>, hours: u32) -> Vec<Event> {
-    secretary.upcoming(hours)
+pub async fn seogi_upcoming(
+    secretary: State<'_, Arc<Secretary>>,
+    hours: u32,
+) -> Result<Vec<Event>, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.upcoming(hours))).await
 }
 
 /// Reads the calendars again now.
@@ -1153,6 +1146,9 @@ pub struct Readiness {
     pub codex_cli: bool,
     /// The model that writes minutes, and whether it can be reached.
     pub summary: String,
+    /// The way all of this was read for: another may have been chosen
+    /// since.
+    pub summary_way: Provider,
     pub summary_ready: bool,
     /// What checking the chosen way's key said; `None` when the way uses no
     /// key, or its key was saved before keys were checked.
@@ -1178,6 +1174,14 @@ pub struct Readiness {
     pub local_inbox: String,
     /// `granted`, `denied`, `not_determined` or `unknown`.
     pub microphone: String,
+}
+
+/// Where Ollama is looked for: the address chosen, or this computer's.
+fn ollama_url(chosen: &Provider) -> &str {
+    match chosen {
+        Provider::Ollama { base_url, .. } => base_url,
+        _ => llm::LOCAL_OLLAMA,
+    }
 }
 
 #[tauri::command]
@@ -1214,13 +1218,9 @@ pub async fn seogi_readiness(
             })
             .collect();
 
-        let ollama_url = match &config.summary {
-            Provider::Ollama { base_url, .. } => base_url.clone(),
-            _ => "http://localhost:11434".to_string(),
-        };
         // Whether Ollama answers and which models it has are two things:
         // a fresh Ollama answers with none, and then the first is offered.
-        let ollama_listing = llm::ollama_listing(&ollama_url);
+        let ollama_listing = llm::ollama_listing(ollama_url(&config.summary));
         let ollama_running = ollama_listing.is_some();
         let ollama_models = ollama_listing.unwrap_or_default();
         let claude_cli = llm::find_claude_cli().is_some();
@@ -1285,6 +1285,7 @@ pub async fn seogi_readiness(
             claude_cli,
             codex_cli,
             summary: config.summary.label(),
+            summary_way: config.summary.clone(),
             summary_ready,
             summary_key_check,
             summary_model_refused: llm::model_refused(&config.summary),
@@ -1309,6 +1310,16 @@ pub async fn seogi_readiness(
 #[specta::specta]
 pub async fn seogi_key_models(provider: Provider) -> Result<Vec<String>, String> {
     off_screen(move || llm::key_models(&provider, &|name| super::secrets::get(name)).map_err(text))
+        .await
+}
+
+/// Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+/// every few seconds while Ollama is being installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_ollama_answers(secretary: State<'_, Arc<Secretary>>) -> Result<bool, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(llm::ollama_listing(ollama_url(&secretary.config().summary)).is_some()))
         .await
 }
 
@@ -1853,11 +1864,13 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
     off_screen(move || {
         let started = std::time::Instant::now();
         let secrets = |name: &str| super::secrets::get(name);
+        let checks = key_check::Checks::new(secretary.data_dir());
+        let key = key_of(&provider).map(|name| (name, checks.key_now(name)));
         let answer = ask_tiny(&provider, &secrets);
         let ms = started.elapsed().as_millis() as u32;
         // A try with a key is a check of it too: one that was refused, or
         // could not be checked when it was saved, says so again here.
-        if let Some(key) = key_of(&provider) {
+        if let Some((name, asked)) = key {
             let check = KeyCheck::from_trouble(
                 answer
                     .as_ref()
@@ -1865,7 +1878,7 @@ pub async fn seogi_try_summary(secretary: State<'_, Arc<Secretary>>) -> Result<S
                     .map(|reason| llm::trouble_code(reason)),
             );
             if check != KeyCheck::Unchecked {
-                key_check::Checks::new(secretary.data_dir()).record(key, check);
+                checks.record(name, asked, check);
             }
         }
         Ok(match answer {

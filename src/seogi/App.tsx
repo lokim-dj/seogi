@@ -18,6 +18,8 @@ import { isDocument } from "./components/DocumentWords";
 import { TrashedNote } from "./components/DeleteMeeting";
 import { useUpdates } from "./components/UpdateNotice";
 import { useSeogi } from "./store";
+import { lookIn } from "./lib/latest";
+import { allMissing, readForChosen } from "./lib/missing";
 import { downloadEnded, downloadProgressed } from "./lib/speech";
 import "./seogi.css";
 
@@ -118,8 +120,13 @@ export default function SeogiApp() {
       },
     );
     const complete = listen<string>("model-download-complete", (event) => {
-      useSeogi.setState((state) => downloadEnded(state, event.payload, false));
-      void refreshSetup();
+      // What is ready is read first: the key to download it must not show
+      // again for the moment in between.
+      void refreshSetup().finally(() =>
+        useSeogi.setState((state) =>
+          downloadEnded(state, event.payload, false),
+        ),
+      );
     });
     const failed = listen<{ model_id: string }>(
       "model-download-failed",
@@ -136,6 +143,35 @@ export default function SeogiApp() {
       void failed.then((off) => off());
     };
   }, [refreshSetup]);
+
+  // Coming back to the window, what was missing may have been set up in the
+  // browser or a terminal meanwhile, and what was ready may be signed out.
+  useEffect(() => {
+    let later: number | undefined;
+    const back = () => {
+      window.clearTimeout(later);
+      const { config, readiness, readinessAt, refreshReadiness } =
+        useSeogi.getState();
+      // Not before the first look, which comes by itself.
+      if (!config || !readinessAt) return;
+      const wait = lookIn(
+        // One that failed, or was for the way chosen before, says nothing.
+        !readiness ||
+          !readForChosen(config, readiness) ||
+          allMissing(config, readiness).length > 0,
+        readinessAt,
+        Date.now(),
+      );
+      if (wait === 0) void refreshReadiness();
+      // Asked again then: it may have been looked at for another reason.
+      else if (wait !== null) later = window.setTimeout(back, wait);
+    };
+    window.addEventListener("focus", back);
+    return () => {
+      window.clearTimeout(later);
+      window.removeEventListener("focus", back);
+    };
+  }, []);
 
   // The menu bar's items that move about the app (macOS).
   useEffect(() => {

@@ -17,6 +17,8 @@ const ko = {
       "고른 정리 방법이 지금 답하지 않습니다. 이 컴퓨터 밖 다른 곳에는 보내지 않았습니다. 잠시 뒤 다시 해 보세요.",
     here_no_answer:
       "고른 정리 방법을 지금 쓸 수 없고, 이 컴퓨터의 모델도 답하지 않았습니다. 설정 › 회의록 정리에서 확인해 주세요.",
+    codex_old:
+      "이 컴퓨터의 Codex 버전으로는 안전하게 물을 수 없습니다. Codex를 업데이트한 뒤 다시 해 보세요. 이미 최신이면 서기를 업데이트해 주세요.",
     busy: "지금 받아쓰거나 정리하는 중입니다. 끝난 뒤 다시 해 보세요.",
     changed: "그 사이에 회의가 바뀌어 하지 않았습니다. 다시 해 보세요.",
     not_transcribed: "아직 받아쓴 글이 없습니다.",
@@ -79,6 +81,8 @@ const ko = {
     retranscribe: "받아쓰기부터 다시",
     againHint:
       "받아쓰기에도 반영하려면 '받아쓰기부터 다시'를 누릅니다. 원본 녹음은 그대로 둡니다.",
+    againNotReady:
+      "받아쓰기 모델과 회의록을 쓸 AI가 준비되면 '받아쓰기부터 다시'를 누를 수 있어요.",
     queued: "다시 하도록 줄을 세웠습니다.",
   },
   documents: {
@@ -94,7 +98,7 @@ const ko = {
     kept: "{{n}}개를 이 회의에 넣었습니다.",
     keptBoth:
       "{{n}}개를 이 회의에 넣고, 용어집에 새로 {{added}}개를 넣었습니다.",
-    failed: "자료를 읽지 못했습니다. {{reason}}",
+    failed: "자료를 읽지 못했습니다. {{reason, trouble}}",
     skipped: "{{file}}: {{why}}",
     why: {
       kind: "읽을 수 있는 자료가 아닙니다 (PDF·글·사진만 읽습니다).",
@@ -327,6 +331,13 @@ const ko = {
     restarting: "다시 켜는 중",
     failed: "설치하지 못했어요. 다시 눌러 주세요.",
   },
+  missing: {
+    speech: "받아쓰기 모델이 없어, 받을 때까지 녹음이 차례를 기다려요",
+    summary: "회의록을 쓸 AI가 준비되지 않아, 지금은 받아쓰기까지만 돼요",
+    summaryNoCredit: "회의록을 쓰는 API 키의 잔액이나 사용 한도가 다 됐어요",
+    speakers: "말한 사람을 나누는 모델이 없어, 누가 말했는지 적지 못해요",
+    openSettings: "설정 열기",
+  },
   speechNotice: {
     title: "더 정확한 받아쓰기 모델이 있어요: {{model}}",
     standIn: "받기 전까지는 {{model}} 모델이 대신 받아써요",
@@ -449,6 +460,8 @@ const ko = {
     summary_offline: "인터넷이 끊겼거나 AI 서버에 닿지 않습니다.",
     summary_unavailable:
       "회의록을 정리할 방법이 없습니다. 로그인하거나 키를 넣으면 바로 씁니다.",
+    summary_codex_old:
+      "이 컴퓨터의 Codex 버전으로는 안전하게 쓸 수 없습니다. Codex를 업데이트하면 알아서 다시 씁니다. 이미 최신이면 서기를 업데이트해 주세요.",
     summary_limit_stopped: "AI 사용 한도에 걸렸습니다.",
     no_speech: "말소리를 찾지 못했습니다.",
     too_short: "너무 짧은 녹음입니다.",
@@ -644,6 +657,9 @@ const ko = {
     notSplitNoModel:
       "말한 사람 나누기 모델이 없어 말한 사람을 나누지 못함 (설정에서 받을 수 있어요)",
     notSplit: "말한 사람 나누기가 실패해 나누지 못함",
+    speakersMissed:
+      "말한 사람을 나누는 모델이 없어, 누가 말했는지 적지 못했어요.",
+    speakersAgain: "누가 말했는지 빠져 있어요. 이제 다시 받아쓰면 나눠 적어요.",
   },
   polish: {
     title: "받아쓴 글 다듬기",
@@ -682,6 +698,7 @@ const ko = {
     lostSettled: "확인한 것 {{n}}개",
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
+    lostDone: "체크한 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",
     lostWill: "{{what}}{{what, 이가}} 처음 모습으로 돌아가요.",
     keepsLines: "고친 받아쓴 글은 그대로 두고, 그 글로 다시 써요.",
@@ -842,7 +859,7 @@ const ko = {
     need: {
       localReady: "없음. 컴퓨터를 켜 두면 알아서 끝내 놓아요.",
       localNoOllama:
-        "Ollama가 필요합니다. ollama.com 에서 받아 한 번 실행해 주세요.",
+        "정리용 프로그램(Ollama)이 필요해요. 받아서 한 번 실행해 주세요.",
       localNoModel: "정리용 모델(8 GB)을 한 번 내려받아야 합니다.",
       pull: "모델 내려받기",
       pulling: "내려받는 중입니다. 몇 분 걸려요.",
@@ -850,6 +867,8 @@ const ko = {
       loginMissing: "Claude나 ChatGPT 구독으로 한 번 로그인해요.",
       key: "키를 한 번 붙여 넣기",
     },
+    minutesWait:
+      "이대로 시작하면 받아쓰기까지만 하고, 회의록은 위의 준비를 마친 뒤부터 써요.",
     loginWith: "쓸 구독",
     keyFor: "어느 회사 키",
     keyField: "API 키 붙여 넣기",
@@ -1351,6 +1370,7 @@ const ko = {
       note: {
         tidyLimit: "글은 넣었어요. 사용 한도가 다 차서 다듬지는 못했어요",
         tidySlow: "다듬기가 늦어 말한 그대로 넣었어요",
+        tidyCodexOld: "Codex를 업데이트해야 다듬어요. 말한 그대로 넣었어요",
         tidyFailed: "다듬지 못해 말한 그대로 넣었어요",
         meeting: "회의 녹음 중이라 말로 입력을 쉬어요",
         nowhere: "넣을 곳이 없어요",

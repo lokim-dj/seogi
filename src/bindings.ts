@@ -1607,8 +1607,13 @@ async seogiBannerAction(action: string) : Promise<Result<null, string>> {
 /**
  * Today's calendar events that have not ended.
  */
-async seogiToday() : Promise<Upcoming[]> {
-    return await TAURI_INVOKE("seogi_today");
+async seogiToday() : Promise<Result<Upcoming[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_today") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Whether a calendar address can be read, before it is saved.
@@ -1670,8 +1675,13 @@ async seogiRemoveKey(name: string) : Promise<Result<null, string>> {
 /**
  * The calendar's events in the next `hours` hours.
  */
-async seogiUpcoming(hours: number) : Promise<Event[]> {
-    return await TAURI_INVOKE("seogi_upcoming", { hours });
+async seogiUpcoming(hours: number) : Promise<Result<Event[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_upcoming", { hours }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 /**
  * Reads the calendars again now.
@@ -1901,6 +1911,18 @@ async seogiTrySummary() : Promise<Result<SummaryTry, string>> {
 async seogiKeyModels(provider: Provider) : Promise<Result<string[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("seogi_key_models", { provider }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+ * every few seconds while Ollama is being installed.
+ */
+async seogiOllamaAnswers() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_ollama_answers") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3131,7 +3153,7 @@ stage?: string; percent?: number;
  * `summary_model`, `summary_model_refused`, `summary_limit`,
  * `summary_cut_off`, `summary_login`, `summary_key`, `summary_credit`,
  * `summary_rate_limit`, `summary_offline`, `summary_unavailable`,
- * `no_speech`, `too_short`.
+ * `summary_codex_old`, `no_speech`, `too_short`.
  * Minutes that failed keep theirs; with `retry_at_ms` 0 nothing
  * tries them again.
  */
@@ -3762,7 +3784,12 @@ ollama_running: boolean; ollama_models: string[]; claude_cli: boolean; codex_cli
 /**
  * The model that writes minutes, and whether it can be reached.
  */
-summary: string; summary_ready: boolean; 
+summary: string; 
+/**
+ * The way all of this was read for: another may have been chosen
+ * since.
+ */
+summary_way: Provider; summary_ready: boolean; 
 /**
  * What checking the chosen way's key said; `None` when the way uses no
  * key, or its key was saved before keys were checked.

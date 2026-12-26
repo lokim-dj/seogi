@@ -192,7 +192,7 @@ impl Secretary {
         use std::sync::atomic::Ordering;
         const REFRESH_EVERY: Duration = Duration::from_secs(15 * 60);
         // What was read last time serves until the calendars answer.
-        *lock(&self.calendars) = self.cached_calendars();
+        self.keep_calendars(self.cached_calendars());
         let mut read_at: Option<Instant> = None;
         let mut reminded: std::collections::HashSet<(String, i64)> = Default::default();
         let mut told: Option<(crate::notices::NoticeCode, &'static str)> = None;
@@ -291,6 +291,13 @@ impl Secretary {
         }
     }
 
+    /// The calendars' texts, as read now, for whoever asks from here on.
+    /// Until their events are picked out the ones before still serve.
+    fn keep_calendars(&self, texts: Vec<String>) {
+        let read = calendar::Calendars::read(texts, now_ms());
+        *lock(&self.calendars) = Arc::new(read);
+    }
+
     fn calendar_cache(&self, index: usize) -> PathBuf {
         self.data_dir.join("calendar").join(format!("{index}.ics"))
     }
@@ -379,7 +386,7 @@ impl Secretary {
             all.len(),
             all.iter().map(|check| check.today).sum::<u32>()
         );
-        *lock(&self.calendars) = texts;
+        self.keep_calendars(texts);
         *lock(&self.calendar_status) = CalendarStatus {
             mac,
             addresses: status,
@@ -408,7 +415,7 @@ impl Secretary {
         let calendars = lock(&self.calendars).clone();
         let week = now.timestamp_millis() + 7 * 24 * 3_600_000;
         upcoming_from(
-            calendar::events_of(&calendars, now.timestamp_millis(), week),
+            calendars.events(now.timestamp_millis(), week),
             midnight,
             &muted,
         )
@@ -438,7 +445,7 @@ impl Secretary {
     pub fn upcoming(&self, hours: u32) -> Vec<calendar::Event> {
         let now = now_ms();
         let calendars = lock(&self.calendars).clone();
-        calendar::events_of(&calendars, now, now + i64::from(hours) * 3_600_000)
+        calendars.events(now, now + i64::from(hours) * 3_600_000)
     }
 
     /// Gives a meeting what its calendar event knows: a title, the kind of
@@ -457,7 +464,7 @@ impl Secretary {
         const DAY_MS: i64 = 24 * 3_600_000;
         let start = meeting.started_at_ms;
         let end = start + meeting.duration_ms as i64;
-        let events = calendar::events_of(&calendars, start - DAY_MS, end + DAY_MS);
+        let events = calendars.events(start - DAY_MS, end + DAY_MS);
         let found = match chosen {
             Some((uid, at)) => events
                 .iter()
@@ -508,7 +515,7 @@ impl Secretary {
         let lead = i64::from(config.remind_minutes_before) * 60_000;
         let calendars = lock(&self.calendars).clone();
         // From `lead` before the start until five minutes into it.
-        for event in calendar::events_of(&calendars, now - 5 * 60_000, now + lead) {
+        for event in calendars.events(now - 5 * 60_000, now + lead) {
             let in_window = event.start_ms - lead <= now && now < event.start_ms + 5 * 60_000;
             if !in_window
                 || config.muted_events.contains(&event.uid)

@@ -19,6 +19,8 @@ const en: Strings = {
       "The way you chose for minutes is not answering. It was not sent anywhere else off this computer. Try again soon.",
     here_no_answer:
       "The way you chose for minutes cannot be used now, and the model on this computer did not answer. Check Settings › Minutes.",
+    codex_old:
+      "This version of Codex cannot be asked safely. Update Codex and try again. If it is up to date, update Seogi.",
     busy: "It is being transcribed or written right now. Try again when it is done.",
     changed:
       "The meeting changed in the meantime, so nothing was done. Try again.",
@@ -83,6 +85,8 @@ const en: Strings = {
     retranscribe: "Transcribe again",
     againHint:
       "For the transcript to use it too, press 'Transcribe again'. The original recording stays as it is.",
+    againNotReady:
+      "'Transcribe again' can be pressed once the speech model and an AI for the minutes are ready.",
     queued: "Queued to be done again.",
   },
   documents: {
@@ -98,7 +102,7 @@ const en: Strings = {
     kept: "{{n}} added to this meeting.",
     keptBoth:
       "{{n}} added to this meeting, {{added}} new ones to the vocabulary.",
-    failed: "The documents could not be read. {{reason}}",
+    failed: "The documents could not be read. {{reason, trouble}}",
     skipped: "{{file}}: {{why}}",
     why: {
       kind: "Not a document that is read (PDF, text and pictures only).",
@@ -332,6 +336,16 @@ const en: Strings = {
     restarting: "Restarting",
     failed: "It could not be installed. Press again.",
   },
+  missing: {
+    speech: "The speech model is missing, so recordings wait until it is here",
+    summary:
+      "No AI is ready to write minutes, so meetings are only transcribed",
+    summaryNoCredit:
+      "The API key that writes the minutes has no balance or quota left",
+    speakers:
+      "The model that tells speakers apart is missing, so who spoke is not noted",
+    openSettings: "Open settings",
+  },
   speechNotice: {
     title: "A more accurate speech model, {{model}}, is ready to download",
     standIn: "Until then {{model}} transcribes instead",
@@ -456,6 +470,8 @@ const en: Strings = {
       "The internet is down or the AI's server cannot be reached.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
+    summary_codex_old:
+      "This version of Codex cannot be used safely. Update Codex and the minutes are written by themselves. If it is up to date, update Seogi.",
     summary_limit_stopped: "The AI usage limit was reached.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",
@@ -650,6 +666,10 @@ const en: Strings = {
     stoodIn: " (in place of {{wanted}}, not downloaded yet)",
     transcribedBy: "Transcribed by {{speech}}",
     redoWith: "Transcribe again with {{model}}",
+    speakersMissed:
+      "The model that tells speakers apart was missing, so who spoke is not noted.",
+    speakersAgain:
+      "Who spoke is missing here. Transcribed again, the meeting will say.",
     notSplitNoModel:
       "Speakers not told apart: the model for it is missing (get it in Settings)",
     notSplit: "Telling speakers apart failed",
@@ -692,6 +712,7 @@ const en: Strings = {
     lostSettled: "{{n}} checked line(s)",
     lostAdded: "{{n}} added task(s)",
     lostRemoved: "{{n}} removed task(s)",
+    lostDone: "{{n}} ticked task(s)",
     lostLines: "{{n}} fixed transcript line(s)",
     lostWill: "{{what}} will go back to how they first were.",
     keepsLines:
@@ -858,7 +879,7 @@ const en: Strings = {
     need: {
       localReady: "Nothing. Leave the computer on and it gets done.",
       localNoOllama:
-        "Ollama is needed. Get it from ollama.com and run it once.",
+        "The program that writes minutes here (Ollama) is needed. Get it and run it once.",
       localNoModel: "The model (8 GB) has to be downloaded once.",
       pull: "Download the model",
       pulling: "Downloading. This takes a few minutes.",
@@ -866,6 +887,8 @@ const en: Strings = {
       loginMissing: "Sign in once with a Claude or ChatGPT subscription.",
       key: "Paste a key once",
     },
+    minutesWait:
+      "Started like this, meetings are only transcribed; minutes are written once the above is ready.",
     loginWith: "Subscription",
     keyFor: "Whose key",
     keyField: "Paste the API key",
@@ -1374,6 +1397,7 @@ const en: Strings = {
       note: {
         tidyLimit: "The words went in, untidied: the usage limit was reached",
         tidySlow: "Tidying took too long, so the words went in as heard",
+        tidyCodexOld: "Update Codex to tidy; the words went in as heard",
         tidyFailed: "Could not tidy, so the words went in as heard",
         meeting: "A meeting is being recorded; dictation waits",
         nowhere: "Nowhere to type",

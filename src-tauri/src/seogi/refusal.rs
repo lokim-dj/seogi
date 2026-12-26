@@ -20,6 +20,9 @@ pub enum Refusal {
     /// The chosen way cannot be used now, and the model on this computer
     /// that was asked instead did not answer.
     HereNoAnswer,
+    /// The chosen way is Codex, and the one here is of a version that cannot
+    /// be asked safely, nearly always one too old (`codex::ask`).
+    CodexOld,
     /// The meeting is being transcribed or written right now.
     Busy,
     /// The meeting changed in the meantime, so the change was not made.
@@ -45,6 +48,7 @@ impl Refusal {
             Refusal::NoWay => "no_way",
             Refusal::NoAnswer => "no_answer",
             Refusal::HereNoAnswer => "here_no_answer",
+            Refusal::CodexOld => "codex_old",
             Refusal::Busy => "busy",
             Refusal::Changed => "changed",
             Refusal::NotTranscribed => "not_transcribed",
@@ -62,6 +66,7 @@ impl Refusal {
             Refusal::HereNoAnswer => {
                 "the chosen way cannot be used and the model here did not answer"
             }
+            Refusal::CodexOld => "the Codex here cannot be asked safely",
             Refusal::Busy => "it is being worked on right now",
             Refusal::Changed => "it has changed since",
             Refusal::NotTranscribed => "it has not been transcribed yet",

@@ -76,6 +76,8 @@ const MAX_MINUTES_ATTEMPTS: u32 = 12;
 /// sign-in, a saved key, a model on this computer). Waiting does not use up
 /// their tries.
 const LOOK_FOR_A_WAY_MS: i64 = 5 * 60_000;
+/// The code of minutes whose Codex is too old (`llm::trouble_code`).
+const CODEX_OLD: &str = "summary_codex_old";
 /// How often watched folders are looked at.
 const WATCH_EVERY: Duration = Duration::from_secs(10);
 
@@ -291,7 +293,7 @@ pub struct Secretary {
     /// Held while the app restarts for a new version: no recording starts.
     restart_gate: RestartGate,
     /// The user's calendars as iCalendar text, as last read.
-    calendars: Mutex<Vec<String>>,
+    calendars: Mutex<Arc<calendar::Calendars>>,
     /// Set to have the calendars read again now.
     calendars_stale: std::sync::atomic::AtomicBool,
     /// The calendars are being read right now.
@@ -303,6 +305,9 @@ pub struct Secretary {
     /// The reset last told of for minutes waiting out a plan's limit, so
     /// meetings waiting for the same reset are told of once.
     limit_told: Mutex<i64>,
+    /// The meetings waiting for Codex to be updated, each with the ways
+    /// that failed when they were last tried.
+    codex_waits: Mutex<HashMap<String, Vec<Provider>>>,
     /// The meeting shortcuts the system holds now; also held for the whole
     /// of a shortcut change.
     shortcuts: Mutex<recording::HeldShortcuts>,
@@ -378,6 +383,19 @@ fn wait_out_limit(meeting: &mut Meeting, resets_at_ms: i64, told: &mut i64) -> b
     }
     *told = resets_at_ms;
     true
+}
+
+/// Minutes that Codex would write, but the one here is too old to be asked
+/// (`codex::ask`), wait for it to be updated and are written then: nothing
+/// was sent, so no try is used up, and looking again only asks Codex its
+/// version ([`Secretary::still_waits_for_codex`]). Returns whether to tell
+/// the user: once a meeting.
+fn wait_for_codex(meeting: &mut Meeting, now: i64) -> bool {
+    let already_waiting = meeting.error == CODEX_OLD;
+    meeting.minutes_attempts = meeting.minutes_attempts.saturating_sub(1);
+    meeting.error = CODEX_OLD.to_string();
+    meeting.retry_at_ms = now + LOOK_FOR_A_WAY_MS;
+    !already_waiting
 }
 
 /// The one notice for minutes waiting out a plan's limit, saying when
@@ -459,6 +477,8 @@ enum MinutesNotice {
     /// A plan's limit holds them: they are written after it resets, at
     /// this time (ADR 0002, 4).
     WaitingForReset(i64),
+    /// They wait for the user to update Codex ([`wait_for_codex`]).
+    CodexOld,
     /// Nothing tries again until the user asks.
     Stopped,
 }
@@ -476,7 +496,8 @@ struct AfterFailure {
 /// why; minutes that stopped are told by their state alone: transcribed,
 /// an error, and `retry_at_ms` 0 (#140). A plan's limit (`resets_at_ms`)
 /// waits for the reset without using up a try and is told of once
-/// ([`wait_out_limit`], `told`); anything else uses a try and, when they
+/// ([`wait_out_limit`], `told`), and a Codex too old waits to be updated
+/// ([`wait_for_codex`]); anything else uses a try and, when they
 /// stop, is told of then.
 fn minutes_failed(
     meeting: &mut Meeting,
@@ -492,6 +513,13 @@ fn minutes_failed(
         return AfterFailure {
             parked: false,
             notice: tell.then_some(MinutesNotice::WaitingForReset(resets_at_ms)),
+        };
+    }
+    if trouble.code == CODEX_OLD {
+        let tell = wait_for_codex(meeting, now);
+        return AfterFailure {
+            parked: false,
+            notice: tell.then_some(MinutesNotice::CodexOld),
         };
     }
     meeting.error = trouble.code.to_string();
@@ -534,12 +562,13 @@ impl Secretary {
             wake: (Mutex::new(true), Condvar::new()),
             recording: Mutex::new(None),
             restart_gate: RestartGate::default(),
-            calendars: Mutex::new(Vec::new()),
+            calendars: Mutex::default(),
             calendars_stale: std::sync::atomic::AtomicBool::new(true),
             calendar_reading: std::sync::atomic::AtomicBool::new(false),
             calendar_status: Mutex::new(CalendarStatus::default()),
             banner: Mutex::new(None),
             limit_told: Mutex::new(0),
+            codex_waits: Mutex::default(),
             shortcuts: Mutex::new(Default::default()),
             quiet,
         });
@@ -1042,6 +1071,26 @@ mod tests {
             detail: "it broke".to_string(),
             retry: true,
             resets_at_ms: None,
+        }
+    }
+
+    /// A Codex too old to be asked: the minutes wait for the update without
+    /// using a try, however long it takes, and the user is told once.
+    #[test]
+    fn minutes_wait_for_codex_to_be_updated() {
+        let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+        for round in 0..40 {
+            let now = round * LOOK_FOR_A_WAY_MS;
+            meeting.minutes_attempts += 1;
+            let after = minutes_failed(&mut meeting, a_failure(CODEX_OLD), now, &mut 0);
+            assert!(!after.parked);
+            assert_eq!(
+                after.notice,
+                (round == 0).then_some(MinutesNotice::CodexOld)
+            );
+            assert_eq!(meeting.minutes_attempts, 0);
+            assert_eq!(meeting.error, "summary_codex_old");
+            assert_eq!(meeting.retry_at_ms, now + LOOK_FOR_A_WAY_MS);
         }
     }
 

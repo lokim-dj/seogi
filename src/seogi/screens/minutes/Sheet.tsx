@@ -18,6 +18,7 @@ import { clock, fullDay, hm, hms, isoDay, shortModel } from "../../lib/format";
 import { fromText } from "../../lib/sound";
 import { type Player } from "../../lib/player";
 import { doubtCount } from "../../lib/doubts";
+import { mayTranscribeAgain } from "../../lib/missing";
 import { titleNeeded } from "../../lib/tasks";
 import { minutesStopped, troubleWord } from "../../lib/waiting";
 import {
@@ -43,7 +44,7 @@ import {
   useGapText,
   useGoToSpot,
 } from "./Parts";
-import { NameSpeakers, TalkShare, useTalk } from "./Speakers";
+import { NameSpeakers, SpeakersMissed, TalkShare, useTalk } from "./Speakers";
 import { TidySpeakers } from "./Tidy";
 import { NoTasksAdd, TaskGroup } from "./Tasks";
 import { Transcript } from "./Transcript";
@@ -67,13 +68,16 @@ export function Sheet({
   const gapText = useGapText();
   // A stand-in transcribed this meeting, and the model it stood in for
   // is here now: offer to transcribe it again with that one.
+  const config = useSeogi((s) => s.config);
   const readiness = useSeogi((s) => s.readiness);
   const wanted = meeting.stats?.stood_in_for ?? "";
   const redoWith =
     wanted &&
     meeting.status !== "working" &&
     meeting.status !== "queued" &&
-    readiness?.speech_models.some(
+    readiness &&
+    mayTranscribeAgain(meeting, config, readiness) &&
+    readiness.speech_models.some(
       (option) => option.id === wanted && option.downloaded,
     )
       ? wanted
@@ -234,6 +238,12 @@ export function Sheet({
           mark={spot?.at === "people" ? words : ""}
         />
       </div>
+      <SpeakersMissed
+        key={meeting.id}
+        meeting={meeting}
+        ask={redoSpeech.ask}
+        onChanged={refreshDetail}
+      />
       <TalkShare meeting={meeting} talk={talk} />
       <TidySpeakers meeting={meeting} player={player} />
       <NameSpeakers meeting={meeting} player={player} talk={talk} />

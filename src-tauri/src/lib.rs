@@ -1055,6 +1055,7 @@ pub fn run(cli_args: CliArgs) {
             seogi::commands::seogi_open_trash,
             seogi::commands::seogi_try_summary,
             seogi::commands::seogi_key_models,
+            seogi::commands::seogi_ollama_answers,
             seogi::commands::seogi_sign_ins,
             seogi::commands::seogi_sign_in,
             seogi::commands::seogi_open_install_page,
