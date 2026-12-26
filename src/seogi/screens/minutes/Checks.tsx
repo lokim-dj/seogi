@@ -14,7 +14,13 @@ import { TimeKey, useHasAudio } from "../../components/common";
 import { TextEdit } from "../../components/Edit";
 import { PlayGlyph } from "../../components/icons";
 import { NS } from "../../i18n";
-import { doubted, faintly, settled } from "../../lib/doubts";
+import {
+  doubted,
+  faintly,
+  reasonsByWeight,
+  sameLine,
+  settled,
+} from "../../lib/doubts";
 import { clock } from "../../lib/format";
 import { Fold } from "./Parts";
 
@@ -43,11 +49,15 @@ export function Checks({
   const { t } = useTranslation(NS);
   const hasAudio = useHasAudio();
   const box = useRef<HTMLDivElement>(null);
-  // The line being changed, with its words when that began: should another
-  // line come to its place meanwhile, the change is refused, not misplaced.
-  const [editing, setEditing] = useState<{ key: string; shown: string } | null>(
-    null,
-  );
+  // The line being changed, as it was shown when that began: should it read
+  // otherwise by the time the words are kept, the change is refused, not
+  // misplaced. `moved` once that happened: its words now are shown too.
+  const [editing, setEditing] = useState<{
+    entry: Entry;
+    moved: boolean;
+  } | null>(null);
+  // What is typed in the box, which outlives the box itself.
+  const typed = useRef("");
   const [showPast, setShowPast] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
   const [trouble, setTrouble] = useState("");
@@ -68,8 +78,9 @@ export function Checks({
   const first = all.filter(({ entry }) => !faintly(entry));
   const past = all.filter(({ entry }) => faintly(entry));
   const shown = showPast || first.length === 0 ? [...first, ...past] : first;
+  const open = editing ? sameLine(all, editing.entry) : undefined;
 
-  if (all.length === 0 && answered.length === 0) return null;
+  if (all.length === 0 && answered.length === 0 && !editing) return null;
 
   /** Puts the keyboard on the key called `name` nearest to place `at`, or on
    *  the fold's own line: the key it was on has just gone. */
@@ -85,28 +96,46 @@ export function Checks({
       )?.focus({ preventScroll: key === undefined });
     });
 
-  /** Asks the backend, reads the meeting again; the error, or "". */
-  const change = async (work: Promise<Done>, at: number): Promise<string> => {
-    const result = await work;
-    if (result.status === "error") return result.error;
-    setEditing(null);
-    setTrouble("");
-    await onChanged();
-    focusNear("ok", at);
-    return "";
-  };
+  /** Asks the backend, then reads the meeting again, refused or not: it may
+   *  have been refused because the line changed meanwhile. */
   const act = async (work: Promise<Done>, at: number) => {
-    const error = await change(work, at);
-    if (!error) return;
-    setTrouble(t("failed", { reason: error }));
-    // Refused because it changed meanwhile: show what is there now.
+    const result = await work;
+    setTrouble(
+      result.status === "error" ? t("failed", { reason: result.error }) : "",
+    );
     await onChanged();
+    if (result.status === "ok") focusNear("ok", at);
   };
   const reopen = ({ section, index, entry }: Line) =>
     void act(
-      commands.seogiReopenCheck(meeting.id, section.key, index, entry.text),
+      commands.seogiReopenCheck(meeting.id, section.key, index, entry),
       0,
     );
+  /** Keeps the words typed for a line; the error, or "". */
+  const fix = async (
+    { section, index }: Line,
+    entry: Entry,
+    words: string,
+    at: number,
+  ): Promise<string> => {
+    const result = await commands.seogiSettleCheck(
+      meeting.id,
+      section.key,
+      index,
+      entry,
+      words,
+    );
+    if (result.status === "ok") {
+      setEditing(null);
+      setTrouble("");
+    } else {
+      setEditing({ entry, moved: true });
+    }
+    await onChanged();
+    if (result.status === "error") return result.error;
+    focusNear("ok", at);
+    return "";
+  };
 
   return (
     <Fold
@@ -115,7 +144,19 @@ export function Checks({
       count={all.length || undefined}
       countRed
     >
-      <div ref={box}>
+      <div
+        ref={box}
+        onKeyDown={(event) => {
+          // One press answers one line: held down, Enter would go on to
+          // answer the next, which nobody has looked at.
+          if (
+            event.repeat &&
+            (event.key === "Enter" || event.key === " ") &&
+            event.target instanceof HTMLButtonElement
+          )
+            event.preventDefault();
+        }}
+      >
         <p className="mt-0 mb-2 text-[13.5px] t3">
           {all.length === 0
             ? t("minutes.checkNone")
@@ -123,14 +164,29 @@ export function Checks({
               ? t("minutes.checkLead")
               : t("minutes.checkLeadText")}
         </p>
-        {shown.map(({ key, section, index, entry }, at) => {
+        {shown.map((line, at) => {
+          const { key, section, index, entry } = line;
           const source = entry.sources[0];
           const item = { item: entry.text };
+          const began = open === line ? editing : null;
+          const facts = [section.title, entry.owner, entry.due].filter(Boolean);
           return (
             <div key={key} className="check">
-              {editing?.key === key ? (
+              {began?.moved && entry.text !== began.entry.text ? (
+                <span className="block text-[13px] rt">
+                  {t("minutes.checkChanged")}
+                </span>
+              ) : null}
+              {began && !began.moved ? null : (
+                <span className="block">{entry.text}</span>
+              )}
+              {began ? (
                 <TextEdit
-                  initial={editing.shown}
+                  initial={began.moved ? entry.text : began.entry.text}
+                  typed={typed.current}
+                  onType={(text) => {
+                    typed.current = text;
+                  }}
                   label={t("minutes.checkFixOf", item)}
                   multiline
                   needsWords
@@ -139,30 +195,25 @@ export function Checks({
                     focusNear("fix", at);
                   }}
                   onKeep={(words) =>
-                    change(
-                      commands.seogiSettleCheck(
-                        meeting.id,
-                        section.key,
-                        index,
-                        editing.shown,
-                        words,
-                      ),
-                      at,
-                    )
+                    // Once refused, the line is shown as it reads now, so
+                    // the words are for that.
+                    fix(line, began.moved ? entry : began.entry, words, at)
                   }
                 />
-              ) : (
-                <span className="block">{entry.text}</span>
-              )}
+              ) : null}
               <div className="check-foot">
-                <span className="text-[13px] rt">
-                  {t(`minutes.reason.${entry.reasons[0]}`, {
-                    defaultValue: t("minutes.reason.weak_support"),
-                  })}
-                  <span className="t3">{` · ${section.title}`}</span>
+                <span className="check-why">
+                  {reasonsByWeight(entry).map((reason) => (
+                    <span key={reason} className="block rt">
+                      {t(`minutes.reason.${reason}`, {
+                        defaultValue: t("minutes.reason.weak_support"),
+                      })}
+                    </span>
+                  ))}
+                  <span className="block t3">{facts.join(" · ")}</span>
                 </span>
                 <span className="check-keys">
-                  {editing?.key === key ? null : (
+                  {began ? null : (
                     <>
                       <button
                         type="button"
@@ -175,7 +226,7 @@ export function Checks({
                               meeting.id,
                               section.key,
                               index,
-                              entry.text,
+                              entry,
                               null,
                             ),
                             at,
@@ -190,7 +241,10 @@ export function Checks({
                         data-check="fix"
                         aria-label={t("minutes.checkFixOf", item)}
                         onClick={() => {
-                          setEditing({ key, shown: entry.text });
+                          typed.current = entry.text;
+                          setEditing({ entry, moved: false });
+                          // A faint one stays here while it is changed.
+                          if (faintly(entry)) setShowPast(true);
                           setTrouble("");
                         }}
                       >
@@ -270,6 +324,35 @@ export function Checks({
                   </div>
                 ))
               : null}
+          </div>
+        ) : null}
+        {editing && !open && typed.current !== editing.entry.text ? (
+          // Its line is not here any more: the words typed are not lost.
+          <div role="alert" className="check">
+            <span className="block text-[13px] rt">
+              {t("minutes.checkGone")}
+            </span>
+            <span className="block mt-1">{typed.current}</span>
+            <div className="check-foot">
+              <span className="check-keys">
+                <button
+                  type="button"
+                  className="lnk"
+                  onClick={() =>
+                    void navigator.clipboard.writeText(typed.current)
+                  }
+                >
+                  {t("minutes.checkCopy")}
+                </button>
+                <button
+                  type="button"
+                  className="lnk"
+                  onClick={() => setEditing(null)}
+                >
+                  {t("minutes.checkClose")}
+                </button>
+              </span>
+            </div>
           </div>
         ) : null}
         {trouble ? (

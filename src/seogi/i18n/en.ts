@@ -526,6 +526,11 @@ const en: Strings = {
     checkOkOf: "Right: {{item}}",
     checkFixOf: "Edit: {{item}}",
     checkListenOf: "Hear 5 seconds from {{time}}: {{item}}",
+    checkChanged: "This line changed while you were writing. It now reads:",
+    checkGone:
+      "The line you were fixing has changed or gone, so it was not saved. Your words are kept here.",
+    checkCopy: "Copy",
+    checkClose: "Close",
     checkSettled: "{{n}} checked",
     checkUndo: "Undo",
     checkUndoOf: "Undo: {{item}}",
@@ -684,6 +689,7 @@ const en: Strings = {
     originalLead:
       "This is the transcript as first written, before any changes. The original recording and the first transcript are kept as they were.",
     lostChanged: "{{n}} changed line(s)",
+    lostSettled: "{{n}} checked line(s)",
     lostAdded: "{{n}} added task(s)",
     lostRemoved: "{{n}} removed task(s)",
     lostLines: "{{n}} fixed transcript line(s)",

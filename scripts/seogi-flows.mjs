@@ -417,6 +417,108 @@ await flow(
 );
 
 await flow(
+  "a line to check: every reason said, one press one answer, typed words kept",
+  "minutes-checks",
+  async (page, called) => {
+    const fold = page.locator("#check-fold");
+    const answers = async () =>
+      (await page.evaluate(() => window.__seogiCalls)).filter(
+        (call) => call.command === "seogi_settle_check",
+      ).length;
+    // Changed in the list of tasks, where the reasons are not shown, the
+    // line stays to be checked.
+    const row = page.locator("[data-task='1']").first();
+    await row.hover();
+    await row.getByRole("button", { name: "고치기" }).click();
+    const task = page.getByRole("textbox", { name: "할 일 고치기" });
+    await task.fill("주방 가구 견적을 세 곳에 확인하기로 했다.");
+    await task.press("Enter");
+    await page.waitForTimeout(300);
+    expect(
+      await called("seogi_edit_task", (a) => a.index === 1),
+      "the task was not changed",
+    );
+    await page
+      .getByRole("button", { name: "확인 필요 8곳" })
+      .waitFor({ timeout: 2000 });
+    await unfold(page, "확인 필요");
+
+    // Every reason, the amounts and the conflict first.
+    const several = fold.locator(".check", { hasText: "아트월은" });
+    expect(
+      (await several.locator(".check-why .rt").allInnerTexts()).join("|") ===
+        "금액이나 숫자가 다르게 나왔어요|앞뒤에 다른 말이 있어요. 어느 쪽인지 들어 보세요|받아쓰기가 흐릿했던 대목입니다|근거가 약합니다",
+      "not every reason is shown, the weighty ones first",
+    );
+
+    // Held down, Enter answers the one line it was pressed on.
+    await several.getByRole("button", { name: /맞아요$/ }).focus();
+    for (let n = 0; n < 6; n += 1) {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(120);
+    }
+    await page.keyboard.up("Enter");
+    expect((await answers()) === 1, "a held key answered more than one line");
+
+    // Words being typed stay while another line is answered and put back.
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    const box = fold.getByRole("textbox");
+    await box.fill("계약금은 총액의 1.5%이다.");
+    await fold.getByRole("button", { name: /^붙박이장.*맞아요$/ }).click();
+    await page.waitForTimeout(300);
+    await fold.getByRole("button", { name: /^확인한 것 2/ }).click();
+    await fold.getByRole("button", { name: /^붙박이장.*되돌리기$/ }).click();
+    await page.waitForTimeout(300);
+    expect(
+      (await box.inputValue()) === "계약금은 총액의 1.5%이다.",
+      "the words typed were lost",
+    );
+
+    // The line changed meanwhile: refused, shown as it reads now, and the
+    // words can be kept with the next press.
+    const budget = (change) =>
+      page.evaluate((text) => {
+        const { sections } = window.__meeting.minutes[0];
+        const { entries } = sections.find((s) => s.key === "budget");
+        if (text) entries[4].text = text;
+        else entries.splice(4, 1);
+      }, change);
+    await budget("계약금은 총액의 15%이다.");
+    await box.press("Enter");
+    await fold.getByText("계약금은 총액의 15%이다.").waitFor({ timeout: 2000 });
+    expect(
+      (await box.inputValue()) === "계약금은 총액의 1.5%이다.",
+      "the words typed were lost when refused",
+    );
+    await box.press("Enter");
+    await fold.getByText("확인한 것 2").waitFor({ timeout: 2000 });
+    expect((await box.count()) === 0, "the box stayed after it was kept");
+
+    // Gone altogether: the words are still there to copy.
+    await fold.getByRole("button", { name: /^계약금.*되돌리기$/ }).click();
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    await box.fill("계약금은 총액의 12%이다.");
+    await budget("");
+    await box.press("Enter");
+    await fold.getByText("계약금은 총액의 12%이다.").waitFor({ timeout: 2000 });
+    await fold.getByRole("button", { name: "복사" }).waitFor({ timeout: 500 });
+    await fold.getByRole("button", { name: "닫기" }).click();
+    await page.waitForTimeout(100);
+    expect(
+      (await fold.getByText("계약금은").count()) === 0,
+      "the words left behind did not go",
+    );
+
+    // Transcribing again starts from no minutes: the answers are named.
+    await unfold(page, "이번 회의 정보");
+    await page.getByRole("button", { name: "받아쓰기부터 다시" }).click();
+    await page
+      .getByText("고친 항목 1개, 확인한 것 1개가 처음 모습으로 돌아가요.")
+      .waitFor({ timeout: 2000 });
+  },
+);
+
+await flow(
   "hearing five seconds of a doubtful line",
   "minutes",
   async (page, called) => {

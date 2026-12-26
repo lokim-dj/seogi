@@ -5,7 +5,14 @@
 
 import assert from "node:assert/strict";
 import type { Entry } from "@/bindings";
-import { doubtCount, doubted, faintly, settled } from "./doubts";
+import {
+  doubtCount,
+  doubted,
+  faintly,
+  reasonsByWeight,
+  sameLine,
+  settled,
+} from "./doubts";
 
 const entry = (reasons: Entry["reasons"], faint = false) =>
   ({ reasons, faint }) as Entry;
@@ -34,5 +41,27 @@ assert.equal(doubted(sections[0].entries[1]), false);
 assert.equal(faintly(sections[0].entries[1]), false);
 assert.equal(settled(sections[0].entries[1]), true);
 assert.equal(settled(sections[0].entries[2]), false);
+
+// Every reason is shown, those about amounts, dates and conflicts first.
+assert.deepEqual(
+  reasonsByWeight(
+    entry(["unsure_speech", "conflicting", "loose_quote", "numbers_differ"]),
+  ),
+  ["numbers_differ", "conflicting", "unsure_speech", "loose_quote"],
+);
+
+// A line being fixed is found again by its id, wherever it stands; one that
+// went is not taken for another in its place.
+const line = (id: string, text: string, ms: number) => ({
+  entry: { id, text, sources: [{ ms, quote: "" }] } as unknown as Entry,
+});
+const began = line("a", "가", 1).entry;
+const moved = [line("b", "가", 1), line("a", "나", 1)];
+assert.equal(sameLine(moved, began), moved[1]);
+assert.equal(sameLine([moved[0]], began), undefined);
+const old = line("", "가", 1).entry;
+const alike = [line("", "가", 2), line("", "가", 1), line("", "나", 1)];
+assert.equal(sameLine(alike, old), alike[1]);
+assert.equal(sameLine([alike[0], alike[2]], old), undefined);
 
 console.log("doubts: ok");

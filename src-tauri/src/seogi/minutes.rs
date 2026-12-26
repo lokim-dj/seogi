@@ -279,13 +279,24 @@ pub struct Entry {
     pub settled: Option<String>,
 }
 
-/// A text without its spaces, marks and letter case, to tell whether two
-/// say the same.
-fn bare(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+/// A text as it is worded, for telling whether an answer given to one line
+/// holds for another: only the width of its spaces and a last full stop are
+/// set aside. Any other mark may be part of an amount ("1.5%", "2~3일").
+fn wording(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let words = words.join(" ");
+    words.strip_suffix('.').unwrap_or(&words).to_string()
+}
+
+/// A task's words for a tick: its letters and digits ([`bare`]), and beside
+/// them the figures with their marks, so "1.5%" is not "15%".
+fn told(text: &str) -> (String, Vec<&str>) {
+    let figures = text
+        .split(|c: char| c.is_alphabetic() || c.is_whitespace())
+        .map(|piece| piece.trim_end_matches(['.', ',', '!', '?', '…', '"', '\'', '」', ')', '·']))
+        .filter(|piece| !piece.is_empty())
+        .collect();
+    (bare(text), figures)
 }
 
 /// A new entry id: 12 hex characters from the system's randomness (the
@@ -317,10 +328,6 @@ impl Entry {
         }
         if self.needs_check() {
             self.settled = Some(before);
-        } else if self.settled.is_some() && self.text != before {
-            // Changed again after it was settled: going back only doubts it
-            // again, and does not take these later words away.
-            self.settled = Some(self.text.clone());
         }
     }
 
@@ -332,12 +339,42 @@ impl Entry {
         }
     }
 
-    /// The same line told the same way: its words, who does it and by when,
-    /// spaces, marks and letter case aside.
-    fn says_the_same(&self, other: &Entry) -> bool {
-        bare(&self.text) == bare(&other.text)
-            && bare(&self.owner) == bare(&other.owner)
-            && bare(&self.due) == bare(&other.due)
+    /// Whether this is what the screen showed as `shown`: the words, who and
+    /// by when, why it is doubted and where it was said.
+    fn reads_as(&self, shown: &Entry) -> bool {
+        self.text == shown.text
+            && self.owner == shown.owner
+            && self.due == shown.due
+            && self.reasons == shown.reasons
+            && self.sources == shown.sources
+    }
+
+    /// How much of the recording this rests on is also behind `other`: 1
+    /// for the same moments, 0 for none in common.
+    fn moments_shared(&self, other: &Entry) -> f32 {
+        let moments = |entry: &Entry| -> HashSet<u64> {
+            entry.sources.iter().map(|source| source.ms).collect()
+        };
+        let (mine, theirs) = (moments(self), moments(other));
+        let all = mine.union(&theirs).count();
+        if all == 0 {
+            return 0.0;
+        }
+        mine.intersection(&theirs).count() as f32 / all as f32
+    }
+
+    /// Whether the answer the user gave to `old` holds for this entry too,
+    /// its words aside: nothing is doubted here that they were not shown,
+    /// for the same person and time, on a moment both rest on.
+    fn answered_with(&self, old: &Entry) -> bool {
+        old.settled.is_some()
+            && self
+                .reasons
+                .iter()
+                .all(|reason| old.reasons.contains(reason))
+            && wording(&self.owner) == wording(&old.owner)
+            && wording(&self.due) == wording(&old.due)
+            && self.moments_shared(old) > 0.0
     }
 
     /// A task the user writes in themselves.
@@ -366,6 +403,11 @@ impl Entry {
         }
         let written = self.original.take().unwrap_or_else(|| self.text.clone());
         self.original = (written != text && !self.added).then_some(written);
+        // Changed again after it was settled: taking the answer back only
+        // doubts it again, and does not take these later words away.
+        if self.settled.is_some() {
+            self.settled = Some(text.clone());
+        }
         self.text = text;
     }
 }
@@ -500,21 +542,22 @@ impl Minutes {
     /// Ticks off the tasks that the user ticked off in `old`, minutes of the
     /// same meeting written before. Only the same task is ticked: one with
     /// the same words (the minutes' own, or the user's) and the same owner,
-    /// spaces, marks and letter case aside, each old tick used once. A task
+    /// spaces, marks and letter case aside but for a figure's own marks,
+    /// each old tick used once. A task
     /// told in other words stays unticked: a task that looks done but is
     /// not is worse than a tick to give again. A source time alone is not
     /// enough either, since one line can hold more than one task.
     pub fn carry_done(&mut self, old: &Minutes) {
-        let mut ticked: Vec<(Vec<String>, String)> = old
+        let mut ticked: Vec<(Vec<_>, String)> = old
             .sections
             .iter()
             .filter(|section| section.kind == SectionKind::Actions)
             .flat_map(|section| &section.entries)
             .filter(|entry| entry.done && !entry.added)
             .map(|entry| {
-                let mut words = vec![bare(&entry.text)];
+                let mut words = vec![told(&entry.text)];
                 if let Some(original) = &entry.original {
-                    words.push(bare(original));
+                    words.push(told(original));
                 }
                 (words, bare(&entry.owner))
             })
@@ -525,8 +568,8 @@ impl Minutes {
             .filter(|section| section.kind == SectionKind::Actions)
             .flat_map(|section| section.entries.iter_mut());
         for entry in tasks {
-            let (text, owner) = (bare(&entry.text), bare(&entry.owner));
-            if text.is_empty() {
+            let (text, owner) = (told(&entry.text), bare(&entry.owner));
+            if text.0.is_empty() {
                 continue;
             }
             if let Some(at) = ticked
@@ -540,26 +583,40 @@ impl Minutes {
     }
 
     /// Settles the doubts that the user settled in `old`, minutes of the same
-    /// meeting written before, by the same rule as a tick
-    /// ([`carry_done`](Self::carry_done)): only the same line of the same
-    /// section told the same way, as the user left it, each answer used
-    /// once. A line told in other words is put to the user again: nobody has
-    /// said those are right.
+    /// meeting written before, where the answer surely holds: the line of
+    /// the same section in the same words, for the same person and time, on
+    /// a moment of the recording both rest on, doubted for nothing the user
+    /// was not shown. Lines told alike are told apart by those moments, and
+    /// each answer is used once. Any other line is put to the user again:
+    /// nobody has said it is right.
     pub fn carry_settled(&mut self, old: &Minutes) {
-        let mut answers: Vec<(&str, &Entry)> = old
-            .sections
-            .iter()
-            .flat_map(|section| section.entries.iter().map(|e| (section.key.as_str(), e)))
-            .filter(|(_, entry)| entry.settled.is_some())
-            .collect();
         for section in &mut self.sections {
-            for entry in section.entries.iter_mut().filter(|e| e.needs_check()) {
-                if let Some(at) = answers
-                    .iter()
-                    .position(|(key, old)| *key == section.key && old.says_the_same(entry))
-                {
-                    answers.remove(at);
-                    entry.settle(None);
+            let Some(before) = old.sections.iter().find(|s| s.key == section.key) else {
+                continue;
+            };
+            // Every line that may be one of the old ones, the unanswered
+            // too: a line that is one of those is not another's to settle.
+            let mut pairs: Vec<(f32, bool, usize, usize)> = Vec::new();
+            for (at, new) in section.entries.iter().enumerate() {
+                for (index, old) in before.entries.iter().enumerate() {
+                    let shared = new.moments_shared(old);
+                    if new.needs_check() && shared > 0.0 && wording(&new.text) == wording(&old.text)
+                    {
+                        pairs.push((shared, old.settled.is_some(), at, index));
+                    }
+                }
+            }
+            pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            let (mut paired, mut used) = (HashSet::new(), HashSet::new());
+            for (_, _, at, index) in pairs {
+                if paired.contains(&at) || used.contains(&index) {
+                    continue;
+                }
+                paired.insert(at);
+                used.insert(index);
+                let new = &mut section.entries[at];
+                if new.answered_with(&before.entries[index]) {
+                    new.settle(None);
                 }
             }
         }
@@ -568,13 +625,14 @@ impl Minutes {
 
     /// Takes the user's word on the doubted entry at `index` of a section:
     /// right as it stands, or in the words `text` gives it
-    /// ([`Entry::settle`]). `shown` is what the screen showed: when another
-    /// entry is there by now (the draft moved on), nothing is settled.
+    /// ([`Entry::settle`]). `shown` is the entry as the screen showed it:
+    /// when another is there by now, or it is doubted for something else or
+    /// rests on another moment (the draft moved on), nothing is settled.
     pub fn settle_check(
         &mut self,
         section: &str,
         index: usize,
-        shown: &str,
+        shown: &Entry,
         text: Option<&str>,
     ) -> Result<()> {
         if text.is_some_and(|text| text.trim().is_empty()) {
@@ -591,19 +649,20 @@ impl Minutes {
 
     /// Takes back [`settle_check`](Self::settle_check): the entry is to be
     /// checked again, in the words it had.
-    pub fn reopen_check(&mut self, section: &str, index: usize, shown: &str) -> Result<()> {
+    pub fn reopen_check(&mut self, section: &str, index: usize, shown: &Entry) -> Result<()> {
         self.shown_entry(section, index, shown)?.reopen();
         self.recount();
         Ok(())
     }
 
-    /// The entry at `index` of a section, if it still reads as `shown`.
-    fn shown_entry(&mut self, section: &str, index: usize, shown: &str) -> Result<&mut Entry> {
+    /// The entry at `index` of a section, if it still reads as `shown`
+    /// ([`Entry::reads_as`]).
+    fn shown_entry(&mut self, section: &str, index: usize, shown: &Entry) -> Result<&mut Entry> {
         self.sections
             .iter_mut()
             .find(|s| s.key == section)
             .and_then(|s| s.entries.get_mut(index))
-            .filter(|entry| entry.text == shown)
+            .filter(|entry| entry.reads_as(shown))
             .ok_or_else(|| Refusal::Changed.into())
     }
 
@@ -616,8 +675,9 @@ impl Minutes {
     ///   (the draft and the minutes word the same task differently), and is
     ///   ticked, given the user's words, or taken out here;
     /// - a doubt settled, in any section, is found the same way and settled
-    ///   here when the line reads as the user settled it (its owner and due
-    ///   too); told otherwise, it is put to the user again;
+    ///   here only where the answer surely holds, as in
+    ///   [`carry_settled`](Self::carry_settled); told otherwise, it is put
+    ///   to the user again (in their own words, where they gave some);
     /// - one that is not found here is kept as the user left it, with the
     ///   lines it rests on and its marks (taken out stays taken out);
     /// - a task the user added is added here too.
@@ -651,9 +711,9 @@ impl Minutes {
                 keep.push((section, old.clone(), gone));
                 continue;
             }
-            let mut words = vec![bare(&old.text)];
+            let mut words = vec![told(&old.text)];
             if let Some(original) = &old.original {
-                words.push(bare(original));
+                words.push(told(original));
             }
             let old_times: HashSet<u64> = old.sources.iter().map(|s| s.ms).collect();
             let mut best: Option<((usize, usize), f32)> = None;
@@ -673,7 +733,7 @@ impl Minutes {
                         continue;
                     }
                     let same =
-                        bare(&new.owner) == bare(&old.owner) && words.contains(&bare(&new.text));
+                        bare(&new.owner) == bare(&old.owner) && words.contains(&told(&new.text));
                     let alike = checks::likeness(&old.text, &new.text).max(
                         old.original
                             .as_deref()
@@ -681,7 +741,8 @@ impl Minutes {
                     );
                     let shares_a_line = new.sources.iter().any(|s| old_times.contains(&s.ms));
                     let score = if same {
-                        2.0
+                        // Told alike more than once: the one on its moments.
+                        2.0 + new.moments_shared(old)
                     } else if shares_a_line && alike >= DRAFT_ALIKE {
                         alike
                     } else {
@@ -697,12 +758,23 @@ impl Minutes {
                     taken.insert(at);
                     let new = &mut self.sections[at.0].entries[at.1];
                     new.done |= old.done;
-                    let written = new.text.clone();
-                    if old.original.is_some() && bare(&old.text) != bare(&new.text) {
-                        new.rewrite(&old.text);
-                    }
-                    if old.settled.is_some() && new.needs_check() && new.says_the_same(old) {
-                        new.settled = Some(written);
+                    // Whether the minutes tell it in words the user was shown.
+                    let seen = [Some(&old.text), old.original.as_ref(), old.settled.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .any(|text| wording(text) == wording(&new.text));
+                    // One told alike that nobody answered rests on these
+                    // moments no less: which of the two this is, is a guess.
+                    let doubtful = section.entries.iter().any(|other| {
+                        other.settled.is_none()
+                            && wording(&other.text) == wording(&new.text)
+                            && new.moments_shared(other) >= new.moments_shared(old)
+                    });
+                    let theirs = old.original.is_some().then_some(old.text.as_str());
+                    if seen && !doubtful && new.answered_with(old) {
+                        new.settle(theirs);
+                    } else if let Some(theirs) = theirs {
+                        new.rewrite(theirs);
                     }
                     if gone {
                         take_out.push(at);
@@ -749,9 +821,13 @@ impl Minutes {
                     at
                 }
             };
-            // The checker never saw it: not counted as checked.
+            // The checker never saw it: not counted as checked, unless the
+            // user answered for it. Theirs stays with the reasons they saw.
             let mut entry = entry;
-            if !entry.added && !entry.reasons.contains(&CheckReason::Unchecked) {
+            if !entry.added
+                && entry.settled.is_none()
+                && !entry.reasons.contains(&CheckReason::Unchecked)
+            {
                 entry.reasons.push(CheckReason::Unchecked);
             }
             let section = &mut self.sections[at];
@@ -1482,13 +1558,16 @@ mod tests {
         );
         let before = minutes.clone();
         assert_eq!((minutes.to_check, minutes.verified), (3, 0));
+        let shown = |minutes: &Minutes, section: usize, at: usize| {
+            minutes.sections[section].entries[at].clone()
+        };
 
         // Right as it stands, and right in the user's words.
+        let floor = shown(&minutes, 1, 0);
+        minutes.settle_check("decisions", 0, &floor, None).unwrap();
+        let quote = shown(&minutes, 0, 0);
         minutes
-            .settle_check("decisions", 0, "바닥은 마루", None)
-            .unwrap();
-        minutes
-            .settle_check("our_tasks", 0, "견적서 보내기", Some("견적서 두 장 보내기"))
+            .settle_check("our_tasks", 0, &quote, Some("견적서 두 장 보내기"))
             .unwrap();
         assert_eq!((minutes.to_check, minutes.verified), (1, 2));
         let task = &minutes.sections[0].entries[0];
@@ -1497,40 +1576,52 @@ mod tests {
         // What was doubted stays on record.
         assert_eq!(task.reasons, [CheckReason::UnsureSpeech]);
 
-        // Refused, settling nothing: another line there by now, no words, a
-        // line nobody doubted.
+        // Refused, settling nothing: another line there by now, the same
+        // words doubted for something else, on another moment or with
+        // another due, no words, a line nobody doubted.
         let now = minutes.clone();
-        for (section, shown, text) in [
-            ("decisions", "바닥은 타일", None),
-            ("decisions", "벽은 흰색", Some("  ")),
-            ("nowhere", "벽은 흰색", None),
-        ] {
-            assert!(minutes.settle_check(section, 1, shown, text).is_err());
+        let wall = shown(&minutes, 1, 1);
+        let mut otherwise = vec![wall.clone(); 4];
+        otherwise[0].text = "벽은 회색".into();
+        otherwise[1].reasons = vec![CheckReason::Conflicting];
+        otherwise[2].sources[0].ms = 9_000;
+        otherwise[3].due = "금요일".into();
+        for shown in &otherwise {
+            assert!(minutes.settle_check("decisions", 1, shown, None).is_err());
         }
-        let mut plain = tasks_and_decisions(vec![Entry::added("전화하기")], vec![]);
-        assert!(plain
-            .settle_check("our_tasks", 0, "전화하기", None)
+        assert!(minutes
+            .settle_check("decisions", 1, &wall, Some("  "))
             .is_err());
+        assert!(minutes.settle_check("nowhere", 1, &wall, None).is_err());
         assert_eq!(minutes, now);
+        let mut plain = tasks_and_decisions(vec![Entry::added("전화하기")], vec![]);
+        let call = shown(&plain, 0, 0);
+        assert!(plain.settle_check("our_tasks", 0, &call, None).is_err());
 
         // Both put back: everything is as it was.
-        minutes.reopen_check("decisions", 0, "바닥은 마루").unwrap();
-        minutes
-            .reopen_check("our_tasks", 0, "견적서 두 장 보내기")
-            .unwrap();
+        let floor = shown(&minutes, 1, 0);
+        minutes.reopen_check("decisions", 0, &floor).unwrap();
+        let quote = shown(&minutes, 0, 0);
+        minutes.reopen_check("our_tasks", 0, &quote).unwrap();
         assert_eq!(minutes, before);
 
         // Words given after it was settled are not taken away with it.
         let entry = &mut minutes.sections[0].entries[0];
         entry.settle(None);
-        entry.settle(Some("견적서를 월요일에 보내기"));
-        minutes
-            .reopen_check("our_tasks", 0, "견적서를 월요일에 보내기")
-            .unwrap();
+        entry.rewrite("견적서를 월요일에 보내기");
+        assert!(!entry.needs_check());
+        let quote = entry.clone();
+        minutes.reopen_check("our_tasks", 0, &quote).unwrap();
         assert_eq!(
             minutes.sections[0].entries[0].text,
             "견적서를 월요일에 보내기"
         );
+        assert_eq!(minutes.to_check, 3);
+
+        // Words changed in the list of tasks answer nothing: the reasons
+        // are not shown there.
+        minutes.sections[0].entries[0].rewrite("견적서를 화요일에 보내기");
+        minutes.recount();
         assert_eq!(minutes.to_check, 3);
     }
 
@@ -1550,38 +1641,88 @@ mod tests {
                 settled("바닥은 마루", 2_000, ""),
                 settled("문은 흰색", 3_000, ""),
                 fixed,
+                settled("창은 그대로", 5_000, ""),
             ],
         );
+        let mut more = doubted("창은 그대로", 5_000);
+        more.reasons.push(CheckReason::Conflicting);
         let mut new = tasks_and_decisions(
             // The same words, given to someone else: not what was settled.
             vec![doubted("도면 보내기", 1_000)],
             vec![
+                // The same words said elsewhere in the recording.
+                doubted("바닥은 마루", 9_000),
                 // The same but for a full stop.
                 doubted("바닥은 마루.", 2_000),
                 // Told otherwise.
                 doubted("문은 밝은 흰색", 3_000),
                 // The words the user put right, wrong again.
                 doubted("줄눈은 회색", 4_000),
-                // Told twice: one answer settles one.
-                doubted("바닥은 마루", 9_000),
+                // Doubted for something the user was not shown.
+                more,
             ],
         );
         new.carry_settled(&old);
-        let left = |minutes: &Minutes| -> Vec<bool> {
-            minutes
-                .sections
-                .iter()
-                .flat_map(|s| s.entries.iter().map(Entry::needs_check))
-                .collect()
-        };
-        assert_eq!(left(&new), [true, false, true, true, true]);
-        assert_eq!((new.to_check, new.verified), (4, 1));
+        let left: Vec<bool> = new
+            .sections
+            .iter()
+            .flat_map(|s| s.entries.iter().map(Entry::needs_check))
+            .collect();
+        assert_eq!(left, [true, true, false, true, true, true]);
+        assert_eq!((new.to_check, new.verified), (5, 1));
 
         // The same words under another heading say another thing.
         let mut elsewhere = tasks_and_decisions(vec![], vec![doubted("바닥은 마루", 2_000)]);
         elsewhere.sections[1].key = "open".into();
         elsewhere.carry_settled(&old);
         assert_eq!(elsewhere.to_check, 1);
+    }
+
+    /// Two lines in the same words, one answered: which is which is told by
+    /// the moments they rest on, whatever their order.
+    #[test]
+    fn of_two_lines_told_alike_only_the_answered_one_is_settled() {
+        let at = |moments: &[u64]| {
+            let mut entry = doubted("중문은 흰색", moments[0]);
+            entry.sources = moments
+                .iter()
+                .map(|&ms| Source {
+                    ms,
+                    quote: String::new(),
+                })
+                .collect();
+            entry
+        };
+        let mut answered = at(&[1_000, 2_000]);
+        answered.settle(None);
+        let mut old = tasks_and_decisions(vec![], vec![at(&[2_000]), answered]);
+        let new = tasks_and_decisions(vec![], vec![at(&[2_000]), at(&[1_000, 2_000])]);
+        for turned in [false, true] {
+            let mut new = new.clone();
+            if turned {
+                new.sections[1].entries.reverse();
+            }
+            let mut minutes = new.clone();
+            old.draft = false;
+            new.carry_settled(&old);
+            old.draft = true;
+            minutes.carry_from_draft(&old);
+            for minutes in [new, minutes] {
+                assert_eq!(minutes.to_check, 1);
+                for entry in &minutes.sections[1].entries {
+                    assert_eq!(entry.needs_check(), entry.sources.len() == 1);
+                }
+            }
+        }
+
+        // Only the unanswered one is told again: it is not settled by the
+        // other's answer, though they share a moment.
+        let mut again = tasks_and_decisions(vec![], vec![at(&[2_000])]);
+        let mut minutes = again.clone();
+        again.carry_settled(&old);
+        assert_eq!(again.to_check, 1);
+        minutes.carry_from_draft(&old);
+        assert!(minutes.sections[1].entries[0].needs_check());
     }
 
     #[test]
@@ -1593,17 +1734,23 @@ mod tests {
                 doubted("벽은 흰색 무광 페인트", 3_000),
                 doubted("창문은 그대로", 4_000),
                 doubted("조명은 네 개", 5_000),
+                doubted("선반은 두 단", 6_000),
             ],
         );
         draft.draft = true;
-        for (section, index, shown, text) in [
-            ("our_tasks", 0, "견적서 보내기", Some("견적서 두 장 보내기")),
-            ("decisions", 0, "바닥은 마루", None),
-            ("decisions", 1, "벽은 흰색 무광 페인트", None),
-            ("decisions", 2, "창문은 그대로", None),
+        for (section, index, text) in [
+            (0, 0, Some("견적서 두 장 보내기")),
+            (1, 0, None),
+            (1, 1, None),
+            (1, 2, None),
+            (1, 4, Some("선반은 세 단")),
         ] {
-            draft.settle_check(section, index, shown, text).unwrap();
+            let shown = draft.sections[section].entries[index].clone();
+            let key = draft.sections[section].key.clone();
+            draft.settle_check(&key, index, &shown, text).unwrap();
         }
+        let mut shelf = doubted("선반은 두 단", 6_000);
+        shelf.reasons = vec![CheckReason::NumbersDiffer];
         let mut minutes = tasks_and_decisions(
             vec![doubted("견적서 보내기", 1_000)],
             vec![
@@ -1611,6 +1758,9 @@ mod tests {
                 // The same line in other words: asked again, not guessed at.
                 doubted("벽은 흰색 유광 페인트", 3_000),
                 doubted("조명은 네 개", 5_000),
+                // Doubted for something new: the user's words are put back,
+                // and it is asked again.
+                shelf,
             ],
         );
         minutes.carry_from_draft(&draft);
@@ -1626,18 +1776,93 @@ mod tests {
                 ("바닥은 마루", false),
                 ("벽은 흰색 유광 페인트", true),
                 ("조명은 네 개", true),
-                // Not among the minutes: kept as the user left it.
+                ("선반은 세 단", true),
+                // Not among the minutes: kept as the user left it, with the
+                // reasons they saw.
                 ("창문은 그대로", false),
             ]
         );
-        assert_eq!(minutes.to_check, 2);
+        assert_eq!(
+            minutes.sections[1].entries[4].reasons,
+            [CheckReason::UnsureSpeech]
+        );
+        assert_eq!(minutes.to_check, 3);
 
         // With no such heading in the minutes, it is made, tasks first.
-        let mut bare = tasks_and_decisions(vec![], vec![]);
-        bare.sections.remove(1);
-        bare.carry_from_draft(&draft);
-        assert_eq!(bare.sections[1].kind, SectionKind::Items);
-        assert_eq!(bare.to_check, 0);
+        let mut none = tasks_and_decisions(vec![], vec![]);
+        none.sections.remove(1);
+        none.carry_from_draft(&draft);
+        assert_eq!(none.sections[1].kind, SectionKind::Items);
+        assert_eq!(none.to_check, 0);
+    }
+
+    /// Amounts that are the same letters and digits once their marks are
+    /// dropped, and are not the same amount.
+    const OTHER_AMOUNTS: [(&str, &str); 7] = [
+        ("계약금은 1.5%", "계약금은 15%"),
+        ("거실은 8.5평", "거실은 85평"),
+        ("공사는 2~3일", "공사는 23일"),
+        ("공사는 2 3일", "공사는 23일"),
+        ("온도는 -5도", "온도는 5도"),
+        ("할인은 15%", "할인은 15"),
+        ("배선은 10M", "배선은 10m"),
+    ];
+
+    #[test]
+    fn an_answer_never_settles_another_amount() {
+        for (one, other) in OTHER_AMOUNTS {
+            for (seen, new) in [(one, other), (other, one)] {
+                let mut answered = doubted(seen, 1_000);
+                answered.settle(None);
+                let mut draft = tasks_and_decisions(vec![], vec![answered]);
+                // Written again, and a draft made the minutes.
+                let mut again = tasks_and_decisions(vec![], vec![doubted(new, 1_000)]);
+                let mut minutes = again.clone();
+                again.carry_settled(&draft);
+                assert_eq!(again.to_check, 1, "{seen} settled {new}");
+                draft.draft = true;
+                minutes.carry_from_draft(&draft);
+                assert_eq!(minutes.to_check, 1, "{seen} on the draft settled {new}");
+                assert_eq!(minutes.sections[1].entries[0].text, new);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fix_of_an_amount_is_put_back_and_never_stands_as_the_old_one() {
+        for (one, other) in OTHER_AMOUNTS {
+            for (right, wrong) in [(one, other), (other, one)] {
+                let mut fixed = doubted(wrong, 1_000);
+                fixed.settle(Some(right));
+                let mut draft = tasks_and_decisions(vec![], vec![fixed]);
+                let mut again = tasks_and_decisions(vec![], vec![doubted(wrong, 1_000)]);
+                let mut minutes = again.clone();
+                again.carry_settled(&draft);
+                assert_eq!(again.to_check, 1, "{wrong} stands for {right}");
+                draft.draft = true;
+                minutes.carry_from_draft(&draft);
+                let entry = &minutes.sections[1].entries[0];
+                assert_eq!(entry.text, right);
+                assert_eq!(entry.original.as_deref(), Some(wrong));
+                assert_eq!(minutes.to_check, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tick_never_carries_over_to_another_amount() {
+        for (one, other) in OTHER_AMOUNTS {
+            // Letter case is not told apart for a tick.
+            if one.to_lowercase() == other.to_lowercase() {
+                continue;
+            }
+            let mut ticked = doubted(one, 1_000);
+            ticked.done = true;
+            let old = tasks_and_decisions(vec![ticked], vec![]);
+            let mut new = tasks_and_decisions(vec![doubted(other, 1_000)], vec![]);
+            new.carry_done(&old);
+            assert!(!new.sections[0].entries[0].done, "{one} ticked {other}");
+        }
     }
 
     #[test]

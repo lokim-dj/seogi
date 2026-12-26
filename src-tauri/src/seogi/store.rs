@@ -2248,17 +2248,22 @@ mod tests {
         };
         assert_eq!(count(&meeting), (1, 1, true));
 
-        let (key, index, text) = meeting.minutes[0]
+        let (key, index) = meeting.minutes[0]
             .sections
             .iter()
             .find_map(|s| {
                 let at = s.entries.iter().position(|e| e.needs_check())?;
-                Some((s.key.clone(), at, s.entries[at].text.clone()))
+                Some((s.key.clone(), at))
             })
             .unwrap();
+        let shown = |meeting: &Meeting| {
+            let sections = &meeting.minutes[0].sections;
+            sections.iter().find(|s| s.key == key).unwrap().entries[index].clone()
+        };
         let mut again = meeting.minutes[0].clone();
+        let entry = shown(&meeting);
         meeting.minutes[0]
-            .settle_check(&key, index, &text, None)
+            .settle_check(&key, index, &entry, None)
             .unwrap();
         assert_eq!(count(&meeting), (0, 0, false));
         let saved = std::fs::read_to_string(dir.path().join(RECORD_NAME)).unwrap();
@@ -2269,7 +2274,10 @@ mod tests {
         meeting.take_minutes(again);
         assert_eq!(count(&meeting), (0, 0, false));
 
-        meeting.minutes[0].reopen_check(&key, index, &text).unwrap();
+        let entry = shown(&meeting);
+        meeting.minutes[0]
+            .reopen_check(&key, index, &entry)
+            .unwrap();
         assert_eq!(count(&meeting), (1, 1, true));
     }
 

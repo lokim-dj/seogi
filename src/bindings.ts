@@ -1432,10 +1432,11 @@ async seogiEditTask(id: string, section: string, index: number, text: string) : 
 },
 /**
  * Settles a line of the minutes that is to be checked: right as it stands
- * (`text` null), or in the words the user gives it. `shown` is the line as
- * the screen showed it; refused as "changed" when another is there by now.
+ * (`text` null), or in the words the user gives it. `shown` is the entry as
+ * the screen showed it; refused as "changed" when it reads otherwise by now,
+ * or is doubted for something else.
  */
-async seogiSettleCheck(id: string, section: string, index: number, shown: string, text: string | null) : Promise<Result<null, string>> {
+async seogiSettleCheck(id: string, section: string, index: number, shown: Entry, text: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("seogi_settle_check", { id, section, index, shown, text }) };
 } catch (e) {
@@ -1446,7 +1447,7 @@ async seogiSettleCheck(id: string, section: string, index: number, shown: string
 /**
  * Puts a settled line back among those to be checked, in the words it had.
  */
-async seogiReopenCheck(id: string, section: string, index: number, shown: string) : Promise<Result<null, string>> {
+async seogiReopenCheck(id: string, section: string, index: number, shown: Entry) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("seogi_reopen_check", { id, section, index, shown }) };
 } catch (e) {

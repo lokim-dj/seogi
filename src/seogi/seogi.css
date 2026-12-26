@@ -747,6 +747,11 @@
     justify-content: space-between;
     margin-top: 2px;
   }
+  .check-why {
+    max-width: 46ch;
+    font-size: 13px;
+    line-height: 1.5;
+  }
   .check-keys {
     display: inline-flex;
     gap: 14px;

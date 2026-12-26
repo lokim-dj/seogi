@@ -520,6 +520,12 @@ const ko = {
     checkOkOf: "{{item}} 맞아요",
     checkFixOf: "{{item}} 고치기",
     checkListenOf: "{{item}} {{time}}부터 5초 듣기",
+    checkChanged:
+      "쓰는 사이에 이 줄이 바뀌었습니다. 지금은 이렇게 적혀 있습니다.",
+    checkGone:
+      "고치던 줄이 그 사이에 바뀌었거나 없어져 저장하지 못했습니다. 쓰던 말은 여기 남겨 두었습니다.",
+    checkCopy: "복사",
+    checkClose: "닫기",
     checkSettled: "확인한 것 {{n}}",
     checkUndo: "되돌리기",
     checkUndoOf: "{{item}} 되돌리기",
@@ -673,6 +679,7 @@ const ko = {
     originalLead:
       "고치기 전, 처음 받아쓴 글입니다. 원본 녹음과 처음 받아쓴 글은 그대로 남아 있어요.",
     lostChanged: "고친 항목 {{n}}개",
+    lostSettled: "확인한 것 {{n}}개",
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",

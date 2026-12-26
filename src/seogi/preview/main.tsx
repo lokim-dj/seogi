@@ -37,7 +37,7 @@
 //   speakers and times (Clova Note's export, #216): no recording, the times
 //   shown alone; minutes-plaintext the same from text without times.
 //   minutes-checks has several lines to check, in tasks and other parts, one
-//   long, and three more marked faintly; &audio=none has no recording.
+//   long, one doubted for several things, and three more marked faintly; &audio=none has no recording.
 //   card opens the one-page summary of the made-up consultation; card-empty
 //   the same meeting with no decisions, no numbers, nothing to check and a
 //   long title. What the card's save keys would write is kept in
@@ -301,11 +301,19 @@ if (screen === "minutes-checks") {
     if (entry) Object.assign(entry, { reasons: [reason], faint });
     return entry;
   };
+  for (const section of done.minutes?.[0]?.sections ?? [])
+    section.entries.forEach((entry, index) => {
+      entry.id = `${section.key}-${index}`;
+    });
   const long = doubt("our_tasks", 1, "due_unclear");
   if (long)
     long.text =
       "박도현 소장이 주방 가구 견적을 두 곳에서 받아 상부장이 있는 안과 없는 안으로 나누고, 키 큰 장과 냉장고장 치수를 고친 도면과 함께 다음 주 안에 고객에게 전달하기로 했다.";
-  doubt("decisions", 1, "numbers_differ");
+  // Doubted for more than one thing, the lightest said first.
+  const several = doubt("decisions", 1, "unsure_speech");
+  several?.reasons.push("weak_support", "conflicting", "numbers_differ");
+  // For the flows: the backend's record moves on while the screen is open.
+  Object.assign(window, { __meeting: done });
   doubt("budget", 4, "number_not_in_source");
   const nowhere = doubt("customer_tasks", 0, "owner_unclear");
   if (nowhere) nowhere.sources = [];
@@ -819,16 +827,21 @@ const rewrite = (entry: Entry, words: string) => {
   const text = words.trim();
   const written = entry.original ?? entry.text;
   entry.original = written !== text && !entry.added ? written : null;
+  if (typeof entry.settled === "string") entry.settled = text;
   entry.text = text;
 };
+
+/** Whether an entry is still what the screen showed, as `Entry::reads_as`. */
+const readsAs = (entry: Entry, shown: Entry) =>
+  (["text", "owner", "due", "reasons", "sources"] as const).every(
+    (part) => JSON.stringify(entry[part]) === JSON.stringify(shown[part]),
+  );
 
 /** Takes the user's word on an entry, as `Entry::settle` does. */
 const settle = (entry: Entry, words: string | null) => {
   const before = entry.text;
   if (words !== null) rewrite(entry, words);
   if (doubted(entry)) entry.settled = before;
-  else if (typeof entry.settled === "string" && entry.text !== before)
-    entry.settled = entry.text;
 };
 
 const taskSection = (key: unknown) =>
@@ -1397,13 +1410,13 @@ mockIPC(
       }
       case "seogi_edit_task": {
         const entry = taskSection(args.section)?.entries[Number(args.index)];
-        if (entry) settle(entry, String(args.text));
+        if (entry) rewrite(entry, String(args.text));
         return null;
       }
       case "seogi_settle_check":
       case "seogi_reopen_check": {
         const entry = taskSection(args.section)?.entries[Number(args.index)];
-        if (!entry || entry.text !== args.shown)
+        if (!entry || !readsAs(entry, args.shown as Entry))
           return Promise.reject("[seogi:changed]");
         if (command === "seogi_settle_check") {
           settle(entry, args.text === null ? null : String(args.text));
