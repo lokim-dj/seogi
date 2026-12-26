@@ -76,6 +76,11 @@ fn decode_first(path: &Path, secs: Option<usize>) -> Result<Vec<f32>> {
         path.display()
     );
     decode_with_ffmpeg(&ffmpeg, path, secs)
+        // The sound may start later than that: a video's often does.
+        .or_else(|e| match secs {
+            Some(_) => decode_with_ffmpeg(&ffmpeg, path, None),
+            None => Err(e),
+        })
         .map_err(|ffmpeg_error| anyhow!("{built_in_error}; ffmpeg: {ffmpeg_error}"))
 }
 
@@ -209,6 +214,29 @@ mod tests {
             .unwrap();
         assert!(check_readable(&hollow).is_err());
         assert!(check_readable(&dir.path().join("없음.wav")).is_err());
+    }
+
+    /// Only ffmpeg reads this one, and there is nothing in its first seconds.
+    /// Looked at only where there is an ffmpeg.
+    #[test]
+    fn a_recording_whose_sound_starts_late_is_readable() {
+        let Some(ffmpeg) = find_ffmpeg() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("늦은 소리.mkv");
+        let made = Command::new(ffmpeg)
+            .args(["-nostdin", "-v", "error", "-itsoffset", "20"])
+            .args(["-f", "lavfi", "-i", "sine=d=5"])
+            .args(["-f", "lavfi", "-i", "color=s=64x64:r=1:d=25"])
+            .args(["-c:a", "ac3", "-c:v", "mpeg4"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        if !made.success() {
+            return;
+        }
+        check_readable(&path).unwrap();
     }
 
     #[cfg(target_os = "macos")]
