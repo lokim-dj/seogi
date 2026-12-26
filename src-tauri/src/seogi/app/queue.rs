@@ -76,6 +76,7 @@ impl Secretary {
     }
 
     pub(super) fn work_loop(self: Arc<Self>) {
+        llm::remove_left_rules(&std::env::temp_dir());
         loop {
             match self.next_job() {
                 Some(id) => {

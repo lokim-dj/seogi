@@ -1638,6 +1638,43 @@ fn image_type(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
+/// How the files with Claude Code's rules are named: this, and the
+/// [`RULES_RANDOM`] letters and digits `tempfile` ends a name with.
+const RULES_PREFIX: &str = "seogi-claude-";
+const RULES_RANDOM: usize = 6;
+
+/// No request runs this long ([`REQUEST_TIMEOUT`]), of another Seogi either.
+const RULES_LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
+
+/// Removes the files [`claude_command`] left in `dir`, the temporary folder,
+/// when the app was stopped during a request.
+pub(super) fn remove_left_rules(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RULES_PREFIX))
+            .is_some_and(|end| {
+                end.len() == RULES_RANDOM && end.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
+        // Of the entry itself: a link is no file here.
+        let old = || {
+            entry.metadata().is_ok_and(|found| {
+                found.is_file()
+                    && found
+                        .modified()
+                        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > RULES_LEFT_BEHIND))
+            })
+        };
+        if ours && old() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Claude Code asked a plain question: no tools, no project or user settings,
 /// nothing saved, and away from any project folder, so nothing of one is
 /// read. The rules (`system`) may name people, and a command line can be seen
@@ -1649,7 +1686,8 @@ pub(super) fn claude_command(
     system: &str,
 ) -> Result<(Command, tempfile::TempPath)> {
     let mut rules = tempfile::Builder::new()
-        .prefix("seogi-claude-")
+        .prefix(RULES_PREFIX)
+        .rand_bytes(RULES_RANDOM)
         .tempfile()
         .context("could not make a file for Claude Code")?;
     rules
@@ -2268,6 +2306,45 @@ mod tests {
         }
         drop(rules);
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn only_the_rules_an_old_request_left_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = std::time::SystemTime::now() - RULES_LEFT_BEHIND - Duration::from_secs(60);
+        let make = |name: &str, at: std::time::SystemTime| {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        make("seogi-claude-a1B2c3", old);
+        let kept = [
+            "a1B2c3",
+            "my-seogi-claude-a1B2c3",
+            "seogi-claude-a1B2c",
+            "seogi-claude-a1B2c3.txt",
+            "seogi-claude-notes1x",
+            "seogi-claude-한글",
+        ];
+        for name in kept {
+            make(name, old);
+        }
+        make("seogi-claude-Now123", std::time::SystemTime::now());
+        std::fs::create_dir(dir.path().join("seogi-claude-folder")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            dir.path().join("a1B2c3"),
+            dir.path().join("seogi-claude-link12"),
+        )
+        .unwrap();
+        // What a request makes has that shape.
+        let (_, rules) = claude_command(std::path::Path::new("claude"), "", "").unwrap();
+        let name = rules.file_name().unwrap().to_str().unwrap().to_string();
+        make(&name, old);
+        let before = std::fs::read_dir(dir.path()).unwrap().count();
+        remove_left_rules(dir.path());
+        assert!(!dir.path().join("seogi-claude-a1B2c3").exists());
+        assert!(!dir.path().join(&name).exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), before - 2);
     }
 
     /// #227: with its events on stdout, Codex's own words for what went
