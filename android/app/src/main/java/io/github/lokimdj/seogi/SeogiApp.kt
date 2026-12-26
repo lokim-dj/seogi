@@ -53,6 +53,8 @@ class SeogiApp : Application() {
         // Another account: the last one's computer is not this one's (#232).
         settings = Settings(this) { meetings.forgetComputer() }
         Notifications.createChannels(this)
+        // Nothing records yet: a notice still there is from a recording that was killed.
+        Notifications.clearMicSilenced(this)
         if (store.restoredFromBackup) scope.launch { reconcileWithPhone() }
         recoverLeftovers()
         UploadQueue.enqueue(this, UploadQueue.Mode.KEEP)

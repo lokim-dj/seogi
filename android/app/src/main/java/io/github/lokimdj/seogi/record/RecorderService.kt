@@ -42,7 +42,7 @@ sealed interface RecState {
         /** [SystemClock.elapsedRealtime] at the start, for the running time. */
         val startedElapsed: Long,
         val marksMs: List<Long>,
-        /** Another app or a call has the microphone: the recording goes on without sound. */
+        /** Android silences the microphone (a call, another app, switched off): the recording goes on without sound. */
         val silenced: Boolean = false,
     ) : RecState
 
@@ -99,6 +99,8 @@ class RecorderService : LifecycleService() {
         val title = FileNames.displayTitle(Instant.ofEpochMilli(now).atZone(zone), null)
         _state.value = RecState.Recording(id, title, false, now, SystemClock.elapsedRealtime(), emptyList())
         activeId = id
+        // One of a recording that was killed says nothing about this one.
+        Notifications.clearMicSilenced(this)
         // The notification must be up before the microphone opens.
         try {
             startForeground(Notifications.ID_RECORDING, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)

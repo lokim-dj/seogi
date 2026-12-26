@@ -94,9 +94,9 @@ object Notifications {
     /** The recording stopped on its own (no space, the microphone failed); what was recorded is saved. */
     fun recordingStopped(context: Context, why: Int) = notice(context, R.string.notice_recording_stopped, context.getString(why))
 
-    /** Another app took the microphone while recording: one nudge, gone again when the sound comes back or the recording ends. */
+    /** Android silenced the microphone while recording: one nudge, gone again when the sound comes back or the recording ends. */
     fun micSilenced(context: Context) =
-        notice(context, R.string.notice_mic_silenced, context.getString(R.string.mic_silenced), ID_SILENCED)
+        notice(context, R.string.notice_mic_silenced, context.getString(R.string.notice_mic_silenced_body), ID_SILENCED)
 
     fun clearMicSilenced(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(ID_SILENCED)
 

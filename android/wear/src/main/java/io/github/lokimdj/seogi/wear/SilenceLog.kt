@@ -1,7 +1,7 @@
 package io.github.lokimdj.seogi.wear
 
 /**
- * When Android silenced the watch's microphone (a call, another app) and
+ * When Android silenced the watch's microphone (a call, another app, the microphone switched off) and
  * gave it back, during one recording: the phone's rule
  * (`app/.../record/SilenceLog.kt`), kept here as a sum, since the watch only
  * says how long it was.

@@ -31,7 +31,7 @@ data class Recording(
     val zone: String,
     val durationMs: Long,
     val marksMs: List<Long> = emptyList(),
-    /** Where Android gave the microphone to a call or another app, so there is no sound. */
+    /** Where Android silenced the microphone (a call, another app, switched off), so there is no sound. */
     val silences: List<SilentSpan> = emptyList(),
     val fileName: String,
     val mimeType: String,

@@ -11,7 +11,7 @@ import kotlinx.serialization.Serializable
 data class SilentSpan(val startMs: Long, val endMs: Long? = null)
 
 /**
- * When Android silenced our microphone (a call, another app) and gave it
+ * When Android silenced our microphone (a call, another app, the microphone switched off) and gave it
  * back, during one recording. Fed with what Android says of our own
  * recording each time it changes; says when that is news, and when it is
  * worth a nudge. The watch has its own copy, `wear/.../SilenceLog.kt`.

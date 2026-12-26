@@ -32,7 +32,7 @@ sealed interface WatchState {
     data class Recording(
         val startedAt: Long,
         val startedElapsed: Long,
-        /** Another app or a call has the microphone: the recording goes on without sound. */
+        /** Android silences the microphone (a call, another app, switched off): the recording goes on without sound. */
         val silenced: Boolean = false,
     ) : WatchState
 }
