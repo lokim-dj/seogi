@@ -505,8 +505,9 @@ pub async fn seogi_banner_action(
 /// Today's calendar events that have not ended.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_today(secretary: State<'_, Arc<Secretary>>) -> Vec<Upcoming> {
-    secretary.today()
+pub async fn seogi_today(secretary: State<'_, Arc<Secretary>>) -> Result<Vec<Upcoming>, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.today())).await
 }
 
 /// Whether a calendar address can be read, before it is saved.
@@ -936,8 +937,12 @@ pub async fn seogi_ask(
 /// The calendar's events in the next `hours` hours.
 #[tauri::command]
 #[specta::specta]
-pub fn seogi_upcoming(secretary: State<'_, Arc<Secretary>>, hours: u32) -> Vec<Event> {
-    secretary.upcoming(hours)
+pub async fn seogi_upcoming(
+    secretary: State<'_, Arc<Secretary>>,
+    hours: u32,
+) -> Result<Vec<Event>, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(secretary.upcoming(hours))).await
 }
 
 /// Reads the calendars again now.

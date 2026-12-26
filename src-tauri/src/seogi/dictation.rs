@@ -1265,6 +1265,8 @@ pub enum Trouble {
     Limit,
     /// No answer in time.
     Slow,
+    /// The Codex here is too old to be asked safely.
+    CodexOld,
     /// Anything else: signed out, not running, no network, a strange answer.
     Other,
 }
@@ -1275,6 +1277,7 @@ impl Trouble {
         match self {
             Trouble::Limit => "tidyLimit",
             Trouble::Slow => "tidySlow",
+            Trouble::CodexOld => "tidyCodexOld",
             Trouble::Other => "tidyFailed",
         }
     }
@@ -1470,6 +1473,8 @@ pub async fn tidy(app: &AppHandle, text: &str) -> Tidied {
             );
             if llm::hit_limit(&reason) {
                 Trouble::Limit
+            } else if llm::codex_too_old(&reason) {
+                Trouble::CodexOld
             } else if took >= limit || reason.contains("timed out") {
                 Trouble::Slow
             } else {
@@ -1799,25 +1804,19 @@ fn codex(model: &str, system: &str, text: &str, limit: Duration) -> Result<Strin
     std::fs::create_dir_all(&scratch).context("could not create a scratch folder")?;
     let answer_path = scratch.join("answer.txt");
     let result = (|| {
-        let mut command = Command::new(path);
-        command
-            .args(["exec", "--skip-git-repo-check", "--sandbox", "read-only"])
-            // The words are not kept in Codex's own session files.
-            .arg("--ephemeral")
-            .args(["-c", "model_reasoning_effort=low"])
-            .arg("--output-last-message")
-            .arg(&answer_path)
-            .current_dir(&scratch);
-        if !model.is_empty() {
-            command.args(["--model", model]);
-        }
-        command.arg("-");
-        run_tool(
-            command,
-            &format!("{system}\n\n{}", wrapped(text)),
-            "Codex",
-            limit,
-        )?;
+        let prompt = format!("{system}\n\n{}", wrapped(text));
+        super::codex::ask(&path, |mut command| {
+            command
+                .args(["-c", "model_reasoning_effort=low"])
+                .arg("--output-last-message")
+                .arg(&answer_path)
+                .current_dir(&scratch);
+            if !model.is_empty() {
+                command.args(["--model", model]);
+            }
+            command.arg("-");
+            run_tool(command, &prompt, "Codex", limit)
+        })?;
         std::fs::read_to_string(&answer_path).context("Codex left no answer")
     })();
     let _ = std::fs::remove_dir_all(&scratch);

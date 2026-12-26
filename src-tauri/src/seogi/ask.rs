@@ -67,7 +67,8 @@ pub fn answer_with_first(
 /// what each failed one said in the log. Otherwise why, for the screen:
 /// nothing to try is [`Refusal::NoWay`]; the chosen way tried and failing
 /// is [`Refusal::NoAnswer`]; only the model here tried and failing is
-/// [`Refusal::HereNoAnswer`].
+/// [`Refusal::HereNoAnswer`]; a Codex too old to be asked is
+/// [`Refusal::CodexOld`].
 fn first_that_works<T>(
     asking: &llm::Asking,
     mut try_one: impl FnMut(&Provider) -> Result<T>,
@@ -76,13 +77,19 @@ fn first_that_works<T>(
     if ways.is_empty() {
         return Err(Refusal::NoWay.into());
     }
+    let mut codex_old = false;
     for provider in &ways {
         match try_one(provider) {
             Ok(found) => return Ok(found),
-            Err(e) => log::warn!("Asking with {} did not work: {e:#}", provider.label()),
+            Err(e) => {
+                codex_old |= llm::codex_too_old(&format!("{e:#}"));
+                log::warn!("Asking with {} did not work: {e:#}", provider.label());
+            }
         }
     }
-    Err(if asking.chosen.is_some() {
+    Err(if codex_old {
+        Refusal::CodexOld
+    } else if asking.chosen.is_some() {
         Refusal::NoAnswer
     } else {
         Refusal::HereNoAnswer

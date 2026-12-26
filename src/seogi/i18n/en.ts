@@ -19,6 +19,8 @@ const en: Strings = {
       "The way you chose for minutes is not answering. It was not sent anywhere else off this computer. Try again soon.",
     here_no_answer:
       "The way you chose for minutes cannot be used now, and the model on this computer did not answer. Check Settings › Minutes.",
+    codex_old:
+      "This version of Codex cannot be asked safely. Update Codex and try again. If it is up to date, update Seogi.",
     busy: "It is being transcribed or written right now. Try again when it is done.",
     changed:
       "The meeting changed in the meantime, so nothing was done. Try again.",
@@ -100,7 +102,7 @@ const en: Strings = {
     kept: "{{n}} added to this meeting.",
     keptBoth:
       "{{n}} added to this meeting, {{added}} new ones to the vocabulary.",
-    failed: "The documents could not be read. {{reason}}",
+    failed: "The documents could not be read. {{reason, trouble}}",
     skipped: "{{file}}: {{why}}",
     why: {
       kind: "Not a document that is read (PDF, text and pictures only).",
@@ -468,6 +470,8 @@ const en: Strings = {
       "The internet is down or the AI's server cannot be reached.",
     summary_unavailable:
       "Nothing can write the minutes. Sign in or add a key and they are written at once.",
+    summary_codex_old:
+      "This version of Codex cannot be used safely. Update Codex and the minutes are written by themselves. If it is up to date, update Seogi.",
     summary_limit_stopped: "The AI usage limit was reached.",
     no_speech: "No speech was found.",
     too_short: "The recording is too short.",
@@ -1378,6 +1382,7 @@ const en: Strings = {
       note: {
         tidyLimit: "The words went in, untidied: the usage limit was reached",
         tidySlow: "Tidying took too long, so the words went in as heard",
+        tidyCodexOld: "Update Codex to tidy; the words went in as heard",
         tidyFailed: "Could not tidy, so the words went in as heard",
         meeting: "A meeting is being recorded; dictation waits",
         nowhere: "Nowhere to type",

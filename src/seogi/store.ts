@@ -4,6 +4,7 @@
 
 import { create } from "zustand";
 import { microphoneAllowed } from "./lib/microphone";
+import { inOrder } from "./lib/inOrder";
 import { oneAtATime } from "./lib/latest";
 import {
   justDone,
@@ -153,6 +154,7 @@ interface Seogi {
 }
 
 let started = false;
+const askToday = inOrder();
 
 export const useSeogi = create<Seogi>((set, get) => ({
   loaded: false,
@@ -236,7 +238,10 @@ export const useSeogi = create<Seogi>((set, get) => ({
   }),
 
   refreshToday: async () => {
-    set({ today: await commands.seogiToday() });
+    // An answer from before an event was muted must not bring it back.
+    const isNewest = askToday();
+    const result = await commands.seogiToday();
+    if (result.status === "ok" && isNewest()) set({ today: result.data });
   },
 
   refreshRecording: async () => {
