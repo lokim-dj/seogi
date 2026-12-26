@@ -711,7 +711,8 @@
     font-size: 13px;
     line-height: 1.6;
   }
-  .tline .edit-was {
+  .tline .edit-was,
+  li .edit-was {
     margin: 4px 0 0;
   }
   .task-foot {
@@ -728,6 +729,37 @@
     justify-content: space-between;
     padding: 4px 0 4px 26px;
     font-size: 13.5px;
+  }
+  /* A line to check: its words over the whole width, and under them why it
+     is doubted and the keys to answer, on one line while there is room. */
+  .check {
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+  }
+  p + .check {
+    border-top: 0;
+  }
+  .check-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 2px;
+  }
+  .check-keys {
+    display: inline-flex;
+    gap: 14px;
+    align-items: center;
+    min-height: 22px;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .check-keys .lnk {
+    color: var(--t2);
+  }
+  .check-keys .lnk:hover {
+    color: var(--t1);
   }
   /* Fixing a misheard word: a fixed word is underlined with dots (the
      words heard are in "고침 · 「…」" after the paragraph); the words being

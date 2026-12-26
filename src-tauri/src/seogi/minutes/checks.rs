@@ -127,6 +127,7 @@ pub(super) fn checked(
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         },
         lines,
     }

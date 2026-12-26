@@ -1012,6 +1012,8 @@ pub fn run(cli_args: CliArgs) {
             seogi::commands::seogi_edit_conflicts,
             seogi::commands::seogi_take_other_edit,
             seogi::commands::seogi_edit_task,
+            seogi::commands::seogi_settle_check,
+            seogi::commands::seogi_reopen_check,
             seogi::commands::seogi_remove_task,
             seogi::commands::seogi_restore_task,
             seogi::commands::seogi_add_task,

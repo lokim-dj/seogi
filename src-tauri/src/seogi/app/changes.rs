@@ -225,7 +225,8 @@ impl Secretary {
     }
 
     /// Gives a task of the minutes the user's words; the minutes' own are
-    /// kept beside them.
+    /// kept beside them. A task still to be checked is settled by it, as
+    /// under "확인 필요": the same key does the same in both places.
     pub fn edit_task(&self, id: &str, section: &str, index: usize, text: &str) -> Result<()> {
         if text.trim().is_empty() {
             bail!("a task needs words");
@@ -236,7 +237,50 @@ impl Secretary {
             .entries
             .get_mut(index)
             .ok_or_else(|| anyhow!("there is no such task"))?
-            .rewrite(text);
+            .settle(Some(text));
+        if let Some(minutes) = meeting.minutes.first_mut() {
+            minutes.recount();
+        }
+        self.save_edit(&meeting, &folder)
+    }
+
+    /// Settles a line of the minutes that is to be checked, of any section:
+    /// the user says it is right as it stands, or gives it their words
+    /// (`text`). `shown` is the line as the screen showed it. The reasons it
+    /// was doubted for are kept ([`minutes::Minutes::settle_check`]).
+    pub fn settle_check(
+        &self,
+        id: &str,
+        section: &str,
+        index: usize,
+        shown: &str,
+        text: Option<&str>,
+    ) -> Result<()> {
+        self.edit_minutes(id, |minutes| {
+            minutes.settle_check(section, index, shown, text)
+        })
+    }
+
+    /// Puts a settled line back among those to be checked, in the words it
+    /// had then.
+    pub fn reopen_check(&self, id: &str, section: &str, index: usize, shown: &str) -> Result<()> {
+        self.edit_minutes(id, |minutes| minutes.reopen_check(section, index, shown))
+    }
+
+    /// Makes a change of the user's to a meeting's minutes and saves it.
+    fn edit_minutes(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut minutes::Minutes) -> Result<()>,
+    ) -> Result<()> {
+        let _editing = lock(&self.edit_lock);
+        let (mut meeting, folder) = self.editable(id)?;
+        change(
+            meeting
+                .minutes
+                .first_mut()
+                .ok_or_else(|| anyhow!("the minutes are not written yet"))?,
+        )?;
         self.save_edit(&meeting, &folder)
     }
 
@@ -731,6 +775,7 @@ mod tests {
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         };
         let mut meeting = Meeting::new(0, store::Origin::Recorded, "녹음.wav");
         meeting.transcript = Some(Transcript {
@@ -842,6 +887,7 @@ mod tests {
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         };
         let mut meeting = Meeting::new(0, store::Origin::Recorded, "녹음.wav");
         meeting.transcript = Some(Transcript {
@@ -950,6 +996,7 @@ mod tests {
             original: None,
             added: false,
             id: String::new(),
+            settled: None,
         };
         let speaker = |id: u32, name: &str| Speaker {
             id,

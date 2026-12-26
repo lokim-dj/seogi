@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import type { Entry } from "@/bindings";
-import { doubtCount } from "./doubts";
+import { doubtCount, doubted, faintly, settled } from "./doubts";
 
 const entry = (reasons: Entry["reasons"], faint = false) =>
   ({ reasons, faint }) as Entry;
@@ -25,5 +25,14 @@ const sections = [
 // left (the old shape) that is not a doubt.
 assert.equal(doubtCount(sections), 3);
 assert.equal(doubtCount([]), 0);
+
+// One the user answered is no doubt any more, nor faint; one never doubted
+// is not among the answered.
+sections[0].entries[1].settled = "가";
+assert.equal(doubtCount(sections), 2);
+assert.equal(doubted(sections[0].entries[1]), false);
+assert.equal(faintly(sections[0].entries[1]), false);
+assert.equal(settled(sections[0].entries[1]), true);
+assert.equal(settled(sections[0].entries[2]), false);
 
 console.log("doubts: ok");

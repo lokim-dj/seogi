@@ -4,8 +4,18 @@
 
 import type { Entry } from "@/bindings";
 
-/** The checks doubt it: it has a reason to be checked. */
-export const doubted = (entry: Entry) => (entry.reasons ?? []).length > 0;
+/** The user answered what the checks doubted: said it is right, or gave it
+ *  their words. The reasons stay in the record. */
+export const settled = (entry: Entry) =>
+  (entry.reasons ?? []).length > 0 && typeof entry.settled === "string";
+
+/** The checks doubt it and the user has not answered: to be checked. */
+export const doubted = (entry: Entry) =>
+  (entry.reasons ?? []).length > 0 && !settled(entry);
+
+/** Shown faintly: a small doubt, not answered yet. */
+export const faintly = (entry: Entry) =>
+  Boolean(entry.faint) && !settled(entry);
 
 /** Every doubt in the minutes, faint or not: the number the home, the
  *  banner and the tray show (the backend's `to_check`). */

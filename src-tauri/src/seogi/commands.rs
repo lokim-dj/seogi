@@ -285,6 +285,47 @@ pub async fn seogi_edit_task(
     .await
 }
 
+/// Settles a line of the minutes that is to be checked: right as it stands
+/// (`text` null), or in the words the user gives it. `shown` is the line as
+/// the screen showed it; refused as "changed" when another is there by now.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_settle_check(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    section: String,
+    index: u32,
+    shown: String,
+    text: Option<String>,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary
+            .settle_check(&id, &section, index as usize, &shown, text.as_deref())
+            .map_err(self::text)
+    })
+    .await
+}
+
+/// Puts a settled line back among those to be checked, in the words it had.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_reopen_check(
+    secretary: State<'_, Arc<Secretary>>,
+    id: String,
+    section: String,
+    index: u32,
+    shown: String,
+) -> Result<(), String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || {
+        secretary
+            .reopen_check(&id, &section, index as usize, &shown)
+            .map_err(text)
+    })
+    .await
+}
+
 /// Takes a task out of the minutes, kept so it can be put back.
 #[tauri::command]
 #[specta::specta]

@@ -510,10 +510,19 @@ const ko = {
     notSaid: "미정 (회의에서 말하지 않았어요)",
     checkTitle: "확인 필요 {{n}}곳",
     checkLead:
-      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고 맞게 고치면 됩니다.",
+      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 5초만 들어 보고, 맞으면 '맞아요', 다르면 '고치기'를 눌러 주세요.",
     checkLeadText:
-      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 그 줄을 읽어 보고 맞게 고치면 됩니다.",
+      "말이 엇갈렸거나 흐릿하게 끝난 곳입니다. 그 줄을 읽어 보고, 맞으면 '맞아요', 다르면 '고치기'를 눌러 주세요.",
     checkPast: "그 밖에 {{n}}곳은 본문에 흐리게 '확인'으로 표시해 두었습니다.",
+    checkPastShow: "여기서 보기",
+    checkNone: "모두 확인했습니다.",
+    checkOk: "맞아요",
+    checkOkOf: "{{item}} 맞아요",
+    checkFixOf: "{{item}} 고치기",
+    checkListenOf: "{{item}} {{time}}부터 5초 듣기",
+    checkSettled: "확인한 것 {{n}}",
+    checkUndo: "되돌리기",
+    checkUndoOf: "{{item}} 되돌리기",
     listen5: "5초 듣기",
     listen5From: "{{time}}부터 5초 듣기",
     reason: {
@@ -663,7 +672,7 @@ const ko = {
     showEdited: "고친 글 보기",
     originalLead:
       "고치기 전, 처음 받아쓴 글입니다. 원본 녹음과 처음 받아쓴 글은 그대로 남아 있어요.",
-    lostChanged: "고친 할 일 {{n}}개",
+    lostChanged: "고친 항목 {{n}}개",
     lostAdded: "더한 할 일 {{n}}개",
     lostRemoved: "지운 할 일 {{n}}개",
     lostLines: "고친 줄 {{n}}개",

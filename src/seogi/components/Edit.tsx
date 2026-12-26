@@ -19,6 +19,7 @@ export function TextEdit({
   label,
   placeholder,
   multiline = false,
+  needsWords = !multiline,
   onCancel,
   onKeep,
 }: {
@@ -27,6 +28,8 @@ export function TextEdit({
   placeholder?: string;
   /** A transcript paragraph: a box several lines tall. */
   multiline?: boolean;
+  /** Cannot be left empty. A transcript paragraph can. */
+  needsWords?: boolean;
   onCancel: () => void;
   /** Keeps the words; resolves to an error to show, or "" when kept. */
   onKeep: (text: string) => Promise<string>;
@@ -72,7 +75,7 @@ export function TextEdit({
       onCancel();
       return;
     }
-    if (!text && !multiline) return;
+    if (!text && needsWords) return;
     setSaving(true);
     const error = await onKeep(text);
     setSaving(false);
@@ -101,7 +104,7 @@ export function TextEdit({
       <button
         type="button"
         className="lnk"
-        disabled={saving || (!multiline && !value.trim())}
+        disabled={saving || (needsWords && !value.trim())}
         onClick={() => void keep()}
       >
         {t("edit.keep")}
@@ -178,7 +181,7 @@ export function WasWords({ text }: { text: string }) {
   );
 }
 
-/** What the user changed that writing again would put back: tasks whose
+/** What the user changed that writing again would put back: lines whose
  *  words were changed, added or taken out, and (when the recording is
  *  transcribed again) fixed transcript lines, a run of fixed lines by one
  *  speaker counted once. */

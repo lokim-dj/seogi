@@ -31,7 +31,7 @@ Something someone has to do after the meeting, with who and by when if it was sa
 _Avoid_: 태스크, 투두
 
 **확인 필요**:
-A line the machine could not fully support from the transcript, shown for the person to check by ear.
+A line the machine could not fully support from the transcript, shown for the person to check by ear. It leaves the list once the person settles it: right as it stands (맞아요), or in their own words (고치기). Why it was doubted stays in the record.
 _Avoid_: 경고, 오류
 
 **시각** (the timestamp key):

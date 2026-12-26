@@ -323,7 +323,7 @@ await flow(
     });
     await ask
       .getByText(
-        "고친 할 일 1개, 더한 할 일 1개, 지운 할 일 1개가 처음 모습으로 돌아가요.",
+        "고친 항목 1개, 더한 할 일 1개, 지운 할 일 1개가 처음 모습으로 돌아가요.",
       )
       .waitFor({ timeout: 2000 });
     await ask.getByText("고친 받아쓴 글은 그대로 두고").waitFor();
@@ -352,6 +352,67 @@ await flow(
       "it asked with nothing to lose",
     );
     expect(await called("seogi_retry"), "it did not write again");
+  },
+);
+
+await flow(
+  "settling lines to check: right, fixed, left alone, put back",
+  "minutes-checks",
+  async (page, called) => {
+    const fold = page.locator("#check-fold");
+    const left = async (n, when) => {
+      await page.waitForTimeout(300);
+      const top = page.getByRole("button", { name: `확인 필요 ${n}곳` });
+      expect((await top.count()) === (n > 0 ? 1 : 0), `not ${n} left ${when}`);
+      const shown = await fold.locator("summary").innerText();
+      expect(
+        shown.replace(/\D/g, "") === (n > 0 ? String(n) : ""),
+        `the list does not say ${n} ${when}`,
+      );
+    };
+    await unfold(page, "확인 필요");
+    await left(8, "at first");
+    await fold.getByRole("button", { name: /^붙박이장.*맞아요$/ }).click();
+    await left(7, "after one is right");
+    expect(
+      await called(
+        "seogi_settle_check",
+        (a) => a.section === "decisions" && a.index === 5 && a.text === null,
+      ),
+      "the line was not settled as it stands",
+    );
+    // Left alone: nothing is asked for.
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    const box = fold.getByRole("textbox");
+    await box.fill("계약금은 총액의 20%이다.");
+    await box.press("Escape");
+    await left(7, "after leaving a change");
+    await fold.getByRole("button", { name: /^계약금.*고치기$/ }).click();
+    await box.fill("계약금은 총액의 20%이다.");
+    await box.press("Enter");
+    await left(6, "after a fix");
+    // The line stays in its part, in the user's words.
+    await unfold(page, "예산");
+    await page
+      .locator("li", { hasText: "계약금은 총액의 20%이다." })
+      .getByRole("button", { name: "고침" })
+      .waitFor({ timeout: 2000 });
+    // The faint ones can be settled too, so the count can reach nothing.
+    await fold.getByRole("button", { name: "여기서 보기" }).click();
+    for (let n = 5; n >= 0; n -= 1) {
+      await fold
+        .getByRole("button", { name: /맞아요$/ })
+        .first()
+        .click();
+      await left(n, "on the way to none");
+    }
+    await page.getByText("모두 확인했습니다.").waitFor({ timeout: 2000 });
+    await fold.getByRole("button", { name: /^확인한 것 8/ }).click();
+    await fold.getByRole("button", { name: /^계약금.*되돌리기$/ }).click();
+    await left(1, "after putting one back");
+    await fold
+      .getByRole("button", { name: /^계약금은 총액의 10%이다. 맞아요$/ })
+      .waitFor({ timeout: 2000 });
   },
 );
 

@@ -1431,6 +1431,30 @@ async seogiEditTask(id: string, section: string, index: number, text: string) : 
 }
 },
 /**
+ * Settles a line of the minutes that is to be checked: right as it stands
+ * (`text` null), or in the words the user gives it. `shown` is the line as
+ * the screen showed it; refused as "changed" when another is there by now.
+ */
+async seogiSettleCheck(id: string, section: string, index: number, shown: string, text: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_settle_check", { id, section, index, shown, text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Puts a settled line back among those to be checked, in the words it had.
+ */
+async seogiReopenCheck(id: string, section: string, index: number, shown: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_reopen_check", { id, section, index, shown }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Takes a task out of the minutes, kept so it can be put back.
  */
 async seogiRemoveTask(id: string, section: string, index: number) : Promise<Result<null, string>> {
@@ -2813,7 +2837,14 @@ added?: boolean;
  * empty in meetings saved before entries had ids, which get theirs
  * when they are first put in Drive.
  */
-id?: string }
+id?: string; 
+/**
+ * Set once the user answered its `reasons`: said it is right, or gave
+ * it their words. Holds the words it had when it was put to them, to go
+ * back to. The reasons stay beside it as the record of what was
+ * doubted. Not written while nobody answered.
+ */
+settled?: string | null }
 /**
  * One occurrence of a calendar event.
  */
@@ -3238,7 +3269,8 @@ template_id: string; summary: string;
  */
 actions: number; 
 /**
- * Entries the checks found nothing to doubt in.
+ * Entries the checks found nothing to doubt in, or whose doubt the user
+ * settled.
  */
 verified: number; 
 /**
@@ -3282,7 +3314,8 @@ feedback?: Feedback | null;
  */
 sections: MinutesSection[]; 
 /**
- * Entries the checks found nothing to doubt in.
+ * Entries the checks found nothing to doubt in, or whose doubt the user
+ * settled.
  */
 verified: number; 
 /**
