@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import type { Meeting } from "@/bindings";
 import { NS } from "../i18n";
 import { settled } from "../lib/doubts";
+import { useModal } from "../lib/modal";
 
 export function TextEdit({
   initial,
@@ -288,13 +289,8 @@ function ConfirmRedo({
   onGo: () => void;
 }) {
   const { t } = useTranslation(NS);
-  useEffect(() => {
-    const away = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", away);
-    return () => window.removeEventListener("keydown", away);
-  }, [onCancel]);
+  const panel = useRef<HTMLDivElement | null>(null);
+  useModal(panel, onCancel);
   const what = [
     lost.changed ? t("edit.lostChanged", { n: lost.changed }) : "",
     lost.settled ? t("edit.lostSettled", { n: lost.settled }) : "",
@@ -312,6 +308,7 @@ function ConfirmRedo({
       onClick={onCancel}
     >
       <div
+        ref={panel}
         role="alertdialog"
         aria-modal="true"
         aria-label={title}

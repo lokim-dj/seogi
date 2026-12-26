@@ -141,6 +141,7 @@ export default function Minutes({ id }: { id: string }) {
             type="button"
             className="ib"
             aria-label={t("minutes.moreActions")}
+            aria-haspopup="menu"
             aria-expanded={menu}
             onClick={() => setMenu((on) => !on)}
           >

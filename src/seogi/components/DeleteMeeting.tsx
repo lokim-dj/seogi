@@ -2,11 +2,12 @@
 // question asked inside the window, and can be brought back for a minute
 // from a note at the bottom (and from the trash after that).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { platform } from "@tauri-apps/plugin-os";
 import { commands } from "@/bindings";
 import { NS } from "../i18n";
+import { useModal } from "../lib/modal";
 import { useSeogi } from "../store";
 
 /** What a meeting that may be deleted needs to show. */
@@ -47,13 +48,8 @@ export function ConfirmDelete({
     };
   }, [meeting.id]);
 
-  useEffect(() => {
-    const away = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", away);
-    return () => window.removeEventListener("keydown", away);
-  }, [onClose]);
+  const panel = useRef<HTMLDivElement | null>(null);
+  useModal(panel, onClose);
 
   const remove = async () => {
     setGoing(true);
@@ -81,6 +77,7 @@ export function ConfirmDelete({
       onClick={onClose}
     >
       <div
+        ref={panel}
         role="alertdialog"
         aria-modal="true"
         aria-label={t("trash.title")}
