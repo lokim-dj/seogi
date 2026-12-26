@@ -114,8 +114,8 @@ background (a phone in a pocket) start its microphone because a watch asked.
   one recording. When Android ends such a job for taking too
   long, that recording is left out of background runs, which would only begin
   it from nothing again; the watch's screen says "앱을 열어 두면 폰으로 보내요",
-  one quiet notification says so once (`LeftNotice.kt`), and opening the app
-  starts a run that takes it. A recording that did not get
+  one quiet notification says so once (`LeftNotice.kt`), and once more after
+  the watch restarted, and opening the app starts a run that takes it. A recording that did not get
   through goes behind the others, which are sent without a pause; only when all
   of them failed, or the phone is out of reach, is there one, a minute longer
   each time up to an hour (`SendRun.kt`). The phone coming back in reach or the

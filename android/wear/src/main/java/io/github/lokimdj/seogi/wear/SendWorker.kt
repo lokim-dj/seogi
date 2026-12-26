@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
@@ -56,11 +57,13 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     override suspend fun doWork(): Result {
         outbox.recoverLeftovers(WatchRecorder.activeStart())
+        LeftNotice.update(applicationContext, outbox)
         val failed = inputData.getLongArray(KEY_FAILED)?.toSet().orEmpty()
         val round = inputData.getInt(KEY_ROUND, 0)
         try {
             val next = when (val after = SendRun(outbox, failed, round, ::phone, ::holdForeground, ::onScreen, ::send).go()) {
-                After.Nothing -> null
+                // Something queued is what brings WorkManager back after a restart of the watch, and the notice with it.
+                After.Nothing -> if (outbox.needsScreen()) request(waitMinutes = LOOK_AGAIN_MINUTES).build() else null
                 is After.Again -> request(after.failed, after.round).build()
                 // Everything may be tried again after the pause.
                 is After.Later -> request(round = after.round + 1, waitMinutes = SendRun.pauseMinutes(after.round)).build()
@@ -68,7 +71,10 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (next != null) withContext(Dispatchers.IO) { follow(applicationContext, atOnce = false, next).get() }
             return Result.success()
         } finally {
-            if (held) holding = false
+            if (held) {
+                holding = false
+                LeftNotice.update(applicationContext, outbox)
+            }
         }
     }
 
@@ -132,6 +138,7 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             setForeground(ForegroundInfo(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE))
             held = true
             holding = true
+            LeftNotice.update(applicationContext, outbox)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -164,6 +171,7 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     companion object {
+        private const val TAG = "Seogi"
         private const val CHANNEL = "sending"
         private const val NOTIFICATION_ID = 2
         private const val NAME = "send-recordings"
@@ -171,6 +179,9 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** Given up when nothing moved for two minutes: this many looks, this far apart. */
         private const val STALL_LOOKS = 12
         private const val LOOK_MS = 10_000L
+
+        /** Such a run sends nothing in the background and ends at once. */
+        private const val LOOK_AGAIN_MINUTES = 6 * 60L
 
         private const val KEY_FAILED = "failed"
         private const val KEY_ROUND = "round"
@@ -201,7 +212,12 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val wm = WorkManager.getInstance(context)
             // The run going on can end between the look and the change: then look again.
             repeat(3) {
-                val queue = try { wm.getWorkInfosForUniqueWork(NAME).get() } catch (_: ExecutionException) { emptyList() }
+                val queue = try {
+                    wm.getWorkInfosForUniqueWork(NAME).get()
+                } catch (e: ExecutionException) {
+                    Log.w(TAG, "the queue could not be read", e)
+                    emptyList()
+                }
                 when (Follow.of(atOnce, queue.map { it.state })) {
                     Follow.LEAVE -> return@submit
                     Follow.APPEND -> return@submit add(wm, ExistingWorkPolicy.APPEND_OR_REPLACE, next)
@@ -213,13 +229,19 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         private fun add(wm: WorkManager, policy: ExistingWorkPolicy, next: OneTimeWorkRequest) {
-            wm.enqueueUniqueWork(NAME, policy, next).result.get()
+            try {
+                wm.enqueueUniqueWork(NAME, policy, next).result.get()
+            } catch (e: ExecutionException) {
+                Log.w(TAG, "a run could not be queued", e)
+                throw e
+            }
         }
 
         /** Changed where it stands, so it never leaves the queue. False when it began meanwhile, or is gone. */
         private fun hurry(wm: WorkManager, id: UUID): Boolean = try {
             wm.updateWork(request().setId(id).build()).get() == WorkManager.UpdateResult.APPLIED_IMMEDIATELY
-        } catch (_: ExecutionException) {
+        } catch (e: ExecutionException) {
+            Log.w(TAG, "the run that waits could not be hurried", e)
             false
         }
     }
