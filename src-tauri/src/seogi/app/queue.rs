@@ -598,14 +598,16 @@ impl Secretary {
     }
 
     /// Whether minutes waiting for Codex to be updated would only fail
-    /// again: the same Codex is here and there is no other way than those
-    /// that failed. A model on this computer is then not put through the
-    /// whole meeting once more for each look.
+    /// again: the same Codex is here and the ways are those that failed
+    /// ([`only_codex_can_change`]). A model on this computer is then not put
+    /// through the whole meeting once more for each look.
     fn still_waits_for_codex(&self, meeting: &Meeting, to_try: &[Provider]) -> bool {
+        // Read before the lock on the waits is taken.
+        let chosen = self.config().summary;
         meeting.error == CODEX_OLD
             && lock(&self.codex_waits)
                 .get(&meeting.id)
-                .is_some_and(|failed| failed == to_try)
+                .is_some_and(|failed| only_codex_can_change(&chosen, failed, to_try))
             && llm::find_codex_cli().is_some_and(|codex| {
                 crate::seogi::codex::still_refused(&codex, &meeting.error_detail)
             })
@@ -905,6 +907,14 @@ impl Monitor for JobMonitor<'_> {
     }
 }
 
+/// Whether nothing but another Codex would make ways that `failed` write
+/// after all. Only when Codex is the way chosen: standing in for another, the
+/// one chosen may answer again (a sign-in that had run out), so it is asked
+/// each time.
+fn only_codex_can_change(chosen: &Provider, failed: &[Provider], to_try: &[Provider]) -> bool {
+    matches!(chosen, Provider::CodexCli { .. }) && failed == to_try
+}
+
 /// Has `write` write the minutes of meeting `id` with the first of `to_try`
 /// that can; what each does, and what comes of it when none can, is said at
 /// [`Secretary::write_minutes`].
@@ -1104,5 +1114,26 @@ mod tests {
         assert_eq!(asked.len(), 2, "{asked:?}");
         assert!(!asked.iter().any(Provider::costs_per_call), "{asked:?}");
         assert_eq!(trouble.code, CODEX_OLD);
+    }
+
+    /// A Codex too old that only stood in for Claude does not keep Claude
+    /// from being asked again.
+    #[test]
+    fn only_a_chosen_codex_is_waited_for_alone() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let here = Provider::Ollama {
+            base_url: "http://localhost:11434".into(),
+            model: "gemma3:12b".into(),
+        };
+        let stood_in = [claude.clone(), codex.clone()];
+        assert!(!only_codex_can_change(&claude, &stood_in, &stood_in));
+        let failed = [codex.clone(), here];
+        assert!(only_codex_can_change(&codex, &failed, &failed));
+        assert!(!only_codex_can_change(&codex, &failed, &failed[..1]));
     }
 }
