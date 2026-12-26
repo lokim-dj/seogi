@@ -1746,6 +1746,8 @@ mockIPC(
               },
             ]
           : [];
+      case "plugin:app|version":
+        return "0.1.0";
       case "plugin:updater|check":
         // `?update` shows a new version on offer.
         return new URLSearchParams(window.location.search).has("update")
