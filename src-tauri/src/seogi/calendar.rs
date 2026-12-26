@@ -23,7 +23,7 @@ const RULES_NAME: &str = "calendar-rules.json";
 /// on this long after it: people press record early and talk on.
 const SLACK_MS: i64 = 15 * 60 * 1_000;
 /// The most occurrences of one repeating event read for one question.
-const MAX_OCCURRENCES: usize = 400;
+const MAX_OCCURRENCES: usize = 1_000;
 /// The most occurrences gone through on the way to the time asked about: a
 /// daily event may have begun five hundred years ago, an hourly one twenty.
 const MAX_STEPS: usize = 200_000;
@@ -753,9 +753,11 @@ pub fn events_of(calendars: &[String], from_ms: i64, to_ms: i64) -> Vec<Event> {
 }
 
 /// How far around the time they are read the events of [`Calendars`] are
-/// picked out: from an hour before (a meeting that has just begun) to eight
-/// days after (the week the home looks ahead, and a day to spare).
-const NEAR_BEFORE_MS: i64 = 3_600_000;
+/// picked out: from a little over a day before (a recording that starts is
+/// matched to its event from a day before) to eight days after (the week the
+/// home looks ahead, and a day to spare). Who asks from now on gets none
+/// that is over.
+const NEAR_BEFORE_MS: i64 = 25 * 3_600_000;
 const NEAR_AFTER_MS: i64 = 8 * 24 * 3_600_000;
 
 /// The calendars as they were last read, with the events around that time
@@ -956,7 +958,7 @@ END:VCALENDAR\r\n";
             let expected: Vec<i64> = whole
                 .after(at(from))
                 .before(at(to))
-                .all(400)
+                .all(1_000)
                 .dates
                 .iter()
                 .map(|time| time.timestamp_millis())
@@ -1097,6 +1099,9 @@ RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\n"
         for _ in 0..1_000 {
             let near = calendars.events(now, now + 7 * DAY_MS);
             assert!(near.iter().any(|event| event.uid == "weekly"));
+            // What a recording that starts now asks.
+            let started = calendars.events(now - DAY_MS, now + DAY_MS);
+            assert!(started.iter().any(|event| event.uid == "weekly"));
         }
         let took = started.elapsed();
         println!("a thousand looks: {took:?}");
@@ -1105,6 +1110,7 @@ RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\n"
         for (from, to) in [
             (now, now + 7 * DAY_MS),
             (now - 5 * 60_000, now + 10 * 60_000),
+            (now - DAY_MS, now + DAY_MS),
             (seoul(11, 23, 14, 30), seoul(11, 23, 14, 40)),
             // Further than what was picked out: read from the rules.
             (now - 20 * DAY_MS, now + 20 * DAY_MS),
