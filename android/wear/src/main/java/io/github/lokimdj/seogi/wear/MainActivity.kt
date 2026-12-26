@@ -46,14 +46,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * The watch's one screen, for recording only (reading and fixing happen on
@@ -78,7 +74,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) asked = intent?.getStringExtra(EXTRA_DO)
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { SendWorker.opened(applicationContext) } }
         setContent { Screen(onKey = ::toggle, micRefused = micRefused) }
     }
 
@@ -97,6 +92,7 @@ class MainActivity : ComponentActivity() {
             DO_STOP -> WatchRecorder.stop(this)
         }
         asked = null
+        SendWorker.now(this)
     }
 
     override fun onStop() {

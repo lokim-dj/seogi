@@ -13,21 +13,26 @@ import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,13 +60,11 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         try {
             val next = when (val after = SendRun(outbox, failed, round, ::phone, ::holdForeground, ::onScreen, ::send).go()) {
                 After.Nothing -> null
-                is After.Again -> request(after.failed, after.round)
+                is After.Again -> request(after.failed, after.round).build()
                 // Everything may be tried again after the pause.
-                is After.Later -> request(round = after.round + 1, waitMinutes = SendRun.pauseMinutes(after.round))
+                is After.Later -> request(round = after.round + 1, waitMinutes = SendRun.pauseMinutes(after.round)).build()
             }
-            if (next != null) {
-                WorkManager.getInstance(applicationContext).enqueueUniqueWork(NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, next)
-            }
+            if (next != null) withContext(Dispatchers.IO) { follow(applicationContext, atOnce = false, next).get() }
             return Result.success()
         } finally {
             if (held) holding = false
@@ -176,46 +179,42 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             .setInitialDelay(waitMinutes, TimeUnit.MINUTES)
             .setInputData(workDataOf(KEY_FAILED to failed.toLongArray(), KEY_ROUND to round))
             .setBackoffCriteria(BackoffPolicy.LINEAR, 1, TimeUnit.MINUTES)
-            .build()
 
         /**
-         * A recording just finished: after what is being sent now, else at
-         * once, not after the wait an earlier one that did not get through
-         * left behind.
+         * A recording just finished, the screen opened (the only time a long
+         * one may go) or the phone came back in reach: a run as soon as the
+         * one going on ends, never after a pause an earlier failure left
+         * behind. One under way is never cut; it may have looked just before.
          */
-        fun after(context: Context) {
-            val wm = WorkManager.getInstance(context)
-            val infos = wm.getWorkInfosForUniqueWork(NAME)
-            infos.addListener({
-                val running = try { infos.get().any { it.state == WorkInfo.State.RUNNING } } catch (_: Exception) { false }
-                wm.enqueueUniqueWork(NAME, if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE, request())
-            }, Runnable::run)
-        }
+        fun now(context: Context): Future<*> = follow(context.applicationContext, atOnce = true, request().build())
 
-        /**
-         * The screen opened: a run of its own, the only kind that may take a
-         * long recording. One under way is never cut; it may have looked just
-         * before the screen came, so the new one follows as soon as it ends.
-         * Cancelled when the screen goes.
-         */
-        suspend fun opened(context: Context) {
-            val wm = WorkManager.getInstance(context)
-            wm.getWorkInfosForUniqueWorkFlow(NAME).first { infos -> infos.none { it.state == WorkInfo.State.RUNNING } }
-            wm.enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, request())
-        }
+        /** Looking at the queue and changing it go together, one after another. */
+        private val line = Executors.newSingleThreadExecutor()
 
-        /**
-         * The phone came back in reach: try now instead of waiting out the
-         * pause, but never cut a send under way.
-         */
-        fun nudge(context: Context) {
+        private fun follow(context: Context, atOnce: Boolean, next: OneTimeWorkRequest): Future<*> = line.submit {
             val wm = WorkManager.getInstance(context)
-            val running = try {
-                wm.getWorkInfosForUniqueWork(NAME).get().any { it.state == WorkInfo.State.RUNNING }
-            } catch (_: Exception) {
-                false
+            // The run going on can end between the look and the change: then look again.
+            repeat(3) {
+                val queue = try { wm.getWorkInfosForUniqueWork(NAME).get() } catch (_: ExecutionException) { emptyList() }
+                when (Follow.of(atOnce, queue.map { it.state })) {
+                    Follow.LEAVE -> return@submit
+                    Follow.APPEND -> return@submit add(wm, ExistingWorkPolicy.APPEND_OR_REPLACE, next)
+                    Follow.REPLACE -> return@submit add(wm, ExistingWorkPolicy.REPLACE, next)
+                    Follow.HURRY -> if (queue.filter { Follow.waits(it.state) }.all { hurry(wm, it.id) }) return@submit
+                }
             }
-            if (!running) wm.enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, request())
+            add(wm, ExistingWorkPolicy.APPEND_OR_REPLACE, next)
+        }
+
+        private fun add(wm: WorkManager, policy: ExistingWorkPolicy, next: OneTimeWorkRequest) {
+            wm.enqueueUniqueWork(NAME, policy, next).result.get()
+        }
+
+        /** Changed where it stands, so it never leaves the queue. False when it began meanwhile, or is gone. */
+        private fun hurry(wm: WorkManager, id: UUID): Boolean = try {
+            wm.updateWork(request().setId(id).build()).get() == WorkManager.UpdateResult.APPLIED_IMMEDIATELY
+        } catch (_: ExecutionException) {
+            false
         }
     }
 }

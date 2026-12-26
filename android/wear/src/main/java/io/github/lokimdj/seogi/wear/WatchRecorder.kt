@@ -150,7 +150,7 @@ class WatchRecorder : Service() {
         claimed = null
         _state.value = WatchState.Idle
         refreshTile(this)
-        SendWorker.after(this)
+        SendWorker.now(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
