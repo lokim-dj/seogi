@@ -336,7 +336,7 @@ const ko = {
   },
   home: {
     tomorrow: "내일",
-    version: "버전 {{version}}",
+    version: "ver {{version}}",
     shortcutAnywhere: "{{keys}}, 다른 앱에서도",
     inMinutes: "{{n}}분 뒤",
     inHours: "{{h}}시간 뒤",

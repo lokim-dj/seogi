@@ -342,7 +342,7 @@ const en: Strings = {
   },
   home: {
     tomorrow: "Tomorrow",
-    version: "Version {{version}}",
+    version: "ver {{version}}",
     shortcutAnywhere: "{{keys}}, from any app",
     inMinutes: "in {{n}} min",
     inHours: "in {{h}} h",
