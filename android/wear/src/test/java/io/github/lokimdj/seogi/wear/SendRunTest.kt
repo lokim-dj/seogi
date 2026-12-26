@@ -1,0 +1,104 @@
+package io.github.lokimdj.seogi.wear
+
+import androidx.work.WorkInfo
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class SendRunTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private lateinit var box: Outbox
+    private var clock = 100_000L
+    private val tried = mutableListOf<Long>()
+
+    @Before fun outbox() {
+        box = Outbox(tmp.newFolder("recordings"))
+    }
+
+    private fun recorded(vararg starts: Long) = starts.forEach {
+        box.recording(it).writeBytes(ByteArray(1))
+        box.recording(it).setLastModified(it)
+        box.finish(it)
+    }
+
+    private fun run(
+        held: Boolean = false, failedBefore: Set<Long> = emptySet(), round: Int = 0, phone: String? = "phone",
+        broken: Set<Long> = emptySet(), whileSending: (Long) -> Unit = {},
+    ) = runBlocking {
+        SendRun(
+            box, failedBefore, round, phone = { phone }, held = { held },
+            send = { _, at, _ ->
+                tried += at
+                whileSending(at)
+                (at !in broken).also { if (it) box.sent(at) }
+            },
+            now = { clock += 1000; clock },
+        ).go()
+    }
+
+    /** The second long meeting goes in the same run: a new one could not be held with the screen off. */
+    @Test fun aHeldRunSendsEverything() {
+        recorded(1000, 2000)
+        assertEquals(After.Nothing, run(held = true, whileSending = { if (it == 1000L) recorded(3000) }))
+        assertEquals(listOf(1000L, 2000L, 3000L), tried)
+    }
+
+    @Test fun anOrdinaryRunSendsOneAndHandsOver() {
+        recorded(1000, 2000)
+        assertEquals(After.Again(emptySet(), 0), run())
+        assertEquals(listOf(1000L), tried)
+        assertEquals(After.Nothing, run())
+    }
+
+    @Test fun aHeldRunTriesAFailingOneOnce() {
+        recorded(1000, 2000)
+        assertEquals(After.Later, run(held = true, broken = setOf(1000)))
+        assertEquals(listOf(1000L, 2000L), tried)
+    }
+
+    /** One just recorded does not wait out the pause an older one earned. */
+    @Test fun aFailureLetsTheOthersGoAtOnce() {
+        recorded(1000)
+        val after = run(broken = setOf(1000), whileSending = { recorded(2000) })
+        assertEquals(After.Again(setOf(1000), 0), after)
+        assertEquals("only the failed one is left: now it waits", After.Later, run(failedBefore = setOf(1000)))
+        assertEquals(listOf(1000L, 2000L), tried)
+    }
+
+    /** Every one failing: each is tried once, then there is a pause, never a circle. */
+    @Test fun allFailingEndsInAPause() {
+        recorded(1000, 2000, 3000)
+        val all = setOf(1000L, 2000L, 3000L)
+        var after: After = After.Again(emptySet(), 4)
+        var runs = 0
+        while (after is After.Again) {
+            after = run(failedBefore = after.failed, round = after.round, broken = all)
+            assertTrue("no pause after ${++runs} runs", runs <= 3)
+            (after as? After.Again)?.let { assertEquals("the pause keeps growing", 4, it.round) }
+        }
+        assertEquals(After.Later, after)
+        assertEquals(listOf(1000L, 2000L, 3000L), tried)
+    }
+
+    @Test fun noPhoneWaitsWithoutTryingAny() {
+        recorded(1000, 2000)
+        assertEquals(After.Later, run(phone = null, held = true))
+        assertTrue(tried.isEmpty())
+        assertEquals("keeps its place", 1000L, box.next()?.first)
+    }
+
+    @Test fun nothingWaiting() = assertEquals(After.Nothing, run())
+
+    @Test fun onlyAndroidsLimitAsksForTheScreen() {
+        assertTrue(SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, held = false))
+        assertTrue(SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, held = false))
+        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, held = true))
+        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_CANCELLED_BY_APP, held = false))
+        assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_NOT_STOPPED, held = false))
+    }
+}

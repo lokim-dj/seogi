@@ -101,13 +101,16 @@ background (a phone in a pocket) start its microphone because a watch asked.
   when every byte arrived, and saves it like one of its own: same file,
   calendar title of that time, upload. It then answers, and only then does the
   watch delete its copy, and the phone notes it as received, so one the user
-  deleted does not come back if the watch sends it again. One recording goes
-  per WorkManager run, given up only when nothing moved for two minutes. A run
-  that starts (or is still going) while the watch app is on the screen becomes
-  a foreground service of the kind `connectedDevice`, since a long meeting
-  takes longer over Bluetooth than the ten minutes a job gets; one started in
-  the background is an ordinary job. A recording that did not get through goes
-  behind the others. A phone out of reach means trying again, each wait a
+  deleted does not come back if the watch sends it again. A transfer
+  is given up only when nothing moved for two minutes. A run that starts (or
+  is still going) while the watch app is on the screen becomes a foreground
+  service of the kind `connectedDevice`, since a long meeting takes longer over
+  Bluetooth than the ten minutes a job gets, and it goes on until everything
+  waiting is sent; one started in the background is an ordinary job and sends
+  one recording. When Android ends such a job in the middle, the watch's screen
+  says "앱을 열어 두면 폰으로 보내요" until a run is held. A recording that did
+  not get through goes behind the others, which are sent without a pause; only
+  when all of them failed is there one (`SendRun.kt`). A phone out of reach means trying again, each wait a
   minute longer than the last, and at once when the phone comes back or the
   watch's screen opens. The Play listing has to declare the foreground service
   kind.

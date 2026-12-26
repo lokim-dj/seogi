@@ -22,5 +22,7 @@
     <string name="sending">폰으로 보내는 중</string>
     <!-- recordings the phone does not have yet; the second is read aloud -->
     <string name="waiting">폰 기다림 %1$d</string>
+    <!-- a long one that Android cut in the background: it goes across with the app open -->
+    <string name="needs_screen">앱을 열어 두면\n폰으로 보내요</string>
     <string name="waiting_for_phone">폰으로 보낼 녹음 %1$d개</string>
 </resources>

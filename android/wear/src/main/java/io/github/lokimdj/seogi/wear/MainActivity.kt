@@ -162,12 +162,15 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var waiting by remember { mutableIntStateOf(0) }
+    var needsScreen by remember { mutableStateOf(false) }
     val account by Account.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { Account.load(context) }
     LaunchedEffect(Unit) {
         while (true) {
             now = SystemClock.elapsedRealtime()
-            waiting = WatchRecorder.outbox(context).waiting().size
+            val outbox = WatchRecorder.outbox(context)
+            waiting = outbox.waiting().size
+            needsScreen = outbox.needsScreen()
             delay(500)
         }
     }
@@ -215,6 +218,8 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
                     why != null -> stringResource(why) to Red
                     recording?.silenced == true -> stringResource(R.string.mic_silenced) to Red
                     recording == null && wasSilent >= 1000 -> stringResource(R.string.was_silent, length(wasSilent)) to quiet
+                    // One that is too long for the background; gone once the sending goes on by itself.
+                    recording == null && needsScreen -> stringResource(R.string.needs_screen) to Paper
                     else -> when (val a = account) {
                         is Account.Known.SignedIn -> (shortAddress(a.email).ifEmpty { stringResource(R.string.account_unknown_address) }) to quiet
                         Account.Known.SignedOut -> stringResource(R.string.account_none) to Red
