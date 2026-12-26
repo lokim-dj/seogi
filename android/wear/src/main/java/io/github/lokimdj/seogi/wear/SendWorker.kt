@@ -23,6 +23,7 @@ import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -41,25 +42,35 @@ import java.util.concurrent.TimeUnit
  * paired phone), which has no such limit. Android allows that only while the
  * app is on the screen: as it is when a recording is stopped, or whenever
  * the user opens it. Until then the run is an ordinary one, and when Android
- * ends it the watch says the app has to be open ([Outbox.cut]).
+ * ends it that recording waits for the app to be open, and the watch says so
+ * ([Outbox.cut]).
  */
 class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val outbox = WatchRecorder.outbox(applicationContext)
 
     override suspend fun doWork(): Result {
         outbox.recoverLeftovers(WatchRecorder.activeStart())
-        // After a pause a new round begins: everything may be tried again.
-        val failed = if (runAttemptCount == 0) inputData.getLongArray(KEY_FAILED)?.toSet().orEmpty() else emptySet()
-        val round = inputData.getInt(KEY_ROUND, 0) + runAttemptCount
-        return when (val after = SendRun(outbox, failed, round, ::phone, ::holdForeground, ::send).go()) {
-            After.Nothing -> Result.success()
-            After.Later -> Result.retry()
-            is After.Again -> {
-                WorkManager.getInstance(applicationContext)
-                    .enqueueUniqueWork(NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request(after.failed, after.round))
-                Result.success()
+        val failed = inputData.getLongArray(KEY_FAILED)?.toSet().orEmpty()
+        val round = inputData.getInt(KEY_ROUND, 0)
+        try {
+            val next = when (val after = SendRun(outbox, failed, round, ::phone, ::holdForeground, ::onScreen, ::send).go()) {
+                After.Nothing -> null
+                is After.Again -> request(after.failed, after.round)
+                // Everything may be tried again after the pause.
+                is After.Later -> request(round = after.round + 1, waitMinutes = SendRun.pauseMinutes(after.round))
             }
+            if (next != null) {
+                WorkManager.getInstance(applicationContext).enqueueUniqueWork(NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, next)
+            }
+            return Result.success()
+        } finally {
+            if (held) holding = false
         }
+    }
+
+    private fun onScreen(): Boolean {
+        val me = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
+        return me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
     private suspend fun phone(): String? = try {
@@ -107,12 +118,11 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
      */
     private suspend fun holdForeground(): Boolean {
         if (held) return true
-        val me = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
-        if (me.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return false
+        if (!onScreen()) return false
         try {
             setForeground(ForegroundInfo(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE))
             held = true
-            outbox.forgetCuts()
+            holding = true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -155,13 +165,17 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         private const val KEY_FAILED = "failed"
         private const val KEY_ROUND = "round"
-        /** A night without the phone must not make the pauses after it hours long. */
-        private const val MAX_ROUND = 9
 
-        /** [failed] were tried already; the pause before the next try is a minute longer with each [round] in vain. */
-        private fun request(failed: Set<Long> = emptySet(), round: Int = 0) = OneTimeWorkRequestBuilder<SendWorker>()
+        /** A run goes on whether or not the app stays open, so the screen need not ask for that now. */
+        @Volatile
+        var holding = false
+            private set
+
+        /** [failed] were tried already in this [round]. The backoff is only for a run Android itself stopped. */
+        private fun request(failed: Set<Long> = emptySet(), round: Int = 0, waitMinutes: Long = 0) = OneTimeWorkRequestBuilder<SendWorker>()
+            .setInitialDelay(waitMinutes, TimeUnit.MINUTES)
             .setInputData(workDataOf(KEY_FAILED to failed.toLongArray(), KEY_ROUND to round))
-            .setBackoffCriteria(BackoffPolicy.LINEAR, 1L + round.coerceAtMost(MAX_ROUND), TimeUnit.MINUTES)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 1, TimeUnit.MINUTES)
             .build()
 
         /**
@@ -179,8 +193,20 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         /**
-         * The phone came back in reach or the screen opened: try now instead
-         * of waiting out the backoff, but never cut a send under way.
+         * The screen opened: a run of its own, the only kind that may take a
+         * long recording. One under way is never cut; it may have looked just
+         * before the screen came, so the new one follows as soon as it ends.
+         * Cancelled when the screen goes.
+         */
+        suspend fun opened(context: Context) {
+            val wm = WorkManager.getInstance(context)
+            wm.getWorkInfosForUniqueWorkFlow(NAME).first { infos -> infos.none { it.state == WorkInfo.State.RUNNING } }
+            wm.enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, request())
+        }
+
+        /**
+         * The phone came back in reach: try now instead of waiting out the
+         * pause, but never cut a send under way.
          */
         fun nudge(context: Context) {
             val wm = WorkManager.getInstance(context)

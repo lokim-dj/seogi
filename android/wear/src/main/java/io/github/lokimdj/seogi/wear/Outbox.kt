@@ -39,10 +39,11 @@ class Outbox(val dir: File) {
     /**
      * The one to send now: the oldest, but one tried before goes behind the
      * others ([tried]), so a recording that never gets through does not hold
-     * them up for ever. Those in [except] are left out.
+     * them up for ever. Those in [except] are left out, and without
+     * [long] those that need the app on the screen.
      */
-    fun next(except: Set<Long> = emptySet()): Pair<Long, File>? =
-        waiting().filter { it.first !in except }.minWithOrNull(compareBy({ it.second.lastModified() }, { it.first }))
+    fun next(except: Set<Long> = emptySet(), long: Boolean = true): Pair<Long, File>? =
+        waiting().filter { it.first !in except && (long || !cutNote(it.first).exists()) }.minWithOrNull(compareBy({ it.second.lastModified() }, { it.first }))
 
     /** Sending it begins: to the back of the line, noted in the file's time so a restart keeps it. */
     fun tried(startedAt: Long, now: Long) {
@@ -51,18 +52,13 @@ class Outbox(val dir: File) {
 
     private fun cutNote(startedAt: Long) = File(dir, "$startedAt.cut")
 
-    /** Android ended the run sending it for taking too long: it needs the app on the screen. Kept across restarts. */
+    /** Android ended the run sending it for taking too long: it needs the app on the screen. Kept until it is sent. */
     fun cut(startedAt: Long) {
         cutNote(startedAt).createNewFile()
     }
 
     /** Whether one that waits needs the app on the screen to go across. */
     fun needsScreen(): Boolean = waiting().any { cutNote(it.first).exists() }
-
-    /** The app was on the screen and the sending goes on without it now. */
-    fun forgetCuts() {
-        dir.listFiles { f -> f.name.endsWith(".cut") }?.forEach { it.delete() }
-    }
 
     /** The phone saved it: the watch's copy goes. */
     fun sent(startedAt: Long) {

@@ -110,12 +110,14 @@ background (a phone in a pocket) start its microphone because a watch asked.
   service of the kind `connectedDevice`, since a long meeting takes longer over
   Bluetooth than the ten minutes a job gets, and it goes on until everything
   waiting is sent; one started in the background is an ordinary job and sends
-  one recording. When Android ends such a job in the middle, the watch's screen
-  says "앱을 열어 두면 폰으로 보내요" until a run is held. A recording that did
-  not get through goes behind the others, which are sent without a pause; only
-  when all of them failed is there one (`SendRun.kt`). A phone out of reach means trying again, each wait a
-  minute longer than the last, and at once when the phone comes back or the
-  watch's screen opens. The Play listing has to declare the foreground service
+  one recording. When Android ends such a job for taking too
+  long, that recording is left out of background runs, which would only begin
+  it from nothing again; the watch's screen says "앱을 열어 두면 폰으로 보내요",
+  and opening it starts a run that takes it. A recording that did not get
+  through goes behind the others, which are sent without a pause; only when all
+  of them failed, or the phone is out of reach, is there one, a minute longer
+  each time up to an hour (`SendRun.kt`). The phone coming back in reach or the
+  watch's screen opening starts afresh. The Play listing has to declare the foreground service
   kind.
 - The phone offers the watch app (`WatchInstall.kt`, issue #278): when it is
   opened at rest on the home and a connected watch does not declare

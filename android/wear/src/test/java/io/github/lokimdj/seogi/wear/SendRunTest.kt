@@ -27,11 +27,11 @@ class SendRunTest {
     }
 
     private fun run(
-        held: Boolean = false, failedBefore: Set<Long> = emptySet(), round: Int = 0, phone: String? = "phone",
+        held: Boolean = false, onScreen: Boolean = held, failedBefore: Set<Long> = emptySet(), round: Int = 0, phone: String? = "phone",
         broken: Set<Long> = emptySet(), whileSending: (Long) -> Unit = {},
     ) = runBlocking {
         SendRun(
-            box, failedBefore, round, phone = { phone }, held = { held },
+            box, failedBefore, round, phone = { phone }, held = { held }, onScreen = { onScreen },
             send = { _, at, _ ->
                 tried += at
                 whileSending(at)
@@ -57,7 +57,7 @@ class SendRunTest {
 
     @Test fun aHeldRunTriesAFailingOneOnce() {
         recorded(1000, 2000)
-        assertEquals(After.Later, run(held = true, broken = setOf(1000)))
+        assertEquals(After.Later(0), run(held = true, broken = setOf(1000)))
         assertEquals(listOf(1000L, 2000L), tried)
     }
 
@@ -66,7 +66,7 @@ class SendRunTest {
         recorded(1000)
         val after = run(broken = setOf(1000), whileSending = { recorded(2000) })
         assertEquals(After.Again(setOf(1000), 0), after)
-        assertEquals("only the failed one is left: now it waits", After.Later, run(failedBefore = setOf(1000)))
+        assertEquals("only the failed one is left: now it waits", After.Later(0), run(failedBefore = setOf(1000)))
         assertEquals(listOf(1000L, 2000L), tried)
     }
 
@@ -81,22 +81,90 @@ class SendRunTest {
             assertTrue("no pause after ${++runs} runs", runs <= 3)
             (after as? After.Again)?.let { assertEquals("the pause keeps growing", 4, it.round) }
         }
-        assertEquals(After.Later, after)
+        assertEquals("the pause keeps growing", After.Later(4), after)
         assertEquals(listOf(1000L, 2000L, 3000L), tried)
     }
 
     @Test fun noPhoneWaitsWithoutTryingAny() {
         recorded(1000, 2000)
-        assertEquals(After.Later, run(phone = null, held = true))
+        assertEquals(After.Later(0), run(phone = null, held = true))
         assertTrue(tried.isEmpty())
         assertEquals("keeps its place", 1000L, box.next()?.first)
+    }
+
+    private fun cut(vararg starts: Long) = starts.forEach(box::cut)
+
+    /** The long one would only begin from nothing again: the short ones do not wait behind it. */
+    @Test fun theBackgroundLeavesALongOneOutAndSendsTheRest() {
+        recorded(1000, 2000, 3000)
+        cut(1000)
+        assertEquals(After.Again(emptySet(), 0), run())
+        assertEquals("no pause, no retry: opening the app starts a run", After.Nothing, run())
+        assertEquals(listOf(2000L, 3000L), tried)
+        assertTrue("the watch still says it", box.needsScreen())
+    }
+
+    @Test fun onlyLongOnesEndWithoutARetryEvenWithoutThePhone() {
+        recorded(1000, 2000)
+        cut(1000, 2000)
+        assertEquals(After.Nothing, run())
+        assertEquals(After.Nothing, run(phone = null))
+        assertTrue(tried.isEmpty())
+        assertEquals(2, box.waiting().size)
+    }
+
+    @Test fun aHeldRunTakesTheLongOnesToo() {
+        recorded(1000, 2000, 3000)
+        cut(1000, 3000)
+        assertEquals(After.Nothing, run(held = true))
+        assertEquals(listOf(1000L, 2000L, 3000L), tried)
+        assertFalse(box.needsScreen())
+    }
+
+    /** Android refused to hold it: tried all the same while the app is open, so none is left out for good. */
+    @Test fun anOpenAppThatCannotBeHeldStillTriesThem() {
+        recorded(1000)
+        cut(1000)
+        assertEquals(After.Nothing, run(held = false, onScreen = true))
+        assertEquals(listOf(1000L), tried)
+    }
+
+    /** The app is open and the phone does not take it: tried again after a pause, and still noted for the next opening. */
+    @Test fun aLongOneThatFailsWhileHeldIsNotForgotten() {
+        recorded(1000)
+        cut(1000)
+        assertEquals(After.Later(0), run(held = true, broken = setOf(1000)))
+        assertEquals(After.Later(0), run(held = true, phone = null))
+        assertTrue(box.needsScreen())
+        assertEquals("closed meanwhile", After.Nothing, run(round = 1))
+        assertEquals("opened again", After.Nothing, run(held = true))
+        assertEquals(listOf(1000L, 1000L), tried)
+    }
+
+    @Test fun aFailingShortOneIsRetriedBesideALongOne() {
+        recorded(1000, 2000)
+        cut(1000)
+        assertEquals(After.Later(2), run(round = 2, broken = setOf(2000)))
+        assertEquals(listOf(2000L), tried)
+    }
+
+    @Test fun thePauseGrowsToAnHour() {
+        assertEquals(listOf(1L, 2L, 11L, 60L, 60L), listOf(0, 1, 10, 59, 500).map(SendRun::pauseMinutes))
+        recorded(1000, 2000)
+        var round = 0
+        repeat(70) {
+            val first = run(failedBefore = emptySet(), round = round, broken = setOf(1000, 2000)) as After.Again
+            round = (run(failedBefore = first.failed, round = first.round, broken = setOf(1000, 2000)) as After.Later).round + 1
+        }
+        assertEquals(60L, SendRun.pauseMinutes(round))
+        assertEquals("one got through: from the start", After.Again(emptySet(), 0), run(round = round))
     }
 
     @Test fun nothingWaiting() = assertEquals(After.Nothing, run())
 
     @Test fun onlyAndroidsLimitAsksForTheScreen() {
         assertTrue(SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, held = false))
-        assertTrue(SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, held = false))
+        assertFalse("a short one can be hit by it", SendRun.cutByLimit(WorkInfo.STOP_REASON_QUOTA, held = false))
         assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_TIMEOUT, held = true))
         assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_CANCELLED_BY_APP, held = false))
         assertFalse(SendRun.cutByLimit(WorkInfo.STOP_REASON_NOT_STOPPED, held = false))

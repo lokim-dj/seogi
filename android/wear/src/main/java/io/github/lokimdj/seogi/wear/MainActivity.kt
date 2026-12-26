@@ -46,11 +46,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) asked = intent?.getStringExtra(EXTRA_DO)
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { SendWorker.opened(applicationContext) } }
         setContent { Screen(onKey = ::toggle, micRefused = micRefused) }
     }
 
@@ -95,8 +97,6 @@ class MainActivity : ComponentActivity() {
             DO_STOP -> WatchRecorder.stop(this)
         }
         asked = null
-        // Off the main thread: it looks up the queue first.
-        lifecycleScope.launch(Dispatchers.IO) { SendWorker.nudge(this@MainActivity) }
     }
 
     override fun onStop() {
@@ -170,7 +170,7 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
             now = SystemClock.elapsedRealtime()
             val outbox = WatchRecorder.outbox(context)
             waiting = outbox.waiting().size
-            needsScreen = outbox.needsScreen()
+            needsScreen = !SendWorker.holding && outbox.needsScreen()
             delay(500)
         }
     }
@@ -218,7 +218,7 @@ private fun Screen(onKey: () -> Unit, micRefused: Boolean) {
                     why != null -> stringResource(why) to Red
                     recording?.silenced == true -> stringResource(R.string.mic_silenced) to Red
                     recording == null && wasSilent >= 1000 -> stringResource(R.string.was_silent, length(wasSilent)) to quiet
-                    // One that is too long for the background; gone once the sending goes on by itself.
+                    // One that is too long for the background; not said while the sending goes on by itself.
                     recording == null && needsScreen -> stringResource(R.string.needs_screen) to Paper
                     else -> when (val a = account) {
                         is Account.Known.SignedIn -> (shortAddress(a.email).ifEmpty { stringResource(R.string.account_unknown_address) }) to quiet

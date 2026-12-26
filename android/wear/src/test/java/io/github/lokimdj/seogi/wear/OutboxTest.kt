@@ -62,22 +62,19 @@ class OutboxTest {
         assertEquals("nothing is dropped for failing", 2, box.waiting().size)
     }
 
-    @Test fun aCutOneNeedsTheScreenUntilItIsSentOrHeld() {
+    @Test fun aCutOneNeedsTheScreenUntilItIsSent() {
         val box = outbox()
         listOf(1000L, 2000L).forEach { box.recording(it).writeBytes(ByteArray(1)); box.finish(it) }
         assertFalse(box.needsScreen())
         box.cut(1000)
         assertTrue("known after a restart too", Outbox(box.dir).needsScreen())
         assertEquals("the note is no recording", 2, box.waiting().size)
+        assertEquals(1000L, box.next()?.first)
+        assertEquals("left out of the background", 2000L, box.next(long = false)?.first)
         box.sent(2000)
         assertTrue("another one going across changes nothing", box.needsScreen())
         box.sent(1000)
         assertFalse(box.needsScreen())
-        box.recording(3000).writeBytes(ByteArray(1)); box.finish(3000)
-        box.cut(3000)
-        box.forgetCuts()
-        assertFalse(box.needsScreen())
-        assertEquals(1, box.waiting().size)
     }
 
     @Test fun nothingWaitingIsNothingNext() = assertNull(outbox().next())
