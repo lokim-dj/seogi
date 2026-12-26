@@ -434,7 +434,8 @@ impl Secretary {
         self.save(&meeting, &folder)?;
         self.write_evidence(&meeting, &folder);
         self.remember(&sha256, &meeting.id);
-        info!("Queued {} as {}", source.display(), meeting.id);
+        // Not the file's name, which may say whom the meeting is with.
+        info!("Queued {} ({})", meeting.id, origin.as_str());
         self.wake();
         Ok(Imported {
             id: meeting.id,

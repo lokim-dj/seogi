@@ -446,7 +446,10 @@ impl Secretary {
         for ending in ["md", "txt"] {
             let copy = beside.join(format!("{name} 회의록.{ending}"));
             if let Err(e) = std::fs::copy(&minutes, &copy) {
-                warn!("Could not leave the minutes at {}: {e}", copy.display());
+                warn!(
+                    "Could not leave the minutes of {} beside its recording: {e}",
+                    meeting.id
+                );
             }
         }
     }
