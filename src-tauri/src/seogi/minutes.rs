@@ -80,6 +80,7 @@ mod pace;
 mod quotes;
 mod read;
 mod story;
+mod task_amounts;
 mod tasks;
 #[cfg(test)]
 mod test_help;
@@ -93,6 +94,7 @@ use pace::*;
 pub use quotes::locate;
 use quotes::*;
 use story::*;
+use task_amounts::another_amount;
 use tasks::*;
 use verify::*;
 
@@ -316,11 +318,27 @@ fn plainly_figured(text: &str) -> String {
 /// "2~3", "-5"), in order. Brackets, quotes and commas between thousands are
 /// not, nor is any mark away from a digit.
 fn figures(text: &str) -> Vec<String> {
+    figures_at(text)
+        .into_iter()
+        .map(|(figure, _)| figure)
+        .collect()
+}
+
+/// The [`figures`] of a text, each with where it ends in it.
+fn figures_at(text: &str) -> Vec<(String, usize)> {
     const UNITS: [char; 5] = ['%', '‰', '°', '℃', '㎡'];
     const AROUND: &str = "()[]{}<>〈〉《》「」『』【】\"'“”‘’/·:;";
-    text.split(|c: char| c.is_alphabetic() || c.is_whitespace())
-        .filter(|piece| piece.contains(|c: char| c.is_numeric() || UNITS.contains(&c)))
+    let apart = |c: char| c.is_alphabetic() || c.is_whitespace();
+    let mut start = 0;
+    text.split_inclusive(apart)
         .map(|piece| {
+            let figure = piece.trim_end_matches(apart);
+            let end = start + figure.len();
+            start += piece.len();
+            (figure, end)
+        })
+        .filter(|(piece, _)| piece.contains(|c: char| c.is_numeric() || UNITS.contains(&c)))
+        .map(|(piece, end)| {
             let piece = piece
                 .trim_start_matches(|c| AROUND.contains(c))
                 .trim_end_matches(|c| AROUND.contains(c) || ".,!?…".contains(c));
@@ -329,28 +347,15 @@ fn figures(text: &str) -> Vec<String> {
             let between_thousands = |at: usize| {
                 at > 0 && digit(at - 1) && (1..=3).all(|n| digit(at + n)) && !digit(at + 4)
             };
-            chars
+            let figure = chars
                 .iter()
                 .enumerate()
                 .filter(|&(at, &c)| c != ',' || !between_thousands(at))
                 .map(|(_, c)| c)
-                .collect()
+                .collect();
+            (figure, end)
         })
         .collect()
-}
-
-/// Whether two texts give different amounts: each has one the other has not.
-/// An amount only one of them gives was left out or added, not changed.
-fn figures_clash(one: &str, other: &str) -> bool {
-    let (mut one, mut other) = (told(one).1, told(other).1);
-    one.retain(|figure| match other.iter().position(|o| o == figure) {
-        Some(at) => {
-            other.remove(at);
-            false
-        }
-        None => true,
-    });
-    !one.is_empty() && !other.is_empty()
 }
 
 /// A new entry id: 12 hex characters from the system's randomness (the
@@ -805,8 +810,7 @@ impl Minutes {
                         2.0 + shared
                     } else if shared > 0.0
                         && alike >= DRAFT_ALIKE
-                        && (only_answered
-                            || worded.iter().any(|text| !figures_clash(text, &new.text)))
+                        && (only_answered || !another_amount(&worded, &new.text))
                         && !untouched.iter().any(|other| {
                             new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
                         })
@@ -2075,6 +2079,38 @@ mod tests {
                 false,
             ),
             ("현관 온도 -5도 맞추기", "현관 온도를 5도 맞추기", false),
+            // Said in words that are not written as digits.
+            ("현관 도면 한 장 보내기", "현관 도면을 2장 보내기", false),
+            ("현관 도면 네 장 보내기", "현관 도면을 2장 보내기", false),
+            ("현관 도면 한장 보내기", "현관 도면을 두장 보내기", false),
+            ("현관 문 두 짝 바꾸기", "현관 문을 4짝 바꾸기", false),
+            ("현관 문 두짝으로 바꾸기", "현관 문을 4짝으로 바꾸기", false),
+            ("도면 이틀 뒤 보내기", "도면을 3일 뒤 보내기", false),
+            ("도면 하루 뒤 보내기", "도면을 이틀 뒤 보내기", false),
+            ("도면 칠 일 뒤 보내기", "도면을 3일 뒤 보내기", false),
+            ("현관 온도 오십도 맞추기", "현관 온도를 40도 맞추기", false),
+            ("계약금 삼백 보내기", "계약금 500만 원 보내기", false),
+            ("타일 두세 군데 고치기", "타일 5군데 고치기", false),
+            ("타일 몇 군데 고치기", "타일 5군데 고치기", false),
+            ("현관 도면 반 장 보내기", "현관 도면을 2장 보내기", false),
+            ("이 층 현관 도면 보내기", "3층 현관 도면 보내기", false),
+            ("Send two drawings", "Send the 3 drawings", false),
+            // The same amount in other words, and one left out.
+            ("현관 도면 한 장 보내기", "현관 도면을 1장 보내기", true),
+            ("현관 도면 네장 보내기", "현관 도면을 4장 보내기", true),
+            ("도면 이틀 뒤 보내기", "도면을 2일 뒤 보내기", true),
+            ("현관 온도 오십도 맞추기", "현관 온도를 50도 맞추기", true),
+            ("현관 도면 한 장 보내기", "현관 도면을 보내기", true),
+            ("현관 도면 보내기", "현관 도면을 네 장 보내기", true),
+            // One amount of two is not the other's.
+            (
+                "현관 도면 2장 3일에 보내기",
+                "현관 도면을 3장 보내기",
+                false,
+            ),
+            // Words that only look like numbers.
+            ("이사 도면 보내기", "이사 갈 집 도면 3장 보내기", true),
+            ("조명 도면 보내기", "현관 도면을 3장 보내기", true),
         ] {
             let mut ticked = doubted(seen, 1_000);
             ticked.done = true;
@@ -2085,6 +2121,54 @@ mod tests {
             let entries = &minutes.sections[0].entries;
             assert_eq!(entries[0].done, same, "{seen} / {new}");
             assert_eq!(entries.len(), if same { 1 } else { 2 }, "{seen} / {new}");
+        }
+    }
+
+    /// A figure the user left out of a task's words still tells it apart from
+    /// a task with another one.
+    #[test]
+    fn a_figure_in_either_wording_tells_a_task_apart() {
+        for (first, theirs, new, same) in [
+            ("도면 2장 보내기", "도면 보내기", "도면 5장 보내기", false),
+            ("도면 네 장 보내기", "도면 보내기", "도면 5장 보내기", false),
+            (
+                "한 번 더 도면 2장 보내기",
+                "한 번 더 도면 보내기",
+                "한 번 더 도면 5장 보내기",
+                false,
+            ),
+            ("도면 보내기", "도면 2장 보내기", "도면 5장 보내기", false),
+            (
+                "도면 2장 보내기",
+                "도면 4장 보내기",
+                "도면 5장 보내기",
+                false,
+            ),
+            ("도면 2장 보내기", "도면 보내기", "도면을 2장 보내기", true),
+            ("도면 2장 보내기", "도면 보내기", "도면을 보내기", true),
+            (
+                "도면 2장 보내기",
+                "도면 4장 보내기",
+                "도면을 2장 보내기",
+                true,
+            ),
+            (
+                "도면 2장 보내기",
+                "도면 4장 보내기",
+                "도면을 4장 보내기",
+                true,
+            ),
+        ] {
+            let mut ticked = doubted(first, 1_000);
+            ticked.rewrite(theirs);
+            ticked.done = true;
+            let mut draft = tasks_and_decisions(vec![ticked], vec![]);
+            draft.draft = true;
+            let mut minutes = tasks_and_decisions(vec![doubted(new, 1_000)], vec![]);
+            minutes.carry_from_draft(&draft);
+            let entries = &minutes.sections[0].entries;
+            assert_eq!(entries[0].done, same, "{first} / {theirs} / {new}");
+            assert_eq!(entries.len(), if same { 1 } else { 2 }, "{first} / {new}");
         }
     }
 
