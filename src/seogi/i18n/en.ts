@@ -31,6 +31,8 @@ const en: Strings = {
     text_empty: "There are no words in the file.",
     no_recording:
       "This meeting was made from text another app transcribed, so it has no recording.",
+    cannot_redo:
+      "Nothing here could make them again now, so the transcript and the minutes were kept. Check the transcription model and who writes the minutes in the settings.",
   },
   today: "Today",
   yesterday: "Yesterday",

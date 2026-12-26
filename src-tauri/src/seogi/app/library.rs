@@ -434,7 +434,8 @@ impl Secretary {
         self.save(&meeting, &folder)?;
         self.write_evidence(&meeting, &folder);
         self.remember(&sha256, &meeting.id);
-        info!("Queued {} as {}", source.display(), meeting.id);
+        // Not the file's name, which may say whom the meeting is with.
+        info!("Queued {} ({})", meeting.id, origin.as_str());
         self.wake();
         Ok(Imported {
             id: meeting.id,
@@ -550,8 +551,20 @@ impl Secretary {
 
     /// Transcribes a meeting again from its original recording, with what is
     /// now known about it (its people, place and words), and writes its
-    /// minutes afresh. The recording itself is not touched.
+    /// minutes afresh. The recording itself is not touched. The transcript
+    /// and the minutes there are go at once, so it is refused while nothing
+    /// here could make them again.
     pub fn retranscribe(&self, id: &str) -> Result<()> {
+        // Looked at before the meeting is read to be changed: it takes a
+        // moment, and the user may change the meeting meanwhile.
+        let seen = self.meeting(id)?;
+        if seen.has_recording()
+            && would_be_lost(&seen, self.speech_model_now().is_some(), || {
+                self.way_to_write_now(&self.config().summary).0.is_some()
+            })
+        {
+            bail!(crate::seogi::refusal::Refusal::CannotRedo);
+        }
         let folder = self.folder(id)?;
         let mut meeting = Library::read(&folder)?;
         if matches!(meeting.status, Status::Recording | Status::Working) {
@@ -630,6 +643,23 @@ impl Secretary {
             warn!("Could not write {}: {e:#}", evidence::SIDECAR_NAME);
         }
     }
+}
+
+/// Whether transcribing `meeting` again now would take away what it has for
+/// good, as far as can be told: words with no speech model to hear them
+/// again, or minutes with no way to write them (`can_write`, asked only
+/// then). The screens ask the same (`mayTranscribeAgain`).
+fn would_be_lost(
+    meeting: &Meeting,
+    can_transcribe: bool,
+    can_write: impl FnOnce() -> bool,
+) -> bool {
+    let has_words = meeting
+        .transcript
+        .as_ref()
+        .is_some_and(|transcript| !transcript.segments.is_empty());
+    let has_minutes = !meeting.minutes.is_empty();
+    ((has_words || has_minutes) && !can_transcribe) || (has_minutes && !can_write())
 }
 
 /// When a file arriving was recorded (or held), where that time comes from,
@@ -729,6 +759,33 @@ fn from_trash(original: &Path, in_trash: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Transcribing again clears what there is before it begins: refused
+    /// while that could not be made again, and only for what is there.
+    #[test]
+    fn a_meeting_is_not_cleared_when_nothing_could_make_it_again() {
+        let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+        // Nothing heard yet: there is nothing to lose, only to wait for.
+        assert!(!would_be_lost(&meeting, false, || false));
+        meeting.transcript = Some(
+            serde_json::from_value(serde_json::json!({
+                "model": "m", "language": "ko", "duration_ms": 1_000,
+                "segments": [{ "start_ms": 0, "end_ms": 900, "speaker": 1, "text": "네" }],
+                "speakers": [], "corrections": []
+            }))
+            .unwrap(),
+        );
+        assert!(would_be_lost(&meeting, false, || true));
+        assert!(!would_be_lost(&meeting, true, || false));
+        meeting.minutes = vec![serde_json::from_value(serde_json::json!({
+            "template_id": "meeting", "template_name": "회의", "title": "", "summary": "",
+            "sections": [], "verified": 0, "to_check": 0, "dropped": 0, "written_by": ""
+        }))
+        .unwrap()];
+        assert!(would_be_lost(&meeting, true, || false));
+        assert!(would_be_lost(&meeting, false, || true));
+        assert!(!would_be_lost(&meeting, true, || true));
+    }
 
     /// A transcript brought in (#216) takes its start and title from the
     /// header another app wrote; plain text from its file's name.

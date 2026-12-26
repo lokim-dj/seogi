@@ -2,7 +2,8 @@
 //! again later when a step fails.
 
 use super::*;
-use crate::seogi::key_check::{key_of, Checks};
+use crate::seogi::key_check::{key_of, Checks, KeyCheck};
+use crate::seogi::sign_in::{SignIns, Tool};
 
 impl Slot {
     /// Whether the queue may take this meeting up now: waiting its turn,
@@ -75,6 +76,7 @@ impl Secretary {
     }
 
     pub(super) fn work_loop(self: Arc<Self>) {
+        llm::remove_left_rules(&std::env::temp_dir());
         loop {
             match self.next_job() {
                 Some(id) => {
@@ -153,7 +155,7 @@ impl Secretary {
     /// The speech model to transcribe with now: the chosen one, or one that
     /// stands in while it is not on this computer; `None` when no usable
     /// model is here yet.
-    fn speech_model_now(&self) -> Option<SpeechModelNow> {
+    pub(super) fn speech_model_now(&self) -> Option<SpeechModelNow> {
         self.config().speech_model_now(self.model_here())
     }
 
@@ -443,10 +445,15 @@ impl Secretary {
             return;
         };
         let minutes = folder.join(store::MINUTES_NAME);
-        for ending in ["md", "txt"] {
-            let copy = beside.join(format!("{name} 회의록.{ending}"));
-            if let Err(e) = std::fs::copy(&minutes, &copy) {
-                warn!("Could not leave the minutes at {}: {e}", copy.display());
+        let copy = |ending: &str| beside.join(format!("{name} 회의록.{ending}"));
+        let text = std::fs::read_to_string(&minutes)
+            .and_then(|text| std::fs::write(copy("txt"), crate::seogi::render::as_said(&text)));
+        for left in [std::fs::copy(&minutes, copy("md")).map(drop), text] {
+            if let Err(e) = left {
+                warn!(
+                    "Could not leave the minutes of {} beside its recording: {e}",
+                    meeting.id
+                );
             }
         }
     }
@@ -570,6 +577,32 @@ impl Secretary {
         to_try
     }
 
+    /// The way that would write minutes now with `chosen` as the setting,
+    /// going past what is known to fail without asking it: a Codex too old,
+    /// and a key that was refused or has nothing left. Also whether such a
+    /// Codex was gone past. Blocks for as long as the tools take to answer.
+    pub fn way_to_write_now(&self, chosen: &Provider) -> (Option<Provider>, bool) {
+        let checks = Checks::new(&self.data_dir);
+        let codex_old = std::cell::Cell::new(false);
+        let to_try = Ways::look(chosen, &|name| super::secrets::has(name)).to_try(chosen);
+        let way = llm::first_to_write(&to_try, chosen, |way| {
+            if matches!(way, Provider::CodexCli { .. }) {
+                codex_old.set(
+                    llm::find_codex_cli().is_some_and(|path| crate::seogi::codex::too_old(&path)),
+                );
+                return codex_old
+                    .get()
+                    .then_some(crate::seogi::codex::WRONG_VERSION);
+            }
+            match checks.get(key_of(way)?)? {
+                KeyCheck::Wrong => Some("invalid api key"),
+                KeyCheck::NoCredit => Some("credit balance"),
+                KeyCheck::Works | KeyCheck::Unchecked => None,
+            }
+        });
+        (way.cloned(), codex_old.get())
+    }
+
     /// Puts a name the user gave while the queue held the meeting on the
     /// queue's own copy of it (#238).
     fn take_given_title(&self, meeting: &mut Meeting) {
@@ -652,6 +685,19 @@ impl Secretary {
             );
         }
         Ok(())
+    }
+
+    /// The screen looked at the tools' sign-ins: one that is new may be the
+    /// way minutes waiting to be written needed.
+    pub fn sign_ins_seen(&self, now: &SignIns) {
+        if lock(&self.sign_ins).signed_in(now) {
+            self.minutes_may_go();
+        }
+    }
+
+    /// The sign-in of `tool` was opened from the screen.
+    pub fn sign_in_opened(&self, tool: Tool) {
+        lock(&self.sign_ins).opened(tool);
     }
 
     /// Minutes waiting for another try are tried now: a way to write them
@@ -979,7 +1025,12 @@ fn with_first_that_writes(
             None => break e,
         }
     };
-    Err(nothing_wrote(last, limited, codex_old, &tried))
+    let mut trouble = nothing_wrote(last, limited, codex_old, &tried);
+    // With Codex chosen the same ways are not tried again
+    // ([`only_codex_can_change`]): only its version is looked at.
+    trouble.ran_here = !matches!(chosen, Provider::CodexCli { .. })
+        && tried.last().is_some_and(Provider::is_local);
+    Err(trouble)
 }
 
 /// Why no way in `tried` wrote the minutes, from what the `last` one said:
@@ -1090,6 +1141,40 @@ mod tests {
             (trouble.code, trouble.resets_at_ms),
             ("summary_limit", Some(7))
         );
+    }
+
+    /// Claude is the way chosen and signed out, the Codex standing in is too
+    /// old, and the model here goes through the whole meeting and fails: that
+    /// is not done again every few minutes. With Codex chosen the same ways
+    /// are not tried again at all, and only Codex's version is looked at.
+    #[test]
+    fn a_model_here_that_fails_is_not_run_again_every_few_minutes() {
+        let codex = Provider::CodexCli {
+            model: String::new(),
+        };
+        let claude = Provider::ClaudeCli {
+            model: String::new(),
+        };
+        let here = Provider::default_ollama();
+        let wait = |to_try: &[Provider], chosen: &Provider| {
+            let trouble = with_first_that_writes(to_try, chosen, "m", |provider| {
+                Err(if provider.is_local() {
+                    anyhow!("Ollama ran out of memory")
+                } else {
+                    anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION)
+                })
+            })
+            .err()
+            .expect("nothing wrote them");
+            assert_eq!(trouble.code, CODEX_OLD);
+            let mut meeting = Meeting::new(0, Origin::Recorded, "녹음.wav");
+            minutes_failed(&mut meeting, trouble, 0, &mut 0);
+            meeting.retry_at_ms
+        };
+        let both = [codex.clone(), here];
+        assert_eq!(wait(&both, &claude), 30 * 60_000);
+        assert_eq!(wait(&both[..1], &claude), LOOK_FOR_A_WAY_MS);
+        assert_eq!(wait(&both, &codex), LOOK_FOR_A_WAY_MS);
     }
 
     /// The ways a Codex too old passes over are not ways that were tried: a

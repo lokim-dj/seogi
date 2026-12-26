@@ -1759,25 +1759,9 @@ fn run_tool(mut command: Command, input: &str, name: &str, limit: Duration) -> R
 
 fn claude(model: &str, system: &str, text: &str, limit: Duration) -> Result<String> {
     let path = llm::find_claude_cli().ok_or_else(|| anyhow!("Claude Code is not installed"))?;
-    let mut command = Command::new(path);
-    command.arg("-p");
-    if !model.is_empty() {
-        command.args(["--model", model]);
-    }
-    command
-        .args([
-            "--tools",
-            "",
-            "--strict-mcp-config",
-            "--no-session-persistence",
-            "--disable-slash-commands",
-            "--setting-sources",
-            "",
-            "--output-format",
-            "json",
-        ])
-        .args(["--system-prompt", system])
-        .current_dir(std::env::temp_dir());
+    // The file is there until this returns.
+    let (mut command, _rules) = llm::claude_command(&path, model, system)?;
+    command.args(["--output-format", "json"]);
     let stdout = run_tool(command, &wrapped(text), "Claude Code", limit)?;
     let envelope: Value =
         serde_json::from_str(stdout.trim()).context("Claude Code's answer could not be read")?;

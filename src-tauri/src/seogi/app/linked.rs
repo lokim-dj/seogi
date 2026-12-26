@@ -50,7 +50,10 @@ impl Secretary {
                             }
                         }
                         Err(e) => {
-                            warn!("Could not bring in {}: {e:#}", file.display());
+                            // Its name may say whom the meeting is with.
+                            let why =
+                                format!("{e:#}").replace(&file.display().to_string(), "the file");
+                            warn!("Could not bring in a file from {}: {why}", watched.path);
                             refused.insert(key, Instant::now());
                         }
                     }

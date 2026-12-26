@@ -581,6 +581,7 @@ const readiness: Readiness = {
   summary_key_check: null,
   summary_model_refused: false,
   summary_fallback: null,
+  codex_old: new URLSearchParams(window.location.search).get("codex") === "old",
   claude_models: [
     { id: "claude-opus-5-5", label: "Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
@@ -1090,6 +1091,8 @@ Object.assign(window, {
 const query = new URLSearchParams(window.location.search);
 const signInState = (name: string, fallback: SignIn): SignIn => {
   const value = query.get(name);
+  // `&codex=old`: signed in, but too old to be asked.
+  if (value === "old") return "signed_in";
   return value === "missing" || value === "signed_out" || value === "signed_in"
     ? value
     : fallback;
@@ -1146,7 +1149,10 @@ const readinessNow = (): Readiness => {
     // Signed out, or not here: the other plan writes, then a model here.
     const chosen = config.summary.kind === "claude_cli" ? "claude" : "codex";
     const other = chosen === "claude" ? "codex" : "claude";
-    const ready = signIns[chosen] === "signed_in";
+    const writes = (tool: "claude" | "codex") =>
+      signIns[tool] === "signed_in" &&
+      !(tool === "codex" && readiness.codex_old);
+    const ready = writes(chosen);
     return {
       ...readiness,
       claude_cli: signIns.claude !== "missing",
@@ -1154,7 +1160,7 @@ const readinessNow = (): Readiness => {
       summary_ready: ready,
       summary_fallback: ready
         ? null
-        : signIns[other] === "signed_in"
+        : writes(other)
           ? {
               kind: other === "claude" ? "claude_cli" : "codex_cli",
               model: "",

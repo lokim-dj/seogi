@@ -14,6 +14,7 @@ import {
   SPEAKER_MODEL,
   SPEAKER_MODEL_MISSING,
   speakersMissed,
+  withNewKey,
 } from "./missing";
 
 const claude: Provider = { kind: "claude_cli", model: "m" };
@@ -54,6 +55,26 @@ assert.equal(ask({ readiness: noSpeech }), "speech");
 assert.equal(ask({ readiness: noAi }), "summary");
 assert.equal(ask({ readiness: noSpeakers }), "speakers");
 assert.equal(ask({ readiness: standIn }), "betterSpeech");
+
+// A new key for the same way: what was said of the old one is not said of it.
+const onKey = { set_up: true, diarize: true, summary: key };
+const badKey: Readiness = {
+  ...noAi,
+  summary_way: key,
+  summary_key_check: "wrong",
+};
+assert.equal(ask({ config: onKey, readiness: badKey }), "summary");
+for (const [check, said] of [
+  ["works", null],
+  ["unchecked", null],
+  ["no_credit", "summary"],
+] as const)
+  assert.equal(
+    ask({ config: onKey, readiness: withNewKey(onKey, badKey, check) }),
+    said,
+  );
+// What was read is about another way: it stays as it is.
+assert.equal(withNewKey(onKey, noAi, "works"), noAi);
 
 // Several at once: only the worst.
 const nothing = { ...noSpeech, summary_ready: false, diarizer_ready: false };
