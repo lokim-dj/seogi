@@ -75,16 +75,18 @@ class WatchRecorder : Service() {
         try {
             startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
-            fail()
+            fail(R.string.cannot_record)
             return
         }
         val free = try { StatFs(outbox.dir.path).availableBytes } catch (_: Exception) { Long.MAX_VALUE }
         if (free < MIN_FREE) {
-            fail()
+            fail(R.string.no_space)
             return
         }
         try {
-            recorder = MediaRecorder(this).apply {
+            // Kept at once, so a setup that fails part way is still released below.
+            recorder = MediaRecorder(this)
+            recorder?.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -94,13 +96,16 @@ class WatchRecorder : Service() {
                 setOutputFile(outbox.recording(startedAt))
                 setOnErrorListener { _, _, _ -> finish() }
                 prepare()
-                start()
             }
         } catch (e: Exception) {
-            recorder?.release()
-            recorder = null
-            outbox.recording(startedAt).delete()
-            fail()
+            giveUp(outbox, startedAt, R.string.cannot_record)
+            return
+        }
+        try {
+            // Opening the microphone: this is where another app holding it shows.
+            recorder?.start()
+        } catch (e: Exception) {
+            giveUp(outbox, startedAt, R.string.mic_busy)
             return
         }
         wakeLock = getSystemService(PowerManager::class.java)
@@ -150,10 +155,17 @@ class WatchRecorder : Service() {
         stopSelf()
     }
 
-    private fun fail() {
+    private fun giveUp(outbox: Outbox, startedAt: Long, why: Int) {
+        recorder?.release()
+        recorder = null
+        outbox.recording(startedAt).delete()
+        fail(why)
+    }
+
+    private fun fail(why: Int) {
         claimed = null
         _state.value = WatchState.Idle
-        _failed.value = true
+        _failure.value = why
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -207,10 +219,10 @@ class WatchRecorder : Service() {
         private val _state = MutableStateFlow<WatchState>(WatchState.Idle)
         val state: StateFlow<WatchState> = _state.asStateFlow()
 
-        private val _failed = MutableStateFlow(false)
-        /** The last start did not work (microphone busy, no room); the screen shows it once. */
-        val failed: StateFlow<Boolean> = _failed.asStateFlow()
-        fun clearFailed() { _failed.value = false }
+        private val _failure = MutableStateFlow<Int?>(null)
+        /** Why the last start did not work, as a string resource (microphone busy, no room); the screen shows it once. */
+        val failure: StateFlow<Int?> = _failure.asStateFlow()
+        fun clearFailure() { _failure.value = null }
 
         private val _wasSilentMs = MutableStateFlow(0L)
         /** How long the recording that just ended had no sound; the screen says it once. */
