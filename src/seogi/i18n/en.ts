@@ -113,7 +113,7 @@ const en: Strings = {
     },
   },
   card: {
-    open: "One-page summary",
+    open: "One-page picture",
     title: "One-page summary",
     shape: "Shape",
     kakao: "Phone",
@@ -150,7 +150,7 @@ const en: Strings = {
     foot: "Only what the minutes say · small numbers are places in the recording",
   },
   report: {
-    save: "Save report PDF",
+    save: "Full report PDF",
     making: "Making the report…",
     saved: "Saved {{name}} in the meeting's folder.",
     failed: "Couldn't make the report. Try once more.",
@@ -576,7 +576,7 @@ const en: Strings = {
     keptLead:
       "The original recording is never touched. If the value below matches, it is the file first recorded.",
     file: "Original file",
-    sha: "SHA-256",
+    sha: "Check value",
     recordedAt: "Recorded",
     recordedRange: "{{day}} {{from}} to {{to}}",
     estimated: " (estimated from the file's own time)",
@@ -1066,6 +1066,7 @@ const en: Strings = {
       local: "a model on this computer",
     },
     removeKey: "Remove key",
+    removeKeyAsk: "Remove the saved key?",
     saveKey: "Save key",
     keyCheck: {
       works: "The key works. Saved.",
@@ -1117,6 +1118,8 @@ const en: Strings = {
     library: "Library",
     libraryHint:
       "Each meeting gets a folder with its original recording and minutes.",
+    libraryMoved:
+      "Earlier meetings stay in the folder before. The meeting box shows only the new folder's; change back to see them again.",
     change: "Change",
     inbox: "Watched folders",
     inboxMakeIn: "Make the folder in the {{account}} Drive",
@@ -1208,13 +1211,13 @@ const en: Strings = {
     calendarFailed: "The calendar could not be read. {{why}}",
     calendarReason: {
       not_address:
-        "That is not an address. Copy the whole 'Secret address in iCal format' from Google Calendar's settings.",
+        "That is not an address. Copy the whole 'Secret address' from Google Calendar's settings.",
       refused:
         "There is no calendar at that address. It was cut short, or the secret address was reset. Copy it again.",
       unreachable:
         "The calendar cannot be reached. Check the internet connection.",
       not_calendar:
-        "That is a web page, not a calendar. Copy the 'Secret address in iCal format'.",
+        "That is a web page, not a calendar. Copy the 'Secret address' from Google Calendar's settings.",
       public_closed:
         "A public address opens only when the calendar is shared with everyone. Customer names would show, so do not; use 'Read from the Mac Calendar app' above.",
       mac_denied:
@@ -1234,6 +1237,7 @@ const en: Strings = {
     remindOn: "Shown at the top of the screen when an event starts",
     remindOff: "Not shown",
     remindBefore: "{{n}} min before",
+    remindAtStart: "When it starts",
     rules: "How titles are read",
     rulesHint:
       "The rules that read the kind of meeting and the names from an event's title. Make them fit your own way.",
