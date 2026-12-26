@@ -17,7 +17,7 @@ use super::calendar::{self, Event, TitleRule};
 use super::config::{self, Config};
 use super::dictation::{self, Dictation, DictationStatus};
 use super::edits::Conflict;
-use super::key_check::{self, KeyCheck};
+use super::key_check::{self, key_of, KeyCheck};
 use super::llm::{self, Provider};
 use super::mac_calendar::{self, MacCalendar};
 use super::phone::PhoneStatus;
@@ -842,18 +842,6 @@ fn key_provider(chosen: &Provider, name: &str) -> Option<Provider> {
             Some(chosen.clone())
         }
         _ => llm::key_way(name),
-    }
-}
-
-/// The key a way uses, when it uses one.
-fn key_of(provider: &Provider) -> Option<&str> {
-    match provider {
-        Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. }
-            if !key.is_empty() =>
-        {
-            Some(key)
-        }
-        _ => None,
     }
 }
 

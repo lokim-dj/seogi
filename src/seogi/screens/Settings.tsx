@@ -451,6 +451,8 @@ export default function Settings() {
     const id = tryId.current;
     setTried("asking");
     const result = await commands.seogiTrySummary();
+    // A try is a check of the key too: what is ready may have changed.
+    void refreshSetup();
     // Something changed while it was asking: the answer is not for this.
     if (id !== tryId.current) return;
     setTried(result.status === "ok" ? result.data : null);

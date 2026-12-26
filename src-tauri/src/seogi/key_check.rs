@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use super::llm::Provider;
+
 /// What checking a key said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +65,18 @@ pub fn ready(check: Option<KeyCheck>) -> bool {
     check.is_none_or(KeyCheck::ready)
 }
 
+/// The key a way uses, when it uses one.
+pub fn key_of(provider: &Provider) -> Option<&str> {
+    match provider {
+        Provider::Anthropic { key, .. } | Provider::OpenAiCompatible { key, .. }
+            if !key.is_empty() =>
+        {
+            Some(key)
+        }
+        _ => None,
+    }
+}
+
 /// The checks kept in `dir`.
 pub struct Checks {
     path: PathBuf,
@@ -102,6 +116,16 @@ impl Checks {
         let mut all = self.load();
         all.insert(name.to_string(), check);
         self.store(&all);
+    }
+
+    /// `provider` really wrote minutes: its key works, whatever its last
+    /// check said (no balance then, topped up since). Written only when that
+    /// changes something.
+    pub fn wrote_with(&self, provider: &Provider) {
+        let Some(key) = key_of(provider) else { return };
+        if self.get(key).is_some_and(|check| !check.ready()) {
+            self.record(key, KeyCheck::Works);
+        }
     }
 
     /// Forgets the check of a key that was removed.
@@ -176,5 +200,29 @@ mod tests {
         checks.forget("openai");
         assert_eq!(checks.get("openai"), None);
         assert_eq!(checks.get("gemini"), Some(KeyCheck::Works));
+    }
+
+    #[test]
+    fn minutes_written_with_a_key_say_it_works_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let checks = Checks::new(dir.path());
+        let claude = Provider::Anthropic {
+            model: "m".into(),
+            key: "anthropic".into(),
+        };
+        checks.record("anthropic", KeyCheck::NoCredit);
+        checks.record("openai", KeyCheck::NoCredit);
+        // Another way wrote them: nothing is known of these keys.
+        checks.wrote_with(&Provider::ClaudeCli { model: "m".into() });
+        assert_eq!(checks.get("anthropic"), Some(KeyCheck::NoCredit));
+
+        checks.wrote_with(&claude);
+        assert_eq!(checks.get("anthropic"), Some(KeyCheck::Works));
+        assert_eq!(checks.get("openai"), Some(KeyCheck::NoCredit));
+
+        // A key never checked counts as ready already; nothing is written.
+        checks.forget("anthropic");
+        checks.wrote_with(&claude);
+        assert_eq!(checks.get("anthropic"), None);
     }
 }

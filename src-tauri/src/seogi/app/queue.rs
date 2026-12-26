@@ -2,6 +2,7 @@
 //! again later when a step fails.
 
 use super::*;
+use crate::seogi::key_check::Checks;
 
 impl Slot {
     /// Whether the queue may take this meeting up now: waiting its turn,
@@ -658,7 +659,12 @@ impl Secretary {
                 break anyhow!("there is no way to write minutes");
             };
             let e = match self.write_minutes_with(meeting, folder, provider, cancel) {
-                Ok(written) => return Ok(written),
+                Ok(written) => {
+                    if written {
+                        Checks::new(&self.data_dir).wrote_with(provider);
+                    }
+                    return Ok(written);
+                }
                 Err(e) => e,
             };
             let error = format!("{e:#}");
