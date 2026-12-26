@@ -141,6 +141,7 @@ export default function Minutes({ id }: { id: string }) {
             type="button"
             className="ib"
             aria-label={t("minutes.moreActions")}
+            aria-haspopup="menu"
             aria-expanded={menu}
             onClick={() => setMenu((on) => !on)}
           >
@@ -180,7 +181,7 @@ export default function Minutes({ id }: { id: string }) {
       </header>
 
       <SoundContext.Provider value={sound}>
-        <main ref={page} className="flex-1 a-col-wide pt-[22px] pb-16">
+        <main ref={page} className="a-sheet flex-1 a-col-wide pb-16">
           {meeting ? (
             <Sheet
               meeting={meeting}

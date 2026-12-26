@@ -220,10 +220,10 @@ export function Sheet({
         {meeting.duration_ms > 0 ? (
           <span>{length(meeting.duration_ms)}</span>
         ) : null}
+        {meeting.customer || meeting.place ? (
+          <span className="t2">{headLine(meeting, t)}</span>
+        ) : null}
       </div>
-      {meeting.customer || meeting.place ? (
-        <div className="mt-1 text-[13.5px] t2">{headLine(meeting, t)}</div>
-      ) : null}
       {late > 0 || midTalk ? (
         <p className="mt-1.5 mb-0 text-[13px] t3">
           {late > 0

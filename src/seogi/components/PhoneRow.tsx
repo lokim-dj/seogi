@@ -51,7 +51,7 @@ export default function PhoneRow({
 }: {
   onNote: (text: string) => void;
   config: Config;
-  onSave: (next: Config) => Promise<void>;
+  onSave: (next: Config) => Promise<unknown>;
   /** Whether Seogi opens when the computer starts; null until read. */
   atLogin: boolean | null;
   /** Turns that on (it opens without its window, as any login start). */

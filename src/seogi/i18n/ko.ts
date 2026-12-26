@@ -111,7 +111,7 @@ const ko = {
     },
   },
   card: {
-    open: "한 장 요약",
+    open: "한 장 요약 그림",
     title: "한 장 요약",
     shape: "모양",
     kakao: "카톡용",
@@ -148,7 +148,7 @@ const ko = {
     foot: "회의록에 있는 것만 · 작은 숫자는 녹음 위치",
   },
   report: {
-    save: "보고서 PDF 저장",
+    save: "전체 보고서 PDF",
     making: "보고서 만드는 중…",
     saved: "회의 폴더에 {{name}} 파일을 저장했습니다.",
     failed: "보고서를 만들지 못했습니다. 한 번 더 눌러 보세요.",
@@ -569,7 +569,7 @@ const ko = {
     keptLead:
       "녹음 원본은 손대지 않고 그대로 둡니다. 아래 값이 같으면 처음 녹음한 그 파일입니다.",
     file: "원본 파일",
-    sha: "SHA-256",
+    sha: "확인 값",
     recordedAt: "녹음 시각",
     recordedRange: "{{day}} {{from}} ~ {{to}}",
     estimated: " (파일에 적힌 시각으로 어림한 값)",
@@ -1048,6 +1048,7 @@ const ko = {
       local: "내 컴퓨터 모델",
     },
     removeKey: "키 지우기",
+    removeKeyAsk: "저장한 키를 지울까요?",
     saveKey: "키 저장",
     keyCheck: {
       works: "키가 맞습니다. 저장했습니다.",
@@ -1097,6 +1098,8 @@ const ko = {
     folders: "폴더",
     library: "보관 폴더",
     libraryHint: "회의마다 폴더가 하나 생기고 원본 녹음과 회의록이 들어가요.",
+    libraryMoved:
+      "지난 회의는 전 폴더에 그대로 있고, 정리가 남은 회의도 거기서 멈춰 있어요. 전 폴더로 바꾸면 다시 보이고 이어서 정리해요.",
     change: "바꾸기",
     inbox: "녹음함",
     inboxMakeIn: "{{account}} 드라이브에 녹음함 만들기",
@@ -1185,12 +1188,12 @@ const ko = {
     calendarFailed: "캘린더를 읽지 못했습니다. {{why}}",
     calendarReason: {
       not_address:
-        "주소 모양이 아닙니다. 구글 캘린더 설정의 '비공개 주소(iCal 형식)'를 통째로 복사해 넣어 주세요.",
+        "주소 모양이 아닙니다. 구글 캘린더 설정의 '비공개 주소'를 통째로 복사해 넣어 주세요.",
       refused:
         "그 주소에는 캘린더가 없다고 합니다. 주소가 잘렸거나 비공개 주소를 새로 만든 경우입니다. 다시 복사해 주세요.",
       unreachable: "캘린더에 닿지 않습니다. 인터넷 연결을 확인해 주세요.",
       not_calendar:
-        "캘린더가 아닌 웹 페이지 주소입니다. '비공개 주소(iCal 형식)'를 복사해 주세요.",
+        "캘린더가 아닌 웹 페이지 주소입니다. 구글 캘린더 설정의 '비공개 주소'를 복사해 주세요.",
       public_closed:
         "공개 주소는 캘린더를 모두에게 공개해야만 열립니다. 고객 이름이 드러나니 공개하지 마시고, 위의 '맥 캘린더 앱에서 가져오기'를 써 주세요.",
       mac_denied:
@@ -1209,6 +1212,7 @@ const ko = {
     remindOn: "일정이 시작할 때 화면 위에서 알립니다",
     remindOff: "알리지 않습니다",
     remindBefore: "{{n}}분 전에",
+    remindAtStart: "시작할 때",
     rules: "제목 읽는 규칙",
     rulesHint:
       "일정 제목에서 회의 종류와 이름을 읽는 규칙입니다. 내 방식에 맞게 고칠 수 있습니다.",

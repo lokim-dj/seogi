@@ -22,6 +22,7 @@ import {
   type ItemKind,
 } from "../lib/card";
 import { baseName, clock, hm } from "../lib/format";
+import { useModal } from "../lib/modal";
 import { A4_POINTS, PdfDocument } from "../lib/pdf";
 import { useLength, useSpeakerName } from "./common";
 import { Mark } from "./Mark";
@@ -802,13 +803,8 @@ export function SummaryCardDialog({
     });
   }, [meeting.id, meeting.transcript]);
 
-  useEffect(() => {
-    const away = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", away);
-    return () => window.removeEventListener("keydown", away);
-  }, [onClose]);
+  const panel = useRef<HTMLDivElement | null>(null);
+  useModal(panel, onClose);
 
   const [layouts, setLayouts] = useState<Record<CardFormat, CardLayout | null>>(
     { kakao: null, a4: null },
@@ -865,6 +861,7 @@ export function SummaryCardDialog({
       onClick={onClose}
     >
       <div
+        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={t("card.title")}

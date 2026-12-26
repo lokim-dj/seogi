@@ -102,6 +102,9 @@ export default function Settings() {
   useEffect(() => setWords(false), [part]);
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
+  const [askingKey, setAskingKey] = useState(false);
+  // The storage folder was just changed: what became of earlier meetings.
+  const [libraryMoved, setLibraryMoved] = useState(false);
   const [newUrl, setNewUrl] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [calendarTrouble, setCalendarTrouble] = useState("");
@@ -202,6 +205,7 @@ export default function Settings() {
   }, [mac]);
 
   useEffect(() => {
+    setAskingKey(false);
     if (mode !== "key") return;
     void commands.seogiHasKey(owner).then((result) => {
       setHasKey(result.status === "ok" && result.data);
@@ -253,6 +257,7 @@ export default function Settings() {
   const save = async (next: Config) => {
     const error = await saveConfig(config, next);
     setNote(error ? t("failed", { reason: error }) : t("settings.saved"));
+    return !error;
   };
 
   /** What a shortcut is used for, as the settings name it. */
@@ -790,16 +795,38 @@ export default function Settings() {
                       >
                         {t("settings.saveKey")}
                       </button>
-                      {hasKey ? (
+                      {hasKey && askingKey ? (
+                        <>
+                          <span className="text-[13.5px]">
+                            {t("settings.removeKeyAsk")}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() =>
+                              void commands.seogiRemoveKey(owner).then(() => {
+                                setAskingKey(false);
+                                setHasKey(false);
+                                void refreshSetup();
+                              })
+                            }
+                          >
+                            {t("edit.remove")}
+                          </button>
+                          <button
+                            type="button"
+                            className="lnk"
+                            autoFocus
+                            onClick={() => setAskingKey(false)}
+                          >
+                            {t("edit.cancel")}
+                          </button>
+                        </>
+                      ) : hasKey ? (
                         <button
                           type="button"
                           className="lnk"
-                          onClick={() =>
-                            void commands.seogiRemoveKey(owner).then(() => {
-                              setHasKey(false);
-                              void refreshSetup();
-                            })
-                          }
+                          onClick={() => setAskingKey(true)}
                         >
                           {t("settings.removeKey")}
                         </button>
@@ -1175,7 +1202,14 @@ export default function Settings() {
                 <div className="srow">
                   <div>
                     <div className="l">{t("settings.library")}</div>
-                    <div className="h">{t("settings.libraryHint")}</div>
+                    <div className="h">
+                      {t("settings.libraryHint")}
+                      {libraryMoved ? (
+                        <span role="status" className="block t2">
+                          {t("settings.libraryMoved")}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="v">
                     <span className="t2" title={readiness?.library}>
@@ -1185,8 +1219,10 @@ export default function Settings() {
                       type="button"
                       className="lnk"
                       onClick={() =>
-                        void pick(true).then((path) => {
-                          if (path) void save({ ...config, library_dir: path });
+                        void pick(true).then(async (path) => {
+                          if (!path || path === readiness?.library) return;
+                          if (await save({ ...config, library_dir: path }))
+                            setLibraryMoved(true);
                         })
                       }
                     >
@@ -1440,7 +1476,9 @@ export default function Settings() {
                       >
                         {[0, 1, 2, 5, 10].map((minutes) => (
                           <option key={minutes} value={minutes}>
-                            {t("settings.remindBefore", { n: minutes })}
+                            {minutes === 0
+                              ? t("settings.remindAtStart")
+                              : t("settings.remindBefore", { n: minutes })}
                           </option>
                         ))}
                       </select>
