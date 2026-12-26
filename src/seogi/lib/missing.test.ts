@@ -198,6 +198,13 @@ assert.equal(speakersMissed(unsplit, on, standIn), "again");
 assert.equal(mayTranscribeAgain(unsplit, on, ready), true);
 assert.equal(mayTranscribeAgain(unsplit, on, noSpeech), false);
 assert.equal(mayTranscribeAgain(unsplit, on, noAi), false);
+// A key out of balance gives way to a model here, and to nothing else.
+const noCredit: Readiness = { ...noAi, summary_key_check: "no_credit" };
+assert.equal(mayTranscribeAgain(unsplit, on, noCredit), true);
+assert.equal(
+  mayTranscribeAgain(unsplit, on, { ...noCredit, ollama_models: [] }),
+  false,
+);
 assert.equal(speakersMissed(unsplit, on, null), "");
 assert.equal(
   speakersMissed(unsplit, { ...on, diarize: false }, noSpeakers),

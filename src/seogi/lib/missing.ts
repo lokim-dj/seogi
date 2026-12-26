@@ -75,7 +75,20 @@ export function mayTranscribeAgain(
   if (!config || !readiness) return null;
   if (!canTranscribe(readiness)) return false;
   if (!meeting.minutes?.length) return true;
-  return readForChosen(config, readiness) ? !nothingWrites(readiness) : null;
+  if (!readForChosen(config, readiness)) return null;
+  return !nothingWrites(readiness) || aModelHereTakesOver(readiness);
+}
+
+/** Whether a model on this computer writes in place of a key with no
+ *  balance left (`next_way` in src-tauri/src/seogi/llm.rs). Readiness names
+ *  no fallback then, as the key is still tried first. */
+function aModelHereTakesOver(
+  readiness: Pick<Readiness, "summary_key_check" | "ollama_models">,
+): boolean {
+  return (
+    readiness.summary_key_check === "no_credit" &&
+    readiness.ollama_models.length > 0
+  );
 }
 
 /** Whether nothing can write the minutes now, as far as is known: the way
