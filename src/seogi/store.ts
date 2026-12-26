@@ -4,6 +4,7 @@
 
 import { create } from "zustand";
 import { microphoneAllowed } from "./lib/microphone";
+import { oneAtATime } from "./lib/latest";
 import { SPEAKER_MODEL, type Missing } from "./lib/missing";
 import { downloadAsked, downloadEnded, noSpace } from "./lib/speech";
 import {
@@ -71,6 +72,8 @@ interface Seogi {
   loaded: boolean;
   config: Config | null;
   readiness: Readiness | null;
+  /** When what is ready was last looked at. */
+  readinessAt: number;
   templates: Template[];
   meetings: MeetingSummary[];
   /** The meeting chosen in the list, shown beside it. */
@@ -113,7 +116,8 @@ interface Seogi {
   init: () => Promise<void>;
   refreshMeetings: () => Promise<void>;
   refreshSetup: () => Promise<void>;
-  /** Only what is ready, not the settings: safe while they are changed. */
+  /** Only what is ready, not the settings. Not cheap (lib/latest.ts): for
+   *  when something changed, not for a timer. */
   refreshReadiness: () => Promise<void>;
   refreshToday: () => Promise<void>;
   refreshRecording: () => Promise<void>;
@@ -149,6 +153,7 @@ export const useSeogi = create<Seogi>((set, get) => ({
   loaded: false,
   config: null,
   readiness: null,
+  readinessAt: 0,
   templates: [],
   meetings: [],
   selected: null,
@@ -205,20 +210,17 @@ export const useSeogi = create<Seogi>((set, get) => ({
   },
 
   refreshSetup: async () => {
-    const [config, readiness] = await Promise.all([
-      commands.seogiConfig(),
-      commands.seogiReadiness(),
-    ]);
-    set({
-      config,
-      readiness: readiness.status === "ok" ? readiness.data : get().readiness,
-    });
+    // Put in place at once: held back until what is ready is read too, it
+    // could undo a setting saved meanwhile.
+    const config = async () => set({ config: await commands.seogiConfig() });
+    await Promise.all([config(), get().refreshReadiness()]);
   },
 
-  refreshReadiness: async () => {
+  refreshReadiness: oneAtATime(async () => {
+    set({ readinessAt: Date.now() });
     const readiness = await commands.seogiReadiness();
     if (readiness.status === "ok") set({ readiness: readiness.data });
-  },
+  }),
 
   refreshToday: async () => {
     set({ today: await commands.seogiToday() });

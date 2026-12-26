@@ -18,7 +18,8 @@ import { isDocument } from "./components/DocumentWords";
 import { TrashedNote } from "./components/DeleteMeeting";
 import { useUpdates } from "./components/UpdateNotice";
 import { useSeogi } from "./store";
-import { allReady } from "./lib/missing";
+import { lookIn } from "./lib/latest";
+import { allMissing } from "./lib/missing";
 import { downloadEnded, downloadProgressed } from "./lib/speech";
 import "./seogi.css";
 
@@ -146,16 +147,26 @@ export default function SeogiApp() {
   // Coming back to the window, what was missing may have been set up in the
   // browser or a terminal meanwhile, and what was ready may be signed out.
   useEffect(() => {
-    let looked = Date.now();
+    let later: number | undefined;
     const back = () => {
-      const { readiness, refreshReadiness } = useSeogi.getState();
-      if (!readiness || (allReady(readiness) && Date.now() - looked < 600_000))
-        return;
-      looked = Date.now();
-      void refreshReadiness();
+      window.clearTimeout(later);
+      const { config, readiness, readinessAt, refreshReadiness } =
+        useSeogi.getState();
+      if (!config || !readiness) return;
+      const wait = lookIn(
+        allMissing(config, readiness).length > 0,
+        readinessAt,
+        Date.now(),
+      );
+      if (wait === 0) void refreshReadiness();
+      // Asked again then: it may have been looked at for another reason.
+      else if (wait !== null) later = window.setTimeout(back, wait);
     };
     window.addEventListener("focus", back);
-    return () => window.removeEventListener("focus", back);
+    return () => {
+      window.clearTimeout(later);
+      window.removeEventListener("focus", back);
+    };
   }, []);
 
   // The menu bar's items that move about the app (macOS).

@@ -1,11 +1,13 @@
 // The key that opens Ollama's own download page, for minutes written on this
 // computer. Like the sign-in lines' (SignInRows.tsx) it looks again by itself
-// while the installation is under way, and whoever shows the key takes it
-// away once Ollama answers. Seogi does not run the installer.
+// while the installation is under way, only at whether Ollama answers; once
+// it does, what is ready is read and whoever shows the key takes it away.
+// Seogi does not run the installer.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { commands } from "@/bindings";
 import { NS } from "../i18n";
 import { useSeogi } from "../store";
 
@@ -24,11 +26,27 @@ export default function OllamaKey({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     if (since === null) return;
-    const timer = window.setInterval(() => {
-      if (Date.now() - since > GIVE_UP_MS) setSince(null);
-      else void refreshReadiness();
-    }, LOOK_EVERY_MS);
-    return () => window.clearInterval(timer);
+    let timer: number | undefined;
+    let stop = false;
+    const look = async () => {
+      if (Date.now() - since > GIVE_UP_MS) {
+        setSince(null);
+        return;
+      }
+      const answers = await commands
+        .seogiOllamaAnswers()
+        .then((result) => result.status === "ok" && result.data)
+        .catch(() => false);
+      if (stop) return;
+      if (answers) void refreshReadiness();
+      // The next look waits for this one's answer.
+      else timer = window.setTimeout(() => void look(), LOOK_EVERY_MS);
+    };
+    timer = window.setTimeout(() => void look(), LOOK_EVERY_MS);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
   }, [since, refreshReadiness]);
 
   const press = async () => {

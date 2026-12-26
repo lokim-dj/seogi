@@ -1659,6 +1659,8 @@ mockIPC(
         return config;
       case "seogi_templates":
         return templates;
+      case "seogi_ollama_answers":
+        return readiness.ollama_running;
       case "seogi_readiness":
         return readinessNow();
       case "seogi_meetings":

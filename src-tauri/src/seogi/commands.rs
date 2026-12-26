@@ -1125,6 +1125,14 @@ pub struct Readiness {
     pub microphone: String,
 }
 
+/// Where Ollama is looked for: the address chosen, or this computer's.
+fn ollama_url(chosen: &Provider) -> &str {
+    match chosen {
+        Provider::Ollama { base_url, .. } => base_url,
+        _ => llm::LOCAL_OLLAMA,
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn seogi_readiness(
@@ -1159,13 +1167,9 @@ pub async fn seogi_readiness(
             })
             .collect();
 
-        let ollama_url = match &config.summary {
-            Provider::Ollama { base_url, .. } => base_url.clone(),
-            _ => "http://localhost:11434".to_string(),
-        };
         // Whether Ollama answers and which models it has are two things:
         // a fresh Ollama answers with none, and then the first is offered.
-        let ollama_listing = llm::ollama_listing(&ollama_url);
+        let ollama_listing = llm::ollama_listing(ollama_url(&config.summary));
         let ollama_running = ollama_listing.is_some();
         let ollama_models = ollama_listing.unwrap_or_default();
         let claude_cli = llm::find_claude_cli().is_some();
@@ -1254,6 +1258,16 @@ pub async fn seogi_readiness(
 #[specta::specta]
 pub async fn seogi_key_models(provider: Provider) -> Result<Vec<String>, String> {
     off_screen(move || llm::key_models(&provider, &|name| super::secrets::get(name)).map_err(text))
+        .await
+}
+
+/// Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+/// every few seconds while Ollama is being installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn seogi_ollama_answers(secretary: State<'_, Arc<Secretary>>) -> Result<bool, String> {
+    let secretary = secretary.inner().clone();
+    off_screen(move || Ok(llm::ollama_listing(ollama_url(&secretary.config().summary)).is_some()))
         .await
 }
 

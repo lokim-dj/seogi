@@ -4,7 +4,6 @@
 // settings. "나중에" puts it off for a day, or until the app is started
 // again.
 
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { NS } from "../i18n";
 import { shortModel } from "../lib/format";
@@ -14,11 +13,6 @@ import { useSeogi } from "../store";
 import { useNow } from "./common";
 import SpeechDownload from "./SpeechDownload";
 
-/** How often the AI is looked for again while the line says it is missing:
- *  a sign-in finished elsewhere, or Ollama still starting with the
- *  computer. */
-const LOOK_EVERY_MS = 30_000;
-
 export default function MissingNotice() {
   const { t } = useTranslation(NS);
   const readiness = useSeogi((s) => s.readiness);
@@ -27,7 +21,6 @@ export default function MissingNotice() {
   const downloadHere = useSeogi((s) => s.downloadHere);
   const putOff = useSeogi((s) => s.noticePutOff);
   const putOffNotice = useSeogi((s) => s.putOffNotice);
-  const refreshReadiness = useSeogi((s) => s.refreshReadiness);
   const go = useSeogi((s) => s.go);
   const now = useNow(60_000);
 
@@ -39,15 +32,6 @@ export default function MissingNotice() {
     putOff,
     now,
   });
-
-  const noAi = missing === "summary";
-  useEffect(() => {
-    if (!noAi) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refreshReadiness();
-    }, LOOK_EVERY_MS);
-    return () => window.clearInterval(timer);
-  }, [noAi, refreshReadiness]);
 
   if (!missing || !readiness) return null;
   const model = modelFor(missing, readiness);

@@ -1882,6 +1882,18 @@ async seogiKeyModels(provider: Provider) : Promise<Result<string[], string>> {
 }
 },
 /**
+ * Whether Ollama answers. Cheap, unlike [`seogi_readiness`]: the screen asks
+ * every few seconds while Ollama is being installed.
+ */
+async seogiOllamaAnswers() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seogi_ollama_answers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Whether Claude Code and Codex are installed and signed in. Quick: each
  * tool answers from what it has stored, so the screen may ask every few
  * seconds while a sign-in is open.
