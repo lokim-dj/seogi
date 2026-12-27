@@ -3,6 +3,7 @@ package io.github.lokimdj.seogi.dictation
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
@@ -10,12 +11,21 @@ import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+
+/**
+ * Spoken [text] for the clipboard. One for a password field is marked, so
+ * Android hides it in the copied preview, and keyboards in their history.
+ */
+fun spokenClip(text: String, password: Boolean): ClipData = ClipData.newPlainText("서기", text).apply {
+    if (password) description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+}
 
 /**
  * The accessibility part of dictation, switched on by the user in Android's
@@ -197,11 +207,16 @@ class InsertService : AccessibilityService() {
         A11yWatch.check(this, bound = false, canSchedule = false)
     }
 
+    /** Whether the field [insert] last chose is a password's. */
+    var intoPassword = false
+        private set
+
     /**
      * Puts [text] at the cursor of the focused field. False when no field
      * has the cursor or the app would not take it; the caller then copies.
      */
     fun insert(text: String): Boolean {
+        intoPassword = false
         wroteAt = SystemClock.uptimeMillis()
         val shown = try { windows.map { it.id }.toSet() } catch (e: Exception) { emptySet() }
         val choice = InsertTarget.pick(
@@ -215,6 +230,7 @@ class InsertService : AccessibilityService() {
             Log.i(TAG, "copying instead of typing: ${choice.why}")
             return false
         }
+        intoPassword = node.isPassword
         if (choice.refocus) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val typed = Inserter.insert(NodeField(node), text)
         Log.i(TAG, if (typed) "typed: ${choice.why}" else "the field took neither new text nor a paste (${choice.why}); copying")
@@ -245,7 +261,7 @@ class InsertService : AccessibilityService() {
         }
 
         override fun paste(text: String): Boolean {
-            getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("서기", text))
+            getSystemService(ClipboardManager::class.java)?.setPrimaryClip(spokenClip(text, password))
             return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         }
     }

@@ -44,7 +44,7 @@ class OutboxTest {
         val box = outbox()
         var claimed: Long? = null
         val begin = { claimed = 2000; box.recording(2000).createNewFile() }
-        box.recoverLeftovers { begin(); claimed }
+        box.recoverLeftovers { val running = claimed; begin(); running }
         assertTrue(box.recording(2000).exists())
     }
 

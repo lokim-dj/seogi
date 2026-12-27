@@ -107,7 +107,7 @@
   <body>
     <main>
       <h1>서기 개인정보처리방침<br />Seogi Privacy Policy</h1>
-      <p class="meta">시행일 · Effective date: 2026-11-26</p>
+      <p class="meta">시행일 · Effective date: 2026-12-28</p>
       <p class="lang"><a href="#en">English below</a></p>
 
       <section lang="ko" id="ko">
@@ -193,17 +193,19 @@
           <li>
             <strong>접근성 서비스(켜면)</strong>: 말로 입력한 글자를 지금 커서가
             있는 글자 칸에 넣고, 글자를 쓸 때만 단추를 띄우는 데 씁니다. 자판이
-            열렸는지와 커서가 있는 칸이 글자 칸인지만 살피고, 단추로 말했을 때
-            그 칸에 글자를 넣을 뿐, 화면 내용을 읽어 두거나 저장하거나 밖으로
-            보내지 않습니다. 켜지 않으면 글자를 클립보드에 복사합니다.
+            열렸는지, 커서가 글자 칸에 있는지, 손으로 글자를 치는 중인지만
+            살피고, 단추로 말했을 때 그 칸에 글자를 넣습니다. 이때 커서 자리에
+            이으려고 그 칸에 쓰여 있던 글을 폰 안에서 잠깐 읽습니다. 비밀번호
+            칸의 글은 읽지 않습니다. 화면 내용을 저장하거나 밖으로 보내지
+            않습니다. 켜지 않으면 글자를 클립보드에 복사합니다.
           </li>
           <li>
             <strong>내 구글 드라이브로 올리기</strong>: 녹음이 끝나면 내가
             로그인한 구글 계정의 드라이브, <code>서기</code> 폴더(예전 이름
             <code>서기 폰 녹음</code>)로 올립니다. 녹음 옆에 작은 설명 파일(시작
             시각, 길이, 중요 표시 시각, 파일 이름, 녹음 이름, 캘린더 일정 이름,
-            폰 모델, 앱 버전, 파일 지문, 되살린 녹음인지)이 같이 올라갑니다.
-            컴퓨터의 서기가 쓰도록 둔 파일입니다.
+            폰 모델, 앱 버전, 파일 지문, 되살린 녹음인지, 소리가 들어오지 않은
+            구간)이 같이 올라갑니다. 컴퓨터의 서기가 쓰도록 둔 파일입니다.
           </li>
           <li>
             <strong>회의록 읽기</strong>: 같은 <code>서기</code> 폴더에서
@@ -225,6 +227,13 @@
             <strong>캘린더(허용하면)</strong>: 오늘 일정의 제목과 시각을 폰
             안에서 읽어 녹음 이름으로 씁니다. 일정 제목은 녹음 파일 이름과 위
             설명 파일에 담겨 내 드라이브로만 갑니다.
+          </li>
+          <li>
+            <strong>갤럭시 워치 앱(설치하면)</strong>: 워치의 마이크로 녹음해
+            워치 안 앱 저장소에 두었다가, 짝지은 내 폰의 서기로 보냅니다. 폰이
+            다 받아 저장했다고 답하면 워치의 녹음은 지웁니다. 폰은 녹음이 어느
+            구글 계정으로 가는지 워치 화면에 보이도록 그 이메일 주소를 워치에
+            알려 줍니다. 워치에 남아 있는 녹음도 백업과 기기 옮기기에서 뺍니다.
           </li>
           <li>
             앱 목록 · 설정 · 녹음 중인 파일은 안드로이드 백업과 기기 옮기기에서
@@ -305,6 +314,11 @@
             내 구글 드라이브(안드로이드 앱, 그리고 컴퓨터 앱에서 구글을 연결했을
             때. 내가 로그인한 계정)와 구글
             로그인(<code>oauth2.googleapis.com</code>).
+          </li>
+          <li>
+            워치와 폰 사이: 보통 블루투스로 바로 오갑니다. 블루투스가 닿지
+            않으면 안드로이드가 구글 서버를 거쳐, 끝에서 끝까지 암호화해 전할 수
+            있습니다.
           </li>
           <li>회의록 · 다듬기 모델을 클라우드로 골랐을 때 그 회사(위 설명).</li>
           <li>캘린더 iCal 주소를 넣었을 때 그 주소의 서버.</li>
@@ -479,11 +493,13 @@
           <li>
             <strong>Accessibility service (if you turn it on)</strong>: used
             only to put the spoken text into the field that has the cursor, and
-            to show the key only while you type. It notices whether the keyboard
-            is open and whether the focused field takes text; when you speak
-            with the key it puts the text into that field. It does not read,
-            keep or send what is on the screen. Without it the text is copied to
-            the clipboard.
+            to show the key only while you type. It notices only whether the
+            keyboard is open, whether the cursor is in a field that takes text
+            and whether you are typing by hand; when you speak with the key it
+            puts the text into that field. To join it at the cursor, it reads
+            the text already in that field for a moment, on the phone; it does
+            not read the text of a password field. It does not keep or send what
+            is on the screen. Without it the text is copied to the clipboard.
           </li>
           <li>
             <strong>Upload to your Google Drive</strong>: when a recording ends
@@ -492,8 +508,8 @@
             <code>서기 폰 녹음</code>). A small description file goes with it
             (file name, start time, length, important marks, recording name,
             calendar event title, phone model, app version, a fingerprint of the
-            file, whether it was recovered after a crash), for Seogi on your
-            computer.
+            file, whether it was recovered after a crash, the parts where no
+            sound came in), for Seogi on your computer.
           </li>
           <li>
             <strong>Reading minutes</strong>: in the same <code>서기</code>
@@ -519,6 +535,16 @@
             and times are read on the phone to name recordings. The event title
             goes only into the recording's file name and the description file
             above, in your own Drive.
+          </li>
+          <li>
+            <strong>The Galaxy Watch app (if you install it)</strong> records
+            with the watch's own microphone, keeps the recording in the app's
+            own storage on the watch and sends it to Seogi on your paired phone.
+            Once the phone answers that it saved all of it, the watch deletes
+            its copy. The phone tells the watch the email address of the Google
+            account recordings go to, so the watch can show it. Recordings still
+            on the watch are excluded from backup and device-to-device transfer
+            too.
           </li>
           <li>
             The app's list, settings and recordings in progress are excluded
@@ -609,6 +635,11 @@
             Your Google Drive (the Android app, and the desktop app once you
             connect Google; the account you signed in with) and Google sign-in
             (<code>oauth2.googleapis.com</code>).
+          </li>
+          <li>
+            Between the watch and the phone: normally directly over Bluetooth.
+            When Bluetooth is out of reach, Android may carry it through
+            Google's servers, encrypted end to end.
           </li>
           <li>
             The company you chose, if you chose a cloud model for minutes or
