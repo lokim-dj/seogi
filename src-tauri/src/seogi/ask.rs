@@ -617,7 +617,7 @@ mod tests {
 
     fn claude() -> Provider {
         Provider::ClaudeCli {
-            model: "claude-opus-5-5".into(),
+            model: "claude-opus-5-6".into(),
         }
     }
 

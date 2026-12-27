@@ -919,14 +919,14 @@ await flow(
       (await page.getByRole("textbox", { name: /모델/ }).count()) === 0,
       "a model name can still be typed in",
     );
-    await model.selectOption("claude-opus-5-5");
+    await model.selectOption("claude-opus-5-6");
     await page.waitForTimeout(300);
     expect(
       await called(
         "seogi_set_config",
         (a) =>
           a.after.summary.kind === "claude_cli" &&
-          a.after.summary.model === "claude-opus-5-5",
+          a.after.summary.model === "claude-opus-5-6",
       ),
       "the chosen model was not saved",
     );

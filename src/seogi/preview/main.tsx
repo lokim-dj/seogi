@@ -397,7 +397,7 @@ const config: Config = {
     {
       key: {
         kind: "anthropic",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         key: "anthropic",
       } as Provider,
       // An Ollama cloud model saved before ADR 0002: shown, not used.
@@ -406,7 +406,7 @@ const config: Config = {
         base_url: "http://localhost:11434",
         model: "gemma4:cloud",
       } as Provider,
-      login: { kind: "claude_cli", model: "claude-sonnet-5-5" } as Provider,
+      login: { kind: "claude_cli", model: "claude-sonnet-5-6" } as Provider,
     }[new URLSearchParams(window.location.search).get("summary") ?? ""] ??
     (new URLSearchParams(window.location.search).has("ollama")
       ? {
@@ -414,7 +414,7 @@ const config: Config = {
           model: "gemma3:12b",
           base_url: "http://localhost:11434",
         }
-      : { kind: "claude_cli", model: "claude-sonnet-5-5" }),
+      : { kind: "claude_cli", model: "claude-sonnet-5-6" }),
   vocabulary_path: "",
   input_device: "",
   calendar_urls: ["https://calendar.example/secret.ics"],
@@ -583,8 +583,8 @@ const readiness: Readiness = {
   summary_fallback: null,
   codex_old: new URLSearchParams(window.location.search).get("codex") === "old",
   claude_models: [
-    { id: "claude-opus-5-5", label: "Opus 5.5" },
-    { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+    { id: "claude-opus-5-6", label: "Opus 5.6" },
+    { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   ],
   codex_models: [
     { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
@@ -1853,8 +1853,8 @@ mockIPC(
         return null;
       case "seogi_key_models":
         return [
-          "claude-sonnet-5-5",
-          "claude-opus-5-5",
+          "claude-sonnet-5-6",
+          "claude-opus-5-6",
           "claude-haiku-5-5",
           "claude-fable-5-2",
         ];
