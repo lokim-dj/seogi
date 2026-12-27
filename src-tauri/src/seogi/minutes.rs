@@ -739,7 +739,8 @@ impl Minutes {
     ///   to the user again (in their own words, where they gave some);
     /// - a line put right outside the tasks is found by the same words only:
     ///   two decisions of one moment read alike, and the user's words must
-    ///   not be written over the other;
+    ///   not be written over the other. The line here most like one kept so
+    ///   is put to the user, for the two may say different things;
     /// - one that is not found here is kept as the user left it, with the
     ///   lines it rests on and its marks (taken out stays taken out);
     /// - a task the user added is added here too.
@@ -776,6 +777,8 @@ impl Minutes {
         // Which line here each may be: the same words before words alike,
         // the likest first.
         let mut pairs: Vec<(f32, usize, (usize, usize))> = Vec::new();
+        // The line here most like one that may not be paired with it.
+        let mut near: HashMap<usize, (f32, (usize, usize))> = HashMap::new();
         for (which, (section, old, gone)) in touched.iter().enumerate() {
             if old.added {
                 continue;
@@ -808,19 +811,27 @@ impl Minutes {
                         .iter()
                         .map(|text| checks::likeness(text, &new.text))
                         .fold(0.0, f32::max);
+                    let is_alike = shared > 0.0
+                        && alike >= DRAFT_ALIKE
+                        && !untouched.iter().any(|other| {
+                            new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
+                        });
+                    let task = section.kind == SectionKind::Actions;
                     let score = if same {
                         // Told alike more than once: the one on its moments.
                         2.0 + shared
-                    } else if shared > 0.0
-                        && alike >= DRAFT_ALIKE
-                        && (only_answered || section.kind == SectionKind::Actions)
+                    } else if is_alike
+                        && (only_answered || task)
                         && !another_amount(&worded, &new.text)
-                        && !untouched.iter().any(|other| {
-                            new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
-                        })
                     {
                         alike
                     } else {
+                        if is_alike
+                            && !task
+                            && near.get(&which).is_none_or(|(best, _)| alike > *best)
+                        {
+                            near.insert(which, (alike, (at, index)));
+                        }
                         continue;
                     };
                     pairs.push((score, which, (at, index)));
@@ -873,7 +884,16 @@ impl Minutes {
                         take_out.push(at);
                     }
                 }
-                None => keep.push((section, old.clone(), gone)),
+                None => {
+                    if let Some((_, at)) = near
+                        .get(&which)
+                        .filter(|(_, at)| !gone && !taken.contains(at))
+                    {
+                        let new = &mut self.sections[at.0].entries[at.1];
+                        tasks::push_reason(new, CheckReason::Conflicting);
+                    }
+                    keep.push((section, old.clone(), gone));
+                }
             }
         }
         // Taken out from the last, so the places before stay right.
@@ -1846,9 +1866,17 @@ mod tests {
             let shown = draft.sections[1].entries[0].clone();
             let key = draft.sections[1].key.clone();
             draft.settle_check(&key, 0, &shown, theirs).unwrap();
-            let here = told_here.iter().map(|text| doubted(text, 2_000)).collect();
+            let here = told_here
+                .iter()
+                .map(|text| Entry {
+                    reasons: vec![],
+                    ..doubted(text, 2_000)
+                })
+                .collect();
             let mut minutes = tasks_and_decisions(vec![], here);
             minutes.carry_from_draft(&draft);
+            // The two may disagree: the user is asked.
+            assert_eq!(minutes.to_check, 1);
             let told: Vec<&str> = minutes.sections[1]
                 .entries
                 .iter()

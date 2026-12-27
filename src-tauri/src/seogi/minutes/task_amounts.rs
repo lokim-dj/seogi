@@ -232,7 +232,8 @@ fn amounts(text: &str) -> Vec<Amount> {
         .into_iter()
         .map(|(figure, end)| {
             let (figure, rest) = tens_counted(figure, &text[end..]);
-            amount(figure, figure_unit(rest))
+            // "10여 장", as "십여 장".
+            amount(figure, figure_unit(rest.strip_prefix('여').unwrap_or(rest)))
         })
         .collect();
     let mut rest = text.as_str();
@@ -610,6 +611,8 @@ mod tests {
             ("계약금 2.5천만원 받기", "계약금 2,500만 원 받기"),
             ("잔금 1억 2천만원 받기", "잔금 1억 2,000만 원 받기"),
             ("타일 3천 장 주문", "타일 3,000장 주문"),
+            ("타일 십여 장 주문", "타일을 10여 장 주문"),
+            ("손님 이십여 명 초대", "손님 20여 명 초대"),
             ("도면 3 보내기", "도면 3번 보내기"),
             ("2차 도면 보내기", "2번째 도면 보내기"),
             ("할인 30프로 확인", "할인 30% 확인"),
