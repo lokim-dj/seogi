@@ -184,6 +184,10 @@ export function Checks({
           )
             event.preventDefault();
         }}
+        onClickCapture={(event) => {
+          // Nor does a double click: its second press lands on the next.
+          if (event.detail > 1) event.stopPropagation();
+        }}
       >
         <p className="mt-0 mb-2 text-[13.5px] t3">
           {all.length === 0

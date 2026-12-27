@@ -732,11 +732,14 @@ impl Minutes {
     /// - a task ticked off, changed or taken out is found here by the same
     ///   words and owner, or else by a line both rest on, words alike (the
     ///   draft and the minutes word the same task differently) and no figure
-    ///   changed ([`figures_clash`]), and is ticked, given the user's words, or taken out here;
+    ///   changed ([`another_amount`]), and is ticked, given the user's words, or taken out here;
     /// - a doubt settled, in any section, is found the same way and settled
     ///   here only where the answer surely holds, as in
     ///   [`carry_settled`](Self::carry_settled); told otherwise, it is put
     ///   to the user again (in their own words, where they gave some);
+    /// - a line put right outside the tasks is found by the same words only:
+    ///   two decisions of one moment read alike, and the user's words must
+    ///   not be written over the other;
     /// - one that is not found here is kept as the user left it, with the
     ///   lines it rests on and its marks (taken out stays taken out);
     /// - a task the user added is added here too.
@@ -810,7 +813,8 @@ impl Minutes {
                         2.0 + shared
                     } else if shared > 0.0
                         && alike >= DRAFT_ALIKE
-                        && (only_answered || !another_amount(&worded, &new.text))
+                        && (only_answered || section.kind == SectionKind::Actions)
+                        && !another_amount(&worded, &new.text)
                         && !untouched.iter().any(|other| {
                             new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
                         })
@@ -1812,6 +1816,46 @@ mod tests {
         assert_eq!(again.to_check, 1);
         minutes.carry_from_draft(&old);
         assert!(minutes.sections[1].entries[0].needs_check());
+    }
+
+    /// Two decisions of one moment read alike: what the user did to one is
+    /// not written over the other, and is not lost either.
+    #[test]
+    fn what_was_done_to_one_decision_leaves_the_one_beside_it() {
+        for (drafted, theirs, told_here, want) in [
+            (
+                "거실 바닥은 강마루",
+                Some("거실 바닥은 원목 마루"),
+                ["거실은 원목 마루로 시공", "안방 바닥은 강마루"].as_slice(),
+                [
+                    "거실은 원목 마루로 시공",
+                    "안방 바닥은 강마루",
+                    "거실 바닥은 원목 마루",
+                ]
+                .as_slice(),
+            ),
+            (
+                "계약금은 300만 원",
+                None,
+                &["잔금은 3,000만 원"],
+                &["잔금은 3,000만 원", "계약금은 300만 원"],
+            ),
+        ] {
+            let mut draft = tasks_and_decisions(vec![], vec![doubted(drafted, 2_000)]);
+            draft.draft = true;
+            let shown = draft.sections[1].entries[0].clone();
+            let key = draft.sections[1].key.clone();
+            draft.settle_check(&key, 0, &shown, theirs).unwrap();
+            let here = told_here.iter().map(|text| doubted(text, 2_000)).collect();
+            let mut minutes = tasks_and_decisions(vec![], here);
+            minutes.carry_from_draft(&draft);
+            let told: Vec<&str> = minutes.sections[1]
+                .entries
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect();
+            assert_eq!(told, want);
+        }
     }
 
     #[test]

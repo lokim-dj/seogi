@@ -416,6 +416,37 @@ await flow(
 );
 
 await flow(
+  "a line to check: a double click answers one line, not the next one too",
+  "minutes-checks",
+  async (page) => {
+    await unfold(page, "확인 필요");
+    // Two lines of one height: with the first gone, the next one's button
+    // is where it was.
+    const spot = await page.evaluate(() => {
+      const lines = [...document.querySelectorAll("#check-fold .check")];
+      const tall = (line) => Math.round(line.getBoundingClientRect().height);
+      const line = lines.find(
+        (one, n) => lines[n + 1] && tall(one) === tall(lines[n + 1]),
+      );
+      line.scrollIntoView({ block: "center" });
+      const right = [...line.querySelectorAll("button")].find((key) =>
+        key.innerText.includes("맞아요"),
+      );
+      const box = right.getBoundingClientRect();
+      return [box.x + box.width / 2, box.y + box.height / 2];
+    });
+    await page.mouse.click(...spot);
+    await page.waitForTimeout(150);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(300);
+    await page
+      .getByRole("button", { name: "확인 필요 7곳" })
+      .waitFor({ timeout: 2000 });
+  },
+);
+
+await flow(
   "a line to check: every reason said, one press one answer, typed words kept",
   "minutes-checks",
   async (page, called) => {
@@ -1669,6 +1700,43 @@ await flow(
       .click();
     await page.waitForTimeout(300);
     expect(await called("seogi_retranscribe"), "it was not transcribed again");
+  },
+);
+
+await flow(
+  "a name put back leaves the name given to another speaker in between",
+  "minutes",
+  async (page) => {
+    await page.getByRole("button", { name: "말한 사람 이름 바꾸기" }).click();
+    const list = page.getByRole("region", { name: "말한 사람 이름 바꾸기" });
+    const give = async (from, name) => {
+      const box = list
+        .getByRole("group", { name: `${from} 이름 바꾸기` })
+        .getByRole("textbox", { name: "이름 입력" });
+      await box.fill(name);
+      await box.press("Enter");
+      await list.getByRole("group", { name: `${name} 이름 바꾸기` }).waitFor();
+    };
+    await give("말한 사람 3", "가가가");
+    // Another speaker, named in the transcript and not in the list.
+    await unfold(page, "받아쓴 글");
+    await page
+      .getByRole("button", { name: "박도현 소장 이름 바꾸기" })
+      .first()
+      .click();
+    const namer = page.getByRole("group", {
+      name: "말한 사람 이름 바꾸기",
+      exact: true,
+    });
+    await namer.getByRole("textbox", { name: "이름 입력" }).fill("나나나");
+    await namer.getByRole("textbox", { name: "이름 입력" }).press("Enter");
+    await list.getByRole("group", { name: "나나나 이름 바꾸기" }).waitFor();
+    await give("가가가", "다다다");
+    await page.getByRole("button", { name: "되돌리기" }).click();
+    await list.getByRole("group", { name: "가가가 이름 바꾸기" }).waitFor();
+    await list
+      .getByRole("group", { name: "나나나 이름 바꾸기" })
+      .waitFor({ timeout: 2000 });
   },
 );
 

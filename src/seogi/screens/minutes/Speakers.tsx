@@ -277,7 +277,8 @@ export function NameSpeakers({
     if (queue.length <= 1) setOpen(false);
   };
   // A naming made of speaker `id`; after a part of it failed and it was
-  // tried again, what was there before the first try is what goes back.
+  // tried again, what was there before the first try is what goes back. Not
+  // when another speaker was named in between: that name is not undone.
   const settled = (
     id: number,
     kept: Naming,
@@ -288,7 +289,8 @@ export function NameSpeakers({
     if (!open) return;
     setUndo((was) => {
       if (!now) return null;
-      if (was && was.speaker === id) return { ...was, now, said: text };
+      if (was && was.speaker === id && sameNaming(was.now, kept))
+        return { ...was, now, said: text };
       return { kept, now, said: text, speaker: id, who: open };
     });
     setSaid("");

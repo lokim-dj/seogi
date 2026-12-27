@@ -372,6 +372,8 @@ export const useSeogi = create<Seogi>((set, get) => ({
     set({ config });
     void get().refreshSetup();
     void get().refreshToday();
+    // Another folder has other meetings.
+    if (config.library_dir !== base.library_dir) void get().refreshMeetings();
     return null;
   },
 
