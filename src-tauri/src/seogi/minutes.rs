@@ -732,11 +732,15 @@ impl Minutes {
     /// - a task ticked off, changed or taken out is found here by the same
     ///   words and owner, or else by a line both rest on, words alike (the
     ///   draft and the minutes word the same task differently) and no figure
-    ///   changed ([`figures_clash`]), and is ticked, given the user's words, or taken out here;
+    ///   changed ([`another_amount`]), and is ticked, given the user's words, or taken out here;
     /// - a doubt settled, in any section, is found the same way and settled
     ///   here only where the answer surely holds, as in
     ///   [`carry_settled`](Self::carry_settled); told otherwise, it is put
     ///   to the user again (in their own words, where they gave some);
+    /// - a line put right outside the tasks is found by the same words only:
+    ///   two decisions of one moment read alike, and the user's words must
+    ///   not be written over the other. The line here most like one kept so
+    ///   is put to the user, for the two may say different things;
     /// - one that is not found here is kept as the user left it, with the
     ///   lines it rests on and its marks (taken out stays taken out);
     /// - a task the user added is added here too.
@@ -773,6 +777,8 @@ impl Minutes {
         // Which line here each may be: the same words before words alike,
         // the likest first.
         let mut pairs: Vec<(f32, usize, (usize, usize))> = Vec::new();
+        // The line here most like one that may not be paired with it.
+        let mut near: HashMap<usize, (f32, (usize, usize))> = HashMap::new();
         for (which, (section, old, gone)) in touched.iter().enumerate() {
             if old.added {
                 continue;
@@ -805,18 +811,31 @@ impl Minutes {
                         .iter()
                         .map(|text| checks::likeness(text, &new.text))
                         .fold(0.0, f32::max);
+                    let is_alike = shared > 0.0 && alike >= DRAFT_ALIKE;
+                    // The line nobody touched that this one is.
+                    let own = untouched.iter().find(|other| {
+                        new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
+                    });
+                    let task = section.kind == SectionKind::Actions;
                     let score = if same {
                         // Told alike more than once: the one on its moments.
                         2.0 + shared
-                    } else if shared > 0.0
-                        && alike >= DRAFT_ALIKE
-                        && (only_answered || !another_amount(&worded, &new.text))
-                        && !untouched.iter().any(|other| {
-                            new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
-                        })
+                    } else if is_alike
+                        && own.is_none()
+                        && (only_answered || task)
+                        && !another_amount(&worded, &new.text)
                     {
                         alike
                     } else {
+                        // One the user saw beside theirs is asked about only
+                        // where the draft asked already.
+                        if is_alike
+                            && !task
+                            && own.is_none_or(|own| own.reasons.contains(&CheckReason::Conflicting))
+                            && near.get(&which).is_none_or(|(best, _)| alike > *best)
+                        {
+                            near.insert(which, (alike, (at, index)));
+                        }
                         continue;
                     };
                     pairs.push((score, which, (at, index)));
@@ -869,7 +888,17 @@ impl Minutes {
                         take_out.push(at);
                     }
                 }
-                None => keep.push((section, old.clone(), gone)),
+                None => {
+                    if let Some((_, at)) = near
+                        .get(&which)
+                        .filter(|(_, at)| !gone && !taken.contains(at))
+                    {
+                        let new = &mut self.sections[at.0].entries[at.1];
+                        tasks::push_reason(new, CheckReason::Conflicting);
+                        new.faint = false;
+                    }
+                    keep.push((section, old.clone(), gone));
+                }
             }
         }
         // Taken out from the last, so the places before stay right.
@@ -1812,6 +1841,60 @@ mod tests {
         assert_eq!(again.to_check, 1);
         minutes.carry_from_draft(&old);
         assert!(minutes.sections[1].entries[0].needs_check());
+    }
+
+    /// Two decisions of one moment read alike: what the user did to one is
+    /// not written over the other, and is not lost either.
+    #[test]
+    fn what_was_done_to_one_decision_leaves_the_one_beside_it() {
+        for (drafted, theirs, told_here, want) in [
+            (
+                "거실 바닥은 강마루",
+                Some("거실 바닥은 원목 마루"),
+                ["거실은 원목 마루로 시공", "안방 바닥은 강마루"].as_slice(),
+                [
+                    "거실은 원목 마루로 시공",
+                    "안방 바닥은 강마루",
+                    "거실 바닥은 원목 마루",
+                ]
+                .as_slice(),
+            ),
+            (
+                "계약금은 300만 원",
+                None,
+                &["잔금은 3,000만 원"],
+                &["잔금은 3,000만 원", "계약금은 300만 원"],
+            ),
+        ] {
+            let mut draft = tasks_and_decisions(vec![], vec![doubted(drafted, 2_000)]);
+            draft.draft = true;
+            let shown = draft.sections[1].entries[0].clone();
+            let key = draft.sections[1].key.clone();
+            draft.settle_check(&key, 0, &shown, theirs).unwrap();
+            let here: Vec<Entry> = told_here
+                .iter()
+                .map(|text| Entry {
+                    reasons: vec![],
+                    ..doubted(text, 2_000)
+                })
+                .collect();
+            let again = here.clone();
+            let mut minutes = tasks_and_decisions(vec![], here);
+            minutes.carry_from_draft(&draft);
+            // The two may disagree: the user is asked, and still is when a
+            // draft came in between.
+            assert_eq!(minutes.to_check, 1);
+            let mut last = tasks_and_decisions(vec![], again);
+            last.carry_from_draft(&minutes);
+            assert_eq!(last.to_check, 1);
+            assert_eq!(last.sections[1].entries.len(), want.len());
+            let told: Vec<&str> = minutes.sections[1]
+                .entries
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect();
+            assert_eq!(told, want);
+        }
     }
 
     #[test]

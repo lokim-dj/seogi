@@ -12,9 +12,8 @@
 //! tidying off for a few minutes, so each take does not wait for it.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,7 +28,6 @@ use tauri_specta::Event;
 
 use super::app::Secretary;
 use super::llm::{self, Provider};
-use super::platform::hide_console;
 use crate::managers::history::HistoryManager;
 use crate::managers::model::ModelManager;
 use crate::managers::transcription::TranscriptionManager;
@@ -1705,56 +1703,12 @@ pub fn warm_up(app: &AppHandle) {
     });
 }
 
-/// Runs a command-line tool with `input` on its stdin, killed if it is not
-/// done by `limit`.
-fn run_tool(mut command: Command, input: &str, name: &str, limit: Duration) -> Result<String> {
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    hide_console(&mut command);
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("could not start {name}"))?;
-    let mut stdin = child.stdin.take().context("no stdin")?;
-    let input = input.to_string();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(input.as_bytes());
-    });
-    let read = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            text
-        })
-    };
-    let out = read(Box::new(child.stdout.take().context("no stdout")?));
-    let err = read(Box::new(child.stderr.take().context("no stderr")?));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("{name} timed out");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    };
-    let _ = writer.join();
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
-    if !status.success() && stdout.trim().is_empty() {
-        let reason = stderr
-            .lines()
-            .last()
-            .unwrap_or("it failed")
-            .trim()
-            .to_string();
-        bail!("{name} failed: {reason}");
-    }
-    Ok(stdout)
+/// Runs a command-line tool with `input` on its stdin, ended with whatever
+/// it started if it is not done by `limit`.
+fn run_tool(command: Command, input: &str, name: &str, limit: Duration) -> Result<String> {
+    llm::within(Some(llm::Limits::whole(limit)), || {
+        llm::run_tool(command, input, name)
+    })
 }
 
 fn claude(model: &str, system: &str, text: &str, limit: Duration) -> Result<String> {

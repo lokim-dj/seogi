@@ -231,8 +231,9 @@ fn amounts(text: &str) -> Vec<Amount> {
     let mut found: Vec<Amount> = figures_at(&text)
         .into_iter()
         .map(|(figure, end)| {
-            let unit = figure_unit(&text[end..]);
-            amount(figure, unit)
+            let (figure, rest) = tens_counted(figure, &text[end..]);
+            // "10여 장", as "십여 장".
+            amount(figure, figure_unit(rest.strip_prefix('여').unwrap_or(rest)))
         })
         .collect();
     let mut rest = text.as_str();
@@ -245,6 +246,29 @@ fn amounts(text: &str) -> Vec<Amount> {
         rest = &rest[end..];
     }
     found
+}
+
+/// A figure with the tens, hundreds and thousands written after it counted
+/// in, and what follows them: "3천만" is "3,000만".
+fn tens_counted(figure: String, text: &str) -> (String, &str) {
+    let mut rest = text;
+    let Ok(mut value) = figure.parse::<f64>() else {
+        return (figure, rest);
+    };
+    for place in places(text).chars() {
+        value *= match place {
+            '십' => 10.0,
+            '백' => 100.0,
+            '천' => 1000.0,
+            _ => break,
+        };
+        rest = rest.trim_start().strip_prefix(place).unwrap_or(rest);
+    }
+    if rest.len() == text.len() {
+        (figure, rest)
+    } else {
+        (value.to_string(), rest)
+    }
 }
 
 /// A number of `unit`. A percentage is the same however it is written.
@@ -308,7 +332,11 @@ fn in_word(word: &str, next: &str) -> Vec<Amount> {
     if n == 0 {
         return Vec::new();
     }
-    let (run, rest) = (&letters[..n], tail(n));
+    let (run, mut rest) = (&letters[..n], tail(n));
+    // "십여 장": some more than ten of them.
+    if "십백천만".contains(run[n - 1]) {
+        rest = rest.strip_prefix('여').map(str::to_string).unwrap_or(rest);
+    }
     let value = numbers::sino_value(run);
     // A number may begin with the letters of such a word ("천사백").
     if WORDS.contains(&word) || (begins_a_word && (n == 1 || value.is_none())) {
@@ -539,6 +567,8 @@ mod tests {
         for (old, new, another) in [
             ("도면 네 장", "도면 2장", true),
             ("도면 이틀 뒤", "도면 3일 뒤", true),
+            ("타일 십여 장 주문", "타일을 30장 주문", true),
+            ("타일 백여 장 주문", "타일을 30장 주문", true),
             ("온도 오십도", "온도 40도", true),
             ("계약금 삼백", "계약금 500만 원", true),
             ("타일 두세 군데", "타일 5군데", true),
@@ -575,6 +605,14 @@ mod tests {
             ("계약금 3000만원 받기", "계약금 3000 받기"),
             ("계약금 삼백 받기", "계약금 300만 원 받기"),
             ("계약금 3천만원 받기", "계약금 3 천만 원 받기"),
+            ("계약금 3천만원 받기", "계약금 3,000만 원 받기"),
+            ("계약금 3백만원 받기", "계약금 300만 원 받기"),
+            ("계약금 5천원 받기", "계약금 5,000원 받기"),
+            ("계약금 2.5천만원 받기", "계약금 2,500만 원 받기"),
+            ("잔금 1억 2천만원 받기", "잔금 1억 2,000만 원 받기"),
+            ("타일 3천 장 주문", "타일 3,000장 주문"),
+            ("타일 십여 장 주문", "타일을 10여 장 주문"),
+            ("손님 이십여 명 초대", "손님 20여 명 초대"),
             ("도면 3 보내기", "도면 3번 보내기"),
             ("2차 도면 보내기", "2번째 도면 보내기"),
             ("할인 30프로 확인", "할인 30% 확인"),
@@ -604,6 +642,8 @@ mod tests {
             ("계약금 3000만원 받기", "계약금 3000원 받기"),
             ("계약금 3천원 받기", "계약금 3천만원 받기"),
             ("계약금 3백원 받기", "계약금 3백만원 받기"),
+            ("계약금 3천만원 받기", "계약금 3백만원 받기"),
+            ("계약금 3천만원 받기", "계약금 300만 원 받기"),
             ("계약금 3천원 받기", "계약금 3천 만 원 받기"),
             ("발표 5분 준비하기", "발표 6분 준비하기"),
             ("30분 회의 잡기", "30명 회의 잡기"),

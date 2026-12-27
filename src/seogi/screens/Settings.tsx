@@ -502,7 +502,10 @@ export default function Settings() {
   const noWay = !mayWrite && !fallback && mode !== "local" && !!readiness;
   // An old Codex writes again once updated, chosen or standing by.
   const codexNote =
-    noWay && readiness.codex_old ? t("trouble.summary_codex_old") : null;
+    readiness?.codex_old &&
+    (noWay || (!mayWrite && config.summary.kind === "codex_cli"))
+      ? t("trouble.summary_codex_old")
+      : null;
   const fallbackNote =
     !mayWrite && fallback
       ? t(needsKey ? "settings.fallbackNoKey" : "settings.fallbackNotReady", {
@@ -804,11 +807,19 @@ export default function Settings() {
                             type="button"
                             className="btn"
                             onClick={() =>
-                              void commands.seogiRemoveKey(owner).then(() => {
-                                setAskingKey(false);
-                                setHasKey(false);
-                                void refreshSetup();
-                              })
+                              void commands
+                                .seogiRemoveKey(owner)
+                                .then((result) => {
+                                  setAskingKey(false);
+                                  if (result.status === "error") {
+                                    setNote(
+                                      t("failed", { reason: result.error }),
+                                    );
+                                    return;
+                                  }
+                                  setHasKey(false);
+                                  void refreshSetup();
+                                })
                             }
                           >
                             {t("edit.remove")}
@@ -1221,8 +1232,9 @@ export default function Settings() {
                       onClick={() =>
                         void pick(true).then(async (path) => {
                           if (!path || path === readiness?.library) return;
+                          const left = useSeogi.getState().meetings.length > 0;
                           if (await save({ ...config, library_dir: path }))
-                            setLibraryMoved(true);
+                            setLibraryMoved(left);
                         })
                       }
                     >

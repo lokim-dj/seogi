@@ -158,8 +158,11 @@ export function PeopleLine({
   // Names saved twice before are shown once; saving tidies them for good.
   const people = unique(meeting.people ?? []);
 
+  // Why the names were not saved, as while the meeting is being written.
+  const [trouble, setTrouble] = useState("");
   const save = async (next: string[]) => {
-    await setMeetingInfo(meeting.id, { people: unique(next) });
+    const error = await setMeetingInfo(meeting.id, { people: unique(next) });
+    setTrouble(error ? t("failed", { reason: error }) : "");
     await onChanged();
   };
 
@@ -214,6 +217,11 @@ export function PeopleLine({
         />
       </div>
       <p className="m-0 text-[13px] t3">{t("people.typeHint")}</p>
+      {trouble ? (
+        <p role="alert" className="m-0 text-[13px] rt">
+          {trouble}
+        </p>
+      ) : null}
       {startOpen ? null : (
         <button
           type="button"
