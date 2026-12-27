@@ -219,8 +219,17 @@ impl Provider {
     /// the tool refuses.
     pub fn tidied(&self, codex: &[ModelChoice]) -> Self {
         match self {
+            // An earlier Sonnet stays a Sonnet: it was picked to use less of
+            // the plan than the recommended Opus.
             Provider::ClaudeCli { model } => Provider::ClaudeCli {
-                model: listed(model, &claude_models()),
+                model: listed(
+                    if model.to_lowercase().contains("sonnet") {
+                        "sonnet"
+                    } else {
+                        model
+                    },
+                    &claude_models(),
+                ),
             },
             Provider::CodexCli { model } => Provider::CodexCli {
                 model: listed(model, codex),
@@ -647,7 +656,7 @@ pub fn key_way(name: &str) -> Option<Provider> {
     };
     match name {
         "anthropic" => Some(Provider::Anthropic {
-            model: "claude-opus-5-5".to_string(),
+            model: "claude-opus-5-6".to_string(),
             key: name.to_string(),
         }),
         "openai" => Some(compatible("https://api.openai.com/v1", "gpt-6.2-astra")),
@@ -1970,8 +1979,8 @@ fn listed(model: &str, list: &[ModelChoice]) -> String {
 /// The models offered for Claude Code, the recommended one first.
 pub fn claude_models() -> Vec<ModelChoice> {
     [
-        ("claude-opus-5-5", "Opus 5.5"),
-        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        ("claude-opus-5-6", "Opus 5.6"),
+        ("claude-sonnet-5-6", "Sonnet 5.6"),
     ]
     .into_iter()
     .map(|(id, label)| ModelChoice {
@@ -2379,7 +2388,7 @@ mod tests {
     #[test]
     fn a_question_goes_to_the_chosen_way_then_only_to_this_computer() {
         let claude = Provider::ClaudeCli {
-            model: "claude-opus-5-5".into(),
+            model: "claude-opus-5-6".into(),
         };
         let gemma = vec!["gemma3:12b".to_string()];
         let everything = Ways {
@@ -2416,7 +2425,7 @@ mod tests {
     #[test]
     fn the_model_standing_in_for_a_question_is_one_of_this_computer() {
         let key = Provider::Anthropic {
-            model: "claude-opus-5-5".into(),
+            model: "claude-opus-5-6".into(),
             key: "anthropic".into(),
         };
         let listed = vec!["gpt-oss:120b-cloud".to_string(), "qwen3:8b".to_string()];
@@ -2930,9 +2939,18 @@ mod tests {
         // Nothing, or a name no model has: the recommended one.
         assert_eq!(codex("").tidied(&codex_list), codex("gpt-6.2-sol"));
         assert_eq!(codex("o9").tidied(&codex_list), codex("gpt-6.2-sol"));
-        assert_eq!(claude("sonnet").tidied(&[]), claude("claude-sonnet-5-5"));
-        assert_eq!(claude("").tidied(&[]), claude("claude-opus-5-5"));
-        assert_eq!(claude("haiku").tidied(&[]), claude("claude-opus-5-5"));
+        assert_eq!(claude("sonnet").tidied(&[]), claude("claude-sonnet-5-6"));
+        // One chosen before the list moved on: the same kind, never the heavier.
+        assert_eq!(
+            claude("claude-sonnet-5-5").tidied(&[]),
+            claude("claude-sonnet-5-6")
+        );
+        assert_eq!(
+            claude("claude-opus-5-5").tidied(&[]),
+            claude("claude-opus-5-6")
+        );
+        assert_eq!(claude("").tidied(&[]), claude("claude-opus-5-6"));
+        assert_eq!(claude("haiku").tidied(&[]), claude("claude-opus-5-6"));
         assert_eq!(
             Provider::default_ollama().tidied(&codex_list),
             Provider::default_ollama()
@@ -2998,7 +3016,7 @@ mod tests {
             "models/gemini-2.5-pro",
             "models/gemini-3.8-flash-tts",
             "models/text-embedding-004",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
         ]
         .map(str::to_string)
         .to_vec();
@@ -3009,13 +3027,13 @@ mod tests {
                 "gpt-6-luna",
                 "gemini-4-carbon",
                 "gemini-2.5-pro",
-                "claude-opus-5-5"
+                "claude-opus-5-6"
             ]
         );
         let none = Provider::default_ollama();
         assert!(key_models(&none, &|_| None).unwrap().is_empty());
         let no_key = Provider::Anthropic {
-            model: "claude-opus-5-5".to_string(),
+            model: "claude-opus-5-6".to_string(),
             key: "anthropic".to_string(),
         };
         assert!(key_models(&no_key, &|_| None).unwrap().is_empty());
@@ -3236,7 +3254,7 @@ mod tests {
 
     fn anthropic_key() -> Provider {
         Provider::Anthropic {
-            model: "claude-opus-5-5".into(),
+            model: "claude-opus-5-6".into(),
             key: "anthropic".into(),
         }
     }

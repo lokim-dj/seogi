@@ -1132,7 +1132,7 @@ mod tests {
             model: "gemma3:12b".into(),
         };
         let key = Provider::Anthropic {
-            model: "claude-opus-5-5".into(),
+            model: "claude-opus-5-6".into(),
             key: "anthropic".into(),
         };
         let old = || anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
@@ -1199,7 +1199,7 @@ mod tests {
             model: String::new(),
         };
         let key = Provider::Anthropic {
-            model: "claude-opus-5-5".into(),
+            model: "claude-opus-5-6".into(),
             key: "anthropic".into(),
         };
         let looks = |to_try: &[Provider], error: &str, attempts: u32| {

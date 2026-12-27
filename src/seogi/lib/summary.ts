@@ -48,7 +48,7 @@ export function loginProvider(
   return tool === "claude"
     ? {
         kind: "claude_cli",
-        model: readiness?.claude_models[0]?.id ?? "claude-opus-5-5",
+        model: readiness?.claude_models[0]?.id ?? "claude-opus-5-6",
       }
     : {
         kind: "codex_cli",
@@ -83,16 +83,16 @@ export const KEY_OWNERS: {
   {
     id: "anthropic",
     label: "Anthropic (Claude)",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     models: [
       {
-        id: "claude-opus-5-5",
-        label: "Opus 5.5",
+        id: "claude-opus-5-6",
+        label: "Opus 5.6",
         aboutKey: "settings.models.keyOpus",
       },
       {
-        id: "claude-sonnet-5-5",
-        label: "Sonnet 5.5",
+        id: "claude-sonnet-5-6",
+        label: "Sonnet 5.6",
         aboutKey: "settings.models.keySonnet",
       },
       {
