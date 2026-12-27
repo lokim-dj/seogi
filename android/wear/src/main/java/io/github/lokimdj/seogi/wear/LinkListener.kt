@@ -1,5 +1,6 @@
 package io.github.lokimdj.seogi.wear
 
+import android.util.Log
 import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -10,7 +11,9 @@ import com.google.android.gms.wearable.WearableListenerService
 class LinkListener : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         val startedAt = Link.savedAt(event.path) ?: return
-        WatchRecorder.outbox(this).sent(startedAt)
+        val outbox = WatchRecorder.outbox(this)
+        outbox.sent(startedAt)
+        LeftNotice.update(this, outbox)
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
@@ -18,6 +21,12 @@ class LinkListener : WearableListenerService() {
     }
 
     override fun onCapabilityChanged(info: CapabilityInfo) {
-        if (info.name == Link.PHONE && info.nodes.isNotEmpty()) SendWorker.nudge(this)
+        if (info.name != Link.PHONE || info.nodes.isEmpty()) return
+        try {
+            SendWorker.now(this).get()
+        } catch (e: Exception) {
+            // Thrown on, it would end the process; the next recording or opening asks again.
+            Log.w("Seogi", "the phone is back, but no run could be queued", e)
+        }
     }
 }

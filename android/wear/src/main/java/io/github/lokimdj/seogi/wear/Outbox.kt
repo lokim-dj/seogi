@@ -20,12 +20,18 @@ class Outbox(val dir: File) {
         if (f.length() == 0L) f.delete() else f.renameTo(ready(startedAt))
     }
 
-    /** Recordings cut off by a crash, except [active], become ready to send. */
-    fun recoverLeftovers(active: Long?) {
-        (dir.listFiles() ?: return)
-            .filter { it.name.endsWith(".rec") }
+    /**
+     * Recordings cut off by a crash, except [active], become ready to send.
+     * [active] is asked for after the folder is read: a recording has its
+     * number before its file, so one that begins just now is never taken
+     * for a leftover.
+     */
+    fun recoverLeftovers(active: () -> Long?) {
+        val files = dir.listFiles() ?: return
+        val now = active()
+        files.filter { it.name.endsWith(".rec") }
             .mapNotNull { it.name.removeSuffix(".rec").toLongOrNull() }
-            .filter { it != active }
+            .filter { it != now }
             .forEach(::finish)
     }
 
@@ -36,8 +42,33 @@ class Outbox(val dir: File) {
             .mapNotNull { f -> f.name.removeSuffix(".aac").toLongOrNull()?.let { it to f } }
             .sortedBy { it.first }
 
+    /**
+     * The one to send now: the oldest, but one tried before goes behind the
+     * others ([tried]), so a recording that never gets through does not hold
+     * them up for ever. Those in [except] are left out, and without
+     * [long] those that need the app on the screen.
+     */
+    fun next(except: Set<Long> = emptySet(), long: Boolean = true): Pair<Long, File>? =
+        waiting().filter { it.first !in except && (long || !cutNote(it.first).exists()) }.minWithOrNull(compareBy({ it.second.lastModified() }, { it.first }))
+
+    /** Sending it begins: to the back of the line, noted in the file's time so a restart keeps it. */
+    fun tried(startedAt: Long, now: Long) {
+        ready(startedAt).setLastModified(now)
+    }
+
+    private fun cutNote(startedAt: Long) = File(dir, "$startedAt.cut")
+
+    /** Android ended the run sending it for taking too long: it needs the app on the screen. Kept until it is sent. True the first time. */
+    fun cut(startedAt: Long): Boolean = ready(startedAt).exists() && cutNote(startedAt).createNewFile()
+
+    /** How many of those that wait need the app on the screen to go across. */
+    fun left(): Int = waiting().count { cutNote(it.first).exists() }
+
+    fun needsScreen(): Boolean = left() > 0
+
     /** The phone saved it: the watch's copy goes. */
     fun sent(startedAt: Long) {
         ready(startedAt).delete()
+        cutNote(startedAt).delete()
     }
 }

@@ -19,10 +19,13 @@ import io.github.lokimdj.seogi.data.ComputerNote
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.DriveMeeting
+import io.github.lokimdj.seogi.data.Held
 import io.github.lokimdj.seogi.data.ListEntry
+import io.github.lokimdj.seogi.data.Net
 import io.github.lokimdj.seogi.data.Recording
 import io.github.lokimdj.seogi.data.UploadError
 import io.github.lokimdj.seogi.data.UploadState
+import io.github.lokimdj.seogi.record.totalMs
 import java.time.ZoneId
 
 /** How one recording's upload reads on a list line. */
@@ -39,11 +42,14 @@ private fun reason(e: UploadError?) = stringResource(
     },
 )
 
-/** [detailed] is the uploads screen: "지금 다시" and the longer reasons. */
+/**
+ * [detailed] is the uploads screen: "지금 다시" and the longer reasons. [account]
+ * is null only before the first login.
+ */
 @Composable
 fun lineText(
     r: Recording, all: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null,
-    computer: ComputerState = ComputerState.Unknown,
+    computer: ComputerState = ComputerState.Unknown, net: Net = Net.UNMETERED,
 ): LineText {
     val p = pal
     val zone = ZoneId.systemDefault()
@@ -51,7 +57,19 @@ fun lineText(
         add(Format.day(r.startedAt, now, zone, stringResource(R.string.today), stringResource(R.string.yesterday)))
         add(Format.length(r.durationMs))
         if (r.recovered) add(stringResource(R.string.sub_recovered))
+        r.silences.totalMs().takeIf { it >= 1000 }?.let { add(stringResource(R.string.sub_silent, Format.length(it))) }
     }.joinToString(" · ")
+    when (Held.of(r, account, wifiOnly, net)) {
+        Held.ON_PHONE -> R.string.st_on_phone
+        Held.INTERNET -> R.string.st_waiting_internet
+        Held.WIFI -> R.string.st_waiting_wifi
+        Held.QUEUE -> R.string.st_waiting
+        null -> null
+    }?.let { state ->
+        val behind = r.upload == UploadState.WAITING && all.any { it.upload == UploadState.UPLOADING && it.id != r.id }
+        val sub = if (behind && detailed) "$base · ${stringResource(R.string.sub_after_previous)}" else base
+        return LineText(stringResource(state), p.t3, true, sub, null)
+    }
     return when (r.upload) {
         UploadState.UPLOADING -> LineText(
             stringResource(R.string.st_uploading, (r.progress * 100).toInt()), p.t1, false, base, r.progress,
@@ -67,16 +85,13 @@ fun lineText(
             // In another account's Drive: its minutes are out of this phone's sight.
             else -> LineText(stringResource(R.string.st_uploaded), p.t3, true, base, null)
         }
-        UploadState.WAITING -> {
-            val behind = all.any { it.upload == UploadState.UPLOADING && it.id != r.id }
-            val state = stringResource(if (wifiOnly) R.string.st_waiting_wifi else R.string.st_waiting)
-            val sub = if (behind && detailed) "$base · ${stringResource(R.string.sub_after_previous)}" else base
-            LineText(state, p.t3, true, sub, null)
-        }
-        UploadState.FAILED -> {
+        // Waiting is always held by something, above.
+        UploadState.WAITING, UploadState.FAILED -> {
             val why = reason(r.error)
             val auto = r.error?.retriesByItself ?: true
-            if (detailed) {
+            if (!Held.triesAgain(r, account)) {
+                LineText(why, p.rt, false, base, null)
+            } else if (detailed) {
                 val sub = stringResource(if (auto) R.string.sub_failed_auto else R.string.sub_failed, why)
                 LineText(stringResource(R.string.st_retry_now), p.rt, false, "$base · $sub", null)
             } else {
@@ -107,8 +122,8 @@ fun meetingLineText(m: DriveMeeting, now: Long): LineText {
 @Composable
 fun entryLineText(
     e: ListEntry, recordings: List<Recording>, wifiOnly: Boolean, now: Long, detailed: Boolean, account: String? = null,
-    computer: ComputerState = ComputerState.Unknown,
-): LineText = e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed, account, computer)
+    computer: ComputerState = ComputerState.Unknown, net: Net = Net.UNMETERED,
+): LineText = e.meeting?.let { meetingLineText(it, now) } ?: lineText(e.recording!!, recordings, wifiOnly, now, detailed, account, computer, net)
 
 /** `방금`, `20분 전`, `3시간 전`, `2일 전`. */
 @Composable

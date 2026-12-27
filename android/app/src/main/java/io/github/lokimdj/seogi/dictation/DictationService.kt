@@ -5,7 +5,6 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -651,11 +650,11 @@ class DictationService : Service() {
             Log.i(TAG, "copying instead of typing: the insert failed", e)
             false
         }
-        if (!typed) copy(text)
+        if (!typed) copy(text, password = service?.intoPassword == true)
     }
 
-    private fun copy(text: String) {
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text))
+    private fun copy(text: String, password: Boolean = false) {
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(spokenClip(text, password))
         toast(getString(R.string.dict_copied))
     }
 

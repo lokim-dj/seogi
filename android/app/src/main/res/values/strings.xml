@@ -9,6 +9,10 @@
     <string name="notif_recording">녹음 중</string>
     <string name="notif_recording_marks">녹음 중 · 중요 %1$d</string>
     <string name="notif_sub_recording">녹음 중</string>
+    <!-- a call, another app or the microphone switched off in the quick settings; Android does not say which. The recording goes on, without sound -->
+    <string name="mic_silenced">지금은 소리가 안 들어가요</string>
+    <string name="notice_mic_silenced">녹음에 소리가 안 들어가요</string>
+    <string name="notice_mic_silenced_body">녹음은 이어지고, 소리가 돌아오면 이 알림은 사라져요.</string>
     <string name="action_mark">중요 표시</string>
     <string name="action_stop">끝내기</string>
     <string name="notice_upload_stopped">녹음을 올리지 못했어요</string>
@@ -54,7 +58,7 @@
     <string name="guide_account_none">컴퓨터 서기에도 폰에서 로그인할 구글 계정과 같은 계정을 연결해 주세요.</string>
     <string name="guide_already">이미 깔았다면: 컴퓨터 서기 설정에서 같은 구글 계정을 연결했는지, 최신 판인지 봐 주세요.</string>
     <string name="onb_title">시작하기 전에\n네 가지만 여쭐게요</string>
-    <string name="onb_lead">회의를 폰에 녹음하고, 끝나면 내 구글 드라이브로 넘기는 데 필요한 것만.</string>
+    <string name="onb_lead">마이크만 허용하면 시작할 수 있어요. 나머지는 건너뛰어도 녹음돼요.</string>
     <string name="onb_mic">마이크</string>
     <string name="onb_mic_why">회의를 녹음합니다.</string>
     <string name="onb_notif">알림</string>
@@ -84,7 +88,10 @@
 
     <!-- upload states -->
     <string name="st_waiting">기다림</string>
-    <string name="st_waiting_wifi">기다림 · 와이파이</string>
+    <string name="st_waiting_wifi">와이파이 기다림</string>
+    <string name="st_waiting_internet">인터넷 기다림</string>
+    <!-- nobody signed in: it stays here, which is fine -->
+    <string name="st_on_phone">폰에 있음</string>
     <string name="st_uploading">올리는 중 %1$d%%</string>
     <string name="st_uploaded">드라이브에 올림</string>
     <!-- a recording in Drive whose minutes are not written yet (#232) -->
@@ -113,6 +120,7 @@
     <string name="sub_failed">실패 · %1$s</string>
     <string name="sub_after_previous">앞 파일 다음</string>
     <string name="sub_recovered">되살림</string>
+    <string name="sub_silent">소리 없음 %1$s</string>
     <string name="today">오늘</string>
     <string name="yesterday">어제</string>
 
@@ -312,7 +320,7 @@
     <!-- dictation: the accessibility service, as Android's settings show it -->
     <string name="a11y_label">서기</string>
     <string name="a11y_summary">말한 글자를 지금 쓰는 칸에 넣습니다</string>
-    <string name="a11y_description">서기의 떠 있는 서기 단추로 말한 글자를, 지금 커서가 있는 글자 칸에 넣는 데만 씁니다.\n\n켜면 서기가 화면에서 커서가 있는 칸을 찾아 글자를 넣을 수 있습니다. 자판이 열렸는지, 커서가 글자 칸에 있는지, 손으로 글자를 치는 중인지만 살펴 단추를 띄우거나 작게 합니다. 쓴 내용은 읽지 않고, 글자는 단추로 말했을 때만 넣습니다. 화면 내용을 저장하거나 밖으로 보내지 않습니다. 소리는 폰 안에서만 글자로 바뀝니다.</string>
+    <string name="a11y_description">서기의 떠 있는 서기 단추로 말한 글자를, 지금 커서가 있는 글자 칸에 넣는 데만 씁니다.\n\n켜면 서기가 화면에서 커서가 있는 칸을 찾아 글자를 넣을 수 있습니다. 자판이 열렸는지, 커서가 글자 칸에 있는지, 손으로 글자를 치는 중인지만 살펴 단추를 띄우거나 작게 합니다. 글자는 단추로 말했을 때만 넣고, 그때 말한 글자를 커서 자리에 이으려고 그 칸에 쓰여 있던 글을 폰 안에서 잠깐 읽습니다. 비밀번호 칸의 글은 읽지 않습니다. 화면 내용을 저장하거나 밖으로 보내지 않습니다. 소리는 폰 안에서만 글자로 바뀝니다.</string>
 
     <!-- dictation: setting it up, one step a screen -->
     <string name="dict_step">%1$d / %2$d</string>
@@ -325,7 +333,7 @@
     <string name="dict_open_settings">설정 열기</string>
     <string name="dict_a11y_title">말한 글자를\n칸에 바로 넣을게요</string>
     <string name="dict_a11y_body">이 단계는 안드로이드의 \'접근성\' 기능을 씁니다. 켜면 서기가 지금 커서가 있는 글자 칸을 찾아 말한 글자를 넣고, 자판이 열릴 때만 단추를 띄웁니다.</string>
-    <string name="dict_a11y_promise">· 자판이 열렸는지, 커서가 글자 칸에 있는지, 손으로 글자를 치는 중인지만 보고 단추를 띄우거나 작게 합니다. 쓴 내용은 읽지 않아요.\n· 글자는 단추로 말했을 때만 넣습니다.\n· 화면 내용을 저장하거나 밖으로 보내지 않습니다.\n· 언제든 같은 곳에서 끌 수 있습니다.</string>
+    <string name="dict_a11y_promise">· 자판이 열렸는지, 커서가 글자 칸에 있는지, 손으로 글자를 치는 중인지만 보고 단추를 띄우거나 작게 합니다.\n· 글자는 단추로 말했을 때만 넣습니다. 그때 커서 자리에 이으려고 그 칸의 글을 폰 안에서 잠깐 읽어요. 비밀번호 칸의 글은 읽지 않아요.\n· 화면 내용을 저장하거나 밖으로 보내지 않습니다.\n· 언제든 같은 곳에서 끌 수 있습니다.</string>
     <string name="dict_a11y_how">설정 › 접근성 › 설치된 앱 › 서기 › 켜기</string>
     <string name="dict_a11y_agree">동의하고 설정 열기</string>
     <string name="dict_a11y_skip">켜지 않고 쓰기 · 글자는 복사만</string>

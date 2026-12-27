@@ -12,6 +12,7 @@ import io.github.lokimdj.seogi.upload.DriveItem
 import io.github.lokimdj.seogi.upload.TokenResult
 import io.github.lokimdj.seogi.upload.UploadStatus
 import io.github.lokimdj.seogi.upload.needsLoginNotice
+import io.github.lokimdj.seogi.upload.findAgain
 import io.github.lokimdj.seogi.upload.tryAgain
 import io.github.lokimdj.seogi.upload.Uploader
 import kotlinx.coroutines.launch
@@ -19,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -427,6 +429,28 @@ class UploaderTest {
         // Any other recording tries again alone.
         s.tryAgain(s.get("c")!!)
         assertEquals(UploadState.WAITING, s.get("c")!!.upload)
+    }
+
+    /** Not to be opened for a moment, or back from the trash: it goes up after all. */
+    @Test fun aFileThatIsThereAgainWaitsOnceMore() = runTest {
+        val s = store().apply {
+            listOf("back", "gone", "deleting").forEachIndexed { i, id ->
+                upsert(recording(id, startedAt = i + 1L, upload = UploadState.FAILED, error = UploadError.MISSING_ON_PHONE))
+            }
+            upsert(recording("full", startedAt = 9, upload = UploadState.FAILED, error = UploadError.DRIVE_FULL))
+            upsert(recording("up", startedAt = 10, upload = UploadState.UPLOADED))
+        }
+        val looked = mutableListOf<String>()
+        assertTrue(s.findAgain(skip = setOf("deleting")) { looked += it.id; it.id == "back" })
+        assertEquals("only the missing ones are opened", setOf("back", "gone"), looked.toSet())
+        assertEquals(UploadState.WAITING, s.get("back")!!.upload)
+        assertEquals(UploadError.MISSING_ON_PHONE, s.get("gone")!!.error)
+        assertEquals(UploadError.MISSING_ON_PHONE, s.get("deleting")!!.error)
+        assertEquals(UploadError.DRIVE_FULL, s.get("full")!!.error)
+        assertEquals(UploadState.UPLOADED, s.get("up")!!.upload)
+        assertFalse(s.findAgain(emptySet()) { false })
+        uploader(s, FakeDrive(), missing = setOf("gone", "deleting")).runAll()
+        assertEquals(UploadState.UPLOADED, s.get("back")!!.upload)
     }
 
     /** Room again (a new recording went up): the ones a full Drive held up go too, in the same pass. */

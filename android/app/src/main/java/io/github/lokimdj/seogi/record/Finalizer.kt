@@ -66,6 +66,7 @@ object Finalizer {
             zone = state.zone,
             durationMs = durationMs,
             marksMs = state.marksMs.filter { it <= durationMs || saved.durationUs == 0L },
+            silences = state.silences.within(durationMs),
             fileName = saved.name,
             mimeType = saved.mime,
             mediaUri = saved.uri,

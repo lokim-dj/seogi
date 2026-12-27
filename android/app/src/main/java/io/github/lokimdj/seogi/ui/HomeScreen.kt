@@ -33,11 +33,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lokimdj.seogi.R
+import io.github.lokimdj.seogi.data.Held
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.ComputerState
 import io.github.lokimdj.seogi.data.ListEntry
 import io.github.lokimdj.seogi.data.Recording
-import io.github.lokimdj.seogi.data.UploadState
+import io.github.lokimdj.seogi.data.Net
 import io.github.lokimdj.seogi.record.HomeEvent
 import io.github.lokimdj.seogi.record.RecState
 import java.time.ZoneId
@@ -55,6 +56,8 @@ fun HomeScreen(
     recordings: List<Recording>,
     entries: List<ListEntry>,
     wifiOnly: Boolean,
+    /** What the phone is connected to now, for what a recording waits for. */
+    net: Net = Net.UNMETERED,
     signedIn: Boolean,
     computer: ComputerState = ComputerState.Unknown,
     /** The Google account signed in now, for which recordings wait for its computer. */
@@ -91,7 +94,9 @@ fun HomeScreen(
             }
         }
     }
+    val silenced = (rec as? RecState.Recording)?.silenced == true
     val hint = when {
+        silenced -> R.string.mic_silenced
         rec is RecState.Recording -> R.string.record_hint_running
         rec is RecState.Saving -> R.string.record_hint_saving
         // Only when a recording now would really take the event's name (#143).
@@ -102,7 +107,7 @@ fun HomeScreen(
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             RecordKey(rec, onRecord, size, Modifier.padding(top = 14.dp))
             T(
-                stringResource(hint), size = 12.5.sp, color = pal.t3, quiet = true, align = TextAlign.Center,
+                stringResource(hint), size = 12.5.sp, color = if (silenced) pal.rt else pal.t3, quiet = !silenced, align = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -141,13 +146,13 @@ fun HomeScreen(
                 Hairline()
             }
             entries.take(3).forEach { e ->
-                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account, computer = computer)
+                val l = entryLineText(e, recordings, wifiOnly, now, detailed = false, account = account, computer = computer, net = net)
                 val r = e.recording
                 ListLine(
                     e.title, l.state, l.sub, l.color, l.quiet, l.progress,
                     onClick = when {
                         e.meeting != null -> ({ onOpen(e) })
-                        r != null && r.upload == UploadState.FAILED -> ({ onRetry(r) })
+                        r != null && Held.triesAgain(r, account) -> ({ onRetry(r) })
                         ComputerSeen.waitsForComputer(e, account, computer) -> onGuide
                         else -> onUploads
                     },

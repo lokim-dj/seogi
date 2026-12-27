@@ -39,11 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.common.api.ApiException
+import io.github.lokimdj.seogi.data.Held
 import io.github.lokimdj.seogi.data.ComputerSeen
 import io.github.lokimdj.seogi.data.Edits
 import io.github.lokimdj.seogi.data.ListEntry
@@ -92,6 +94,7 @@ import io.github.lokimdj.seogi.ui.SeogiTheme
 import io.github.lokimdj.seogi.ui.SettingsScreen
 import io.github.lokimdj.seogi.ui.UploadsScreen
 import io.github.lokimdj.seogi.ui.pal
+import io.github.lokimdj.seogi.ui.rememberNet
 import io.github.lokimdj.seogi.upload.DeleteWindow
 import io.github.lokimdj.seogi.upload.Deleter
 import io.github.lokimdj.seogi.upload.DriveApi
@@ -247,7 +250,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             app.store.tryAgain(r)
-            UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.APPEND)
+            UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.NOW)
         }
     }
 
@@ -453,6 +456,7 @@ class MainActivity : ComponentActivity() {
         val recordings = all.filter { it.id !in hidden }
         val account by settings.email.collectAsState()
         val wifiOnly by settings.wifiOnly.collectAsState()
+        val net by rememberNet()
         val error by RecorderService.error.collectAsState()
         val saveProblem by app.saveProblem.collectAsState()
         val driveMeetings by app.meetings.all.collectAsState()
@@ -499,6 +503,7 @@ class MainActivity : ComponentActivity() {
         fun refresh() {
             app.settings.askedPermissions.forgetGranted { granted(it) }
             app.recoverLeftovers()
+            app.lookForMissing()
             app.refreshMeetings()
             perms = perms()
             dict = dictationSetup()
@@ -518,6 +523,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+        // To the front, or the network changed meanwhile: an upload that only
+        // sits out a wait goes now, so "인터넷 기다림" is never said for nothing.
+        LifecycleResumeEffect(net) {
+            if (Held.couldGoNow(app.store.all.value, settings.email.value, settings.wifiOnly.value, net)) {
+                UploadQueue.enqueue(this@MainActivity, UploadQueue.Mode.NOW)
+            }
+            onPauseOrDispose {}
+        }
         // Installed while Seogi stayed open: the line in the settings goes.
         LaunchedEffect(screen == Screen.SETTINGS, watchOffer == null) {
             if (screen == Screen.SETTINGS && watchOffer == null) watches = WatchInstall.missing(this@MainActivity)
@@ -716,6 +729,7 @@ class MainActivity : ComponentActivity() {
                     recordings = recordings,
                     entries = entries,
                     wifiOnly = wifiOnly,
+                    net = net,
                     signedIn = account != null,
                     computer = computer,
                     account = account,
@@ -765,6 +779,7 @@ class MainActivity : ComponentActivity() {
                     entries = entries,
                     account = account,
                     wifiOnly = wifiOnly,
+                    net = net,
                     now = now,
                     onBack = { screen = Screen.HOME },
                     onRetry = ::retry,

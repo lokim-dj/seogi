@@ -27,8 +27,8 @@ android {
         minSdk = 33
         targetSdk = 36
         // Apart from the phone's: one Play listing, a code each.
-        versionCode = 100_002
-        versionName = "0.1.0"
+        versionCode = 100_003
+        versionName = "0.1.1"
     }
 
     val storeFile = localValue("seogi.signing.storeFile", "SEOGI_SIGNING_STORE_FILE")
