@@ -42,6 +42,11 @@ fn main() {
         std::process::exit(seogi_lib::seogi::diarize::run_worker());
     }
 
+    // PDF worker: reads one document given to a meeting.
+    if seogi_lib::seogi::documents::is_worker_invocation() {
+        std::process::exit(seogi_lib::seogi::documents::run_worker());
+    }
+
     // Calendar worker: one read of the Calendar app over a fresh connection,
     // for when the app's own has gone stale.
     if seogi_lib::seogi::mac_calendar::is_worker_invocation() {
