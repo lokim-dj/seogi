@@ -580,6 +580,8 @@ class DictationService : Service() {
             return
         }
         val run = ++runs
+        // Asked now: words that come late are copied when the user may be elsewhere.
+        val password = try { InsertService.instance?.atPassword() == true } catch (e: Exception) { false }
         if (KeyWork.turns(inFlight)) {
             waitingFor = run
             // Armed before anything else can go wrong, so the key always comes back to rest.
@@ -617,8 +619,8 @@ class DictationService : Service() {
                 Log.i(TAG, "the text came after the key stopped waiting")
             }
             when (KeyWork.end(text, waited)) {
-                KeyWork.End.TYPE -> deliver(text.orEmpty())
-                KeyWork.End.COPY -> copy(text.orEmpty())
+                KeyWork.End.TYPE -> deliver(text.orEmpty(), password)
+                KeyWork.End.COPY -> copy(text.orEmpty(), password)
                 KeyWork.End.FAILED -> toast(getString(R.string.dict_err_failed))
                 KeyWork.End.HEARD_NOTHING -> toast(getString(R.string.dict_heard_nothing))
                 KeyWork.End.QUIET -> {}
@@ -641,7 +643,7 @@ class DictationService : Service() {
     }
 
     /** Into the field with the cursor; when there is none (or no accessibility), onto the clipboard. */
-    private fun deliver(text: String) {
+    private fun deliver(text: String, password: Boolean) {
         val service = InsertService.instance
         if (service == null) Log.i(TAG, "copying instead of typing: accessibility is off")
         val typed = try {
@@ -650,10 +652,10 @@ class DictationService : Service() {
             Log.i(TAG, "copying instead of typing: the insert failed", e)
             false
         }
-        if (!typed) copy(text, password = service?.intoPassword == true)
+        if (!typed) copy(text, password || service?.intoPassword == true)
     }
 
-    private fun copy(text: String, password: Boolean = false) {
+    private fun copy(text: String, password: Boolean) {
         getSystemService(ClipboardManager::class.java)?.setPrimaryClip(spokenClip(text, password))
         toast(getString(R.string.dict_copied))
     }

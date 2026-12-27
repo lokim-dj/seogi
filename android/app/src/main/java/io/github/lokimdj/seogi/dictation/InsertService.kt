@@ -211,6 +211,9 @@ class InsertService : AccessibilityService() {
     var intoPassword = false
         private set
 
+    /** Whether the user is at a password field now, or was at one last ([InsertTarget] picks the same way). */
+    fun atPassword(): Boolean = (focused()?.takeIf { it.isEditable } ?: last)?.isPassword == true
+
     /**
      * Puts [text] at the cursor of the focused field. False when no field
      * has the cursor or the app would not take it; the caller then copies.
