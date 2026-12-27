@@ -148,7 +148,7 @@ impl Saved {
             // The file just written, as the disk names it back, stays.
             if !same_name(&old, &path) {
                 if let Err(e) = std::fs::remove_file(&old) {
-                    warn!("Could not remove {} ({e})", old.display());
+                    warn!("Could not remove a saved file's earlier copy ({e})");
                 }
             }
         }
@@ -170,10 +170,16 @@ impl Saved {
                 continue;
             }
             if let Err(e) = std::fs::rename(&newest, &wanted) {
-                warn!("Could not rename {} ({e})", newest.display());
+                warn!("Could not rename a saved file ({e})");
             }
         }
     }
+}
+
+/// When the meeting in `folder` was, for the logs, which leave its name out.
+fn when(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    name.chars().take("2026-11-24 1400".len()).collect()
 }
 
 /// The meeting's name in its folder's name (`2026-11-24 1400 제목 (2)` →
@@ -1076,9 +1082,9 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
         "{}.partial",
         path.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
     ));
-    std::fs::write(&partial, bytes)
-        .with_context(|| format!("could not write {}", partial.display()))?;
-    std::fs::rename(&partial, path).with_context(|| format!("could not write {}", path.display()))
+    // Without the path: these reach the logs, and it carries the meeting's name.
+    std::fs::write(&partial, bytes).context("could not write a file")?;
+    std::fs::rename(&partial, path).context("could not put a written file in its place")
 }
 
 /// A folder or file name that every system accepts: no path separators or
@@ -1179,7 +1185,7 @@ impl Library {
                 wanted
             }
             Err(e) => {
-                warn!("Could not rename {}: {e}", folder.display());
+                warn!("Could not rename the folder of {}: {e}", when(folder));
                 folder.to_path_buf()
             }
         }
@@ -1231,7 +1237,7 @@ impl Library {
                 Ok(meeting) => Some((meeting, folder)),
                 Err(e) => {
                     if folder.join(RECORD_NAME).exists() {
-                        warn!("Skipping {}: {e:#}", folder.display());
+                        warn!("Skipping {}: {e:#}", when(&folder));
                     }
                     None
                 }
@@ -1243,9 +1249,8 @@ impl Library {
 
     pub fn read(folder: &Path) -> Result<Meeting> {
         let path = folder.join(RECORD_NAME);
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("could not read {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))
+        let text = std::fs::read_to_string(&path).context("could not read the meeting's record")?;
+        serde_json::from_str(&text).context("the meeting's record is damaged")
     }
 
     /// Saves the meeting's record, and its minutes and transcript as plain

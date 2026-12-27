@@ -124,7 +124,7 @@ impl Secretary {
         drop(slots);
         lock(&self.titles).remove(id);
         if now != folder {
-            info!("Renamed the folder of {id} to {}", now.display());
+            info!("Renamed the folder of {id}");
         }
         // The slot and the screen follow, and a meeting in Drive goes up
         // again with its folder's new name.

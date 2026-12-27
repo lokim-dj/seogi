@@ -9,9 +9,12 @@
 //! is not given them. A word taken from a text must appear in that text:
 //! the model picks, it does not invent.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -67,12 +70,81 @@ pub fn is_document(path: &Path) -> bool {
     kind_of(path).is_some()
 }
 
+/// First argument that starts this executable as the PDF worker.
+const PDF_WORKER_FLAG: &str = "--seogi-pdf-worker";
+/// How long one PDF may take.
+const PDF_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Whether this process was started as the PDF worker.
+pub fn is_worker_invocation() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == PDF_WORKER_FLAG)
+}
+
+/// The worker: prints the text of the PDF named by its second argument.
+/// Returns the process exit code.
+pub fn run_worker() -> i32 {
+    let Some(path) = std::env::args_os().nth(2) else {
+        return 2;
+    };
+    // The app may be gone before it could stop this.
+    std::thread::spawn(|| {
+        std::thread::sleep(PDF_TIMEOUT);
+        std::process::exit(3);
+    });
+    match pdf_extract::extract_text(Path::new(&path)) {
+        Ok(text) => {
+            print!("{}", text.chars().take(TEXT_PER_FILE).collect::<String>());
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// The text of a PDF, read in a process of its own: a damaged file can end
+/// the reader in ways that would take the app, and a recording, with it.
 fn read_pdf(path: &Path) -> Result<String> {
-    let path = path.to_path_buf();
-    // The PDF reader panics on some damaged files rather than failing.
-    std::panic::catch_unwind(move || pdf_extract::extract_text(&path))
-        .map_err(|_| anyhow!("the PDF could not be read"))?
-        .map_err(|e| anyhow!("the PDF could not be read: {e}"))
+    let exe = std::env::current_exe().context("could not find the app's own executable")?;
+    let mut command = Command::new(exe);
+    command.arg(PDF_WORKER_FLAG).arg(path);
+    printed_by(command, PDF_TIMEOUT).context("the PDF could not be read")
+}
+
+/// What `command` printed, if it ended well within `limit`.
+fn printed_by(mut command: Command, limit: Duration) -> Result<String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    super::platform::hide_console(&mut command);
+    let mut child = command.spawn().context("could not start the reader")?;
+    // Drained on its own thread: a reader that fills the pipe would block.
+    let stdout = child.stdout.take();
+    let printed = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().context("could not wait for the reader")? {
+            break status;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("the reader took too long");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !status.success() {
+        bail!("the reader ended with {status}");
+    }
+    let bytes = printed.join().unwrap_or_default();
+    Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 
 fn file_name(path: &Path) -> String {
@@ -281,6 +353,23 @@ mod tests {
         assert!(terms_from(&[quote], &provider, &no_secrets, &[]).is_err());
     }
 
+    /// A reader that crashes or never ends costs the document, not the app.
+    #[cfg(unix)]
+    #[test]
+    fn a_reader_that_crashes_or_hangs_is_an_error() {
+        let run = |script: &str, limit| {
+            let mut command = Command::new("sh");
+            command.arg("-c").arg(script);
+            printed_by(command, Duration::from_millis(limit))
+        };
+        assert_eq!(run("printf 견적", 10_000).unwrap(), "견적");
+        // More than a pipe holds.
+        let long = run("head -c 300000 /dev/zero | tr '\\0' a", 10_000).unwrap();
+        assert_eq!(long.len(), 300_000);
+        assert!(run("printf half; kill -SEGV $$", 10_000).is_err());
+        assert!(run("exec sleep 30", 200).is_err());
+    }
+
     #[test]
     fn a_codex_too_old_is_said_as_that() {
         let old = anyhow!("{} (codex-cli 0.98.0)", crate::seogi::codex::WRONG_VERSION);
@@ -291,7 +380,8 @@ mod tests {
     }
 
     /// Asks a real model; run by hand with `SEOGI_DOCS=<folder>` and
-    /// `SEOGI_LLM=claude:<model>` (or `ollama:<model>`).
+    /// `SEOGI_LLM=claude:<model>` (or `ollama:<model>`). No PDF: the test's own
+    /// executable is not the worker.
     #[test]
     #[ignore]
     fn words_from_real_documents() {
