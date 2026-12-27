@@ -811,23 +811,27 @@ impl Minutes {
                         .iter()
                         .map(|text| checks::likeness(text, &new.text))
                         .fold(0.0, f32::max);
-                    let is_alike = shared > 0.0
-                        && alike >= DRAFT_ALIKE
-                        && !untouched.iter().any(|other| {
-                            new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
-                        });
+                    let is_alike = shared > 0.0 && alike >= DRAFT_ALIKE;
+                    // The line nobody touched that this one is.
+                    let own = untouched.iter().find(|other| {
+                        new.moments_shared(other) > 0.0 && told(&other.text) == told(&new.text)
+                    });
                     let task = section.kind == SectionKind::Actions;
                     let score = if same {
                         // Told alike more than once: the one on its moments.
                         2.0 + shared
                     } else if is_alike
+                        && own.is_none()
                         && (only_answered || task)
                         && !another_amount(&worded, &new.text)
                     {
                         alike
                     } else {
+                        // One the user saw beside theirs is asked about only
+                        // where the draft asked already.
                         if is_alike
                             && !task
+                            && own.is_none_or(|own| own.reasons.contains(&CheckReason::Conflicting))
                             && near.get(&which).is_none_or(|(best, _)| alike > *best)
                         {
                             near.insert(which, (alike, (at, index)));
@@ -891,6 +895,7 @@ impl Minutes {
                     {
                         let new = &mut self.sections[at.0].entries[at.1];
                         tasks::push_reason(new, CheckReason::Conflicting);
+                        new.faint = false;
                     }
                     keep.push((section, old.clone(), gone));
                 }
@@ -1866,17 +1871,23 @@ mod tests {
             let shown = draft.sections[1].entries[0].clone();
             let key = draft.sections[1].key.clone();
             draft.settle_check(&key, 0, &shown, theirs).unwrap();
-            let here = told_here
+            let here: Vec<Entry> = told_here
                 .iter()
                 .map(|text| Entry {
                     reasons: vec![],
                     ..doubted(text, 2_000)
                 })
                 .collect();
+            let again = here.clone();
             let mut minutes = tasks_and_decisions(vec![], here);
             minutes.carry_from_draft(&draft);
-            // The two may disagree: the user is asked.
+            // The two may disagree: the user is asked, and still is when a
+            // draft came in between.
             assert_eq!(minutes.to_check, 1);
+            let mut last = tasks_and_decisions(vec![], again);
+            last.carry_from_draft(&minutes);
+            assert_eq!(last.to_check, 1);
+            assert_eq!(last.sections[1].entries.len(), want.len());
             let told: Vec<&str> = minutes.sections[1]
                 .entries
                 .iter()
