@@ -221,11 +221,12 @@ fn sh_script(program: &Path, args: &[&str], farewell: &str) -> String {
     format!("#!/bin/sh\n{line}\necho\necho {}\n", quote(farewell))
 }
 
-/// The same for PowerShell, encoded as `-EncodedCommand` takes it (UTF-16
-/// in base64), which no quoting on the command line can spoil.
+/// The same for PowerShell's `-Command`. It is passed as it reads, never as
+/// `-EncodedCommand`: a hidden command is what malware uses, and virus
+/// scanners suspect a program for it. Only single quotes are used, so the
+/// one argument needs no more quoting than `Command` gives it.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn powershell_encoded(program: &Path, args: &[&str], farewell: &str) -> String {
-    use base64::Engine;
+fn powershell_script(program: &Path, args: &[&str], farewell: &str) -> String {
     // PowerShell takes the curly quotes as single quotes too, so each is
     // doubled like the straight one.
     let quote = |text: &str| {
@@ -244,9 +245,7 @@ fn powershell_encoded(program: &Path, args: &[&str], farewell: &str) -> String {
         line.push(' ');
         line.push_str(&quote(arg));
     }
-    let script = format!("{line}; Write-Host ''; Write-Host {}", quote(farewell));
-    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    base64::engine::general_purpose::STANDARD.encode(utf16)
+    format!("{line}; Write-Host ''; Write-Host {}", quote(farewell))
 }
 
 #[cfg(target_os = "macos")]
@@ -284,8 +283,8 @@ fn open_in_terminal(program: &Path, args: &[&str], farewell: &str) -> Result<()>
         .args([
             "-NoProfile",
             "-NoExit",
-            "-EncodedCommand",
-            &powershell_encoded(program, args, farewell),
+            "-Command",
+            &powershell_script(program, args, farewell),
         ])
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
@@ -363,21 +362,12 @@ mod tests {
             "#!/bin/sh\n'/Users/a b/it'\\''s/claude' 'auth' 'login'\necho\necho 'done '\\''ok'\\'''\n"
         );
 
-        use base64::Engine;
-        let encoded = powershell_encoded(
-            Path::new("C:\\a b\\it's O\u{2019}Neil\\codex.exe"),
-            &["login"],
-            "끝",
-        );
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .expect("base64");
-        let units: Vec<u16> = bytes
-            .chunks(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
         assert_eq!(
-            String::from_utf16(&units).expect("utf-16"),
+            powershell_script(
+                Path::new("C:\\a b\\it's O\u{2019}Neil\\codex.exe"),
+                &["login"],
+                "끝",
+            ),
             "& 'C:\\a b\\it''s O\u{2019}\u{2019}Neil\\codex.exe' 'login'; Write-Host ''; Write-Host '끝'"
         );
     }
