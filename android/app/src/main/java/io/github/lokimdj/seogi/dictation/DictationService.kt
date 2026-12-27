@@ -580,6 +580,8 @@ class DictationService : Service() {
             return
         }
         val run = ++runs
+        // Asked now: words that come late are copied when the user may be elsewhere.
+        val password = try { InsertService.instance?.atPassword() == true } catch (e: Exception) { false }
         if (KeyWork.turns(inFlight)) {
             waitingFor = run
             // Armed before anything else can go wrong, so the key always comes back to rest.
@@ -618,7 +620,7 @@ class DictationService : Service() {
             }
             when (KeyWork.end(text, waited)) {
                 KeyWork.End.TYPE -> deliver(text.orEmpty())
-                KeyWork.End.COPY -> copy(text.orEmpty())
+                KeyWork.End.COPY -> copy(text.orEmpty(), password)
                 KeyWork.End.FAILED -> toast(getString(R.string.dict_err_failed))
                 KeyWork.End.HEARD_NOTHING -> toast(getString(R.string.dict_heard_nothing))
                 KeyWork.End.QUIET -> {}
