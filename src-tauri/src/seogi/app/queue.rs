@@ -63,7 +63,7 @@ impl Secretary {
                 self.save(&meeting, &folder)
             };
             if let Err(e) = result {
-                warn!("Could not recover {}: {e:#}", meeting.id);
+                warn!("Could not recover {}: {e:#}", folder.display());
             }
         }
     }

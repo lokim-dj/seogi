@@ -56,7 +56,8 @@ fn decode_first(path: &Path, secs: Option<usize>) -> Result<Vec<f32>> {
     let built_in_error = match decode_with_afconvert(path) {
         Ok(samples) if !samples.is_empty() => {
             info!(
-                "Built-in decoder could not read a recording ({built_in_error}); the system's converter did"
+                "Built-in decoder could not read {} ({built_in_error}); the system's converter did",
+                path.display()
             );
             return Ok(samples);
         }
@@ -70,7 +71,10 @@ fn decode_first(path: &Path, secs: Option<usize>) -> Result<Vec<f32>> {
              (macOS: brew install ffmpeg, Windows: winget install Gyan.FFmpeg)"
         );
     };
-    info!("Built-in decoder could not read a recording ({built_in_error}); using ffmpeg");
+    info!(
+        "Built-in decoder could not read {} ({built_in_error}); using ffmpeg",
+        path.display()
+    );
     decode_with_ffmpeg(&ffmpeg, path, secs)
         // The sound may start later than that: a video's often does.
         .or_else(|e| match secs {
