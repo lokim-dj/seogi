@@ -418,14 +418,15 @@ impl Inner {
                 *lock(&self.live) = Live::Waiting(sink);
                 return false;
             }
-            // Tried before the time is looked at: a lid shut longer than the
-            // limit wakes with the wall clock past it, and the microphone
-            // that is back by then is to be used, not given up on.
+            // Given up on only when a try that began past the limit fails: a
+            // lid shut longer than that, before the try or in the middle of
+            // it, wakes to a microphone that is back and is to be used.
+            let away = self.shared.clock.since(since);
             match self.reopen(sink) {
                 Ok(()) => return true,
                 Err(back) => sink = back,
             }
-            if self.shared.clock.since(since) >= self.timing.give_up_after {
+            if away >= self.timing.give_up_after {
                 *lock(&self.live) = Live::Waiting(sink);
                 log::warn!(
                     "No microphone for {} s; the recording ends",
