@@ -34,8 +34,17 @@ class OutboxTest {
         val box = outbox()
         box.recording(1000).writeBytes(ByteArray(5))
         box.recording(2000).writeBytes(ByteArray(5))
-        box.recoverLeftovers(active = 2000)
+        box.recoverLeftovers { 2000 }
         assertEquals(listOf(1000L), box.waiting().map { it.first })
+        assertTrue(box.recording(2000).exists())
+    }
+
+    /** One that begins while leftovers are looked for is not one of them. */
+    @Test fun aRecordingBeginningJustNowIsLeftAlone() {
+        val box = outbox()
+        var claimed: Long? = null
+        val begin = { claimed = 2000; box.recording(2000).createNewFile() }
+        box.recoverLeftovers { begin(); claimed }
         assertTrue(box.recording(2000).exists())
     }
 

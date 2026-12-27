@@ -56,7 +56,7 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private val outbox = WatchRecorder.outbox(applicationContext)
 
     override suspend fun doWork(): Result {
-        outbox.recoverLeftovers(WatchRecorder.activeStart())
+        outbox.recoverLeftovers(WatchRecorder::activeStart)
         LeftNotice.update(applicationContext, outbox)
         val failed = inputData.getLongArray(KEY_FAILED)?.toSet().orEmpty()
         val round = inputData.getInt(KEY_ROUND, 0)

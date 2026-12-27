@@ -20,12 +20,18 @@ class Outbox(val dir: File) {
         if (f.length() == 0L) f.delete() else f.renameTo(ready(startedAt))
     }
 
-    /** Recordings cut off by a crash, except [active], become ready to send. */
-    fun recoverLeftovers(active: Long?) {
-        (dir.listFiles() ?: return)
-            .filter { it.name.endsWith(".rec") }
+    /**
+     * Recordings cut off by a crash, except [active], become ready to send.
+     * [active] is asked for after the folder is read: a recording has its
+     * number before its file, so one that begins just now is never taken
+     * for a leftover.
+     */
+    fun recoverLeftovers(active: () -> Long?) {
+        val files = dir.listFiles() ?: return
+        val now = active()
+        files.filter { it.name.endsWith(".rec") }
             .mapNotNull { it.name.removeSuffix(".rec").toLongOrNull() }
-            .filter { it != active }
+            .filter { it != now }
             .forEach(::finish)
     }
 
