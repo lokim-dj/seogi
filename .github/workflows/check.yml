@@ -50,7 +50,7 @@ jobs:
       # fails unless scripts/check-deps.ts lists it with a reason; anything
       # lower is a warning.
       - name: Install cargo-audit
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-audit
       - name: Dependency check's own tests
