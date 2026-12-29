@@ -75,9 +75,10 @@ fun DictationScreen(
                 )
                 Hairline()
             }
-            // On with a step undone (accessibility switched off since): the key is still up, so its switch is here too.
+            // On with a step undone (accessibility switched off since): its switch is here too.
+            // No line under it: whether the key is up now depends on the step that is missing.
             if (state.switchAboveStep(on)) {
-                KeySwitch(state, on, onSwitch)
+                SwitchLine(stringResource(R.string.dict_key), on, why = "", onChange = onSwitch)
                 Hairline()
             }
             when {
@@ -230,20 +231,17 @@ private fun StopKey(onStop: () -> Unit) = T(
 )
 
 @Composable
-private fun KeySwitch(state: SetupState, on: Boolean, onSwitch: (Boolean) -> Unit) = SwitchLine(
-    stringResource(R.string.dict_key), on,
-    stringResource(if (state.accessibility) R.string.dict_key_why else R.string.dict_key_why_always),
-    onChange = onSwitch,
-)
-
-@Composable
 private fun Ready(state: SetupState, on: Boolean, onSwitch: (Boolean) -> Unit, onAccessibility: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
         T(stringResource(R.string.dict_ready_title), size = 23.sp, title = true, letterSpacing = (-0.025).em, lineHeight = 1.3f)
         Spacer(Modifier.height(18.dp))
         Hairline()
         val direct = state.accessibility
-        KeySwitch(state, on, onSwitch)
+        SwitchLine(
+            stringResource(R.string.dict_key), on,
+            stringResource(if (direct) R.string.dict_key_why else R.string.dict_key_why_always),
+            onChange = onSwitch,
+        )
         Hairline()
         StepLine(
             stringResource(R.string.dict_insert),
