@@ -39,6 +39,7 @@ sealed interface ModelDownload {
 /**
  * Settings › 말로 입력: one step a screen (microphone and notifications, the
  * key over other apps, the accessibility step, the model), then the switch.
+ * While the key is on, its switch is there above a step too, to turn it off.
  * Each step says in plain words what it is for before anything is asked.
  */
 @Composable
@@ -72,6 +73,12 @@ fun DictationScreen(
                     stringResource(R.string.a11y_dropped_line), stringResource(R.string.a11y_dropped_action),
                     stringResource(R.string.a11y_dropped_why), stateColor = pal.rt, onClick = onFixA11y,
                 )
+                Hairline()
+            }
+            // On with a step undone (accessibility switched off since): its switch is here too.
+            // No line under it: whether the key is up now depends on the step that is missing.
+            if (state.switchAboveStep(on)) {
+                SwitchLine(stringResource(R.string.dict_key), on, why = "", onChange = onSwitch)
                 Hairline()
             }
             when {
