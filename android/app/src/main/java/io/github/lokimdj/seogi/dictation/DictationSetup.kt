@@ -113,6 +113,9 @@ data class SetupState(
     /** The screen to show: the first step not done, or the switch when all are. */
     fun current(): SetupStep = missing().firstOrNull() ?: SetupStep.READY
 
+    /** Whether the key's switch shows above the step: the key is [on] though a step is undone, and must have a way off. */
+    fun switchAboveStep(on: Boolean): Boolean = on && current() != SetupStep.READY
+
     /** "n / total" for the step on screen, counting the steps this phone needed at all. */
     fun position(step: SetupStep): Pair<Int, Int> {
         val all = SetupStep.entries.filter { it != SetupStep.READY }

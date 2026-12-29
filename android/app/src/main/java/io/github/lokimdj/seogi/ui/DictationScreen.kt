@@ -39,6 +39,7 @@ sealed interface ModelDownload {
 /**
  * Settings › 말로 입력: one step a screen (microphone and notifications, the
  * key over other apps, the accessibility step, the model), then the switch.
+ * While the key is on, its switch is there above a step too, to turn it off.
  * Each step says in plain words what it is for before anything is asked.
  */
 @Composable
@@ -72,6 +73,11 @@ fun DictationScreen(
                     stringResource(R.string.a11y_dropped_line), stringResource(R.string.a11y_dropped_action),
                     stringResource(R.string.a11y_dropped_why), stateColor = pal.rt, onClick = onFixA11y,
                 )
+                Hairline()
+            }
+            // On with a step undone (accessibility switched off since): the key is still up, so its switch is here too.
+            if (state.switchAboveStep(on)) {
+                KeySwitch(state, on, onSwitch)
                 Hairline()
             }
             when {
@@ -224,17 +230,20 @@ private fun StopKey(onStop: () -> Unit) = T(
 )
 
 @Composable
+private fun KeySwitch(state: SetupState, on: Boolean, onSwitch: (Boolean) -> Unit) = SwitchLine(
+    stringResource(R.string.dict_key), on,
+    stringResource(if (state.accessibility) R.string.dict_key_why else R.string.dict_key_why_always),
+    onChange = onSwitch,
+)
+
+@Composable
 private fun Ready(state: SetupState, on: Boolean, onSwitch: (Boolean) -> Unit, onAccessibility: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
         T(stringResource(R.string.dict_ready_title), size = 23.sp, title = true, letterSpacing = (-0.025).em, lineHeight = 1.3f)
         Spacer(Modifier.height(18.dp))
         Hairline()
         val direct = state.accessibility
-        SwitchLine(
-            stringResource(R.string.dict_key), on,
-            stringResource(if (direct) R.string.dict_key_why else R.string.dict_key_why_always),
-            onChange = onSwitch,
-        )
+        KeySwitch(state, on, onSwitch)
         Hairline()
         StepLine(
             stringResource(R.string.dict_insert),

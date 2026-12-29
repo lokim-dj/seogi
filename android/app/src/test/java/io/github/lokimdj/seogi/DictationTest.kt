@@ -546,6 +546,16 @@ class DictationTest {
         assertEquals(SetupStep.READY, noA11y.copy(accessibility = true, modelReady = true).current())
     }
 
+    @Test fun aKeyLeftOnCanBeTurnedOffWhileAStepIsUndone() {
+        val ready = SetupState(mic = true, notifications = true, overlay = true, accessibility = true, copyOnly = false, modelReady = true)
+        val a11yOff = ready.copy(accessibility = false)
+        assertEquals(SetupStep.ACCESSIBILITY, a11yOff.current())
+        assertTrue(a11yOff.switchAboveStep(on = true))
+        assertFalse(a11yOff.switchAboveStep(on = false))
+        // Everything done: the switch is on the last screen already, not twice.
+        assertFalse(ready.switchAboveStep(on = true))
+    }
+
     @Test fun cpuNeedsDotProductAndInt8Matrix() {
         val good = "processor\t: 0\nFeatures\t: fp asimd evtstrm aes asimddp i8mm bf16\nprocessor\t: 1\nFeatures\t: fp asimd asimddp i8mm\n"
         assertTrue(SpeechEngine.cpuSupported(good))
